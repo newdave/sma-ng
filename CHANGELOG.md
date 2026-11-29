@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.62](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.61...sma-ng-v3.2.62) (2026-11-29)
+
+
+### Bug Fixes
+
+* **naming:** keep {tmdb-N} and {edition-X} tags in renamed movies ([#301](https://github.com/newdave/sma-ng/issues/301)) ([205e8a5](https://github.com/newdave/sma-ng/commit/205e8a52b466533d020a450518b5e1819ddd1eea))
+
 ## [3.2.61](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.60...sma-ng-v3.2.61) (2026-11-27)
 
 
