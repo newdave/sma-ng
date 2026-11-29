@@ -641,13 +641,18 @@ cover art, and their other tags are left unchanged.
 | `enabled` | bool | `false` | Rename output files using the templates below after conversion |
 | `tv-template` | string | Sonarr-style SxxExx | Template for standard (weekly) TV episodes |
 | `tv-airdate-template` | string | Sonarr daily style | Template for air-date (daily) TV episodes |
-| `movie-template` | string | Radarr-style | Template for movies |
+| `movie-template` | string | Radarr-style | Template for movies; the default keeps `{tmdb-N}` and `{edition-X}` tags |
 
 Naming data comes from the matching Sonarr/Radarr instance's parse API when
 the file path falls under a configured `services.*` path, with FFprobe,
 guessit, and TMDB as fallbacks. When the arr API does not supply them, the release source and release group come
 from the input (or original) filename via guessit, and the video codec token written in that name (for example
 `h264`) is kept only when the video stream is copied; a re-encode is named `x264`/`x265`.
+
+Movie templates may use the Plex/Radarr tags `{tmdb-{TmdbId}}` and `{edition-{Edition Tags}}`. They render as
+`{tmdb-693}` and `{edition-Remastered}`, and vanish when the id or edition is unknown. The TMDB id comes from the
+TMDB tag data or Radarr; the edition comes from Radarr or the release name via guessit. A custom `movie-template`
+that lacks these tags drops them from renamed files.
 A title that already ends in its own year is not given the year twice, and a year in the title is kept when the
 year field is missing or differs.
 

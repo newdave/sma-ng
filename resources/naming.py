@@ -147,7 +147,7 @@ def classify_hdr(video):
 # Default naming templates
 DEFAULT_TV_TEMPLATE = "{Series TitleYear} - S{season:00}E{episode:00} - {Episode CleanTitle} [{Quality Full}][{AudioCodec} {AudioChannels}][{VideoCodec}]{-ReleaseGroup}"
 DEFAULT_TV_AIRDATE_TEMPLATE = "{Series TitleYear} - {Air-Date} - {Episode CleanTitle:90} {[Custom Formats]}{[Quality Full]}{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}{[MediaInfo VideoDynamicRangeType]}{[Mediainfo VideoCodec]}{-Release Group}"
-DEFAULT_MOVIE_TEMPLATE = "{Movie CleanTitle} ({Release Year}) [{Quality Full}][{AudioCodec} {AudioChannels}][{VideoCodec}]{-ReleaseGroup}"
+DEFAULT_MOVIE_TEMPLATE = "{Movie CleanTitle} ({Release Year}) {tmdb-{TmdbId}} {edition-{Edition Tags}} [{Quality Full}][{AudioCodec} {AudioChannels}][{VideoCodec}]{-ReleaseGroup}"
 
 # Characters unsafe for filenames
 UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -274,6 +274,7 @@ class NamingData:
     self.hdr = ""  # e.g., 'HDR'
     self.release_group = ""  # e.g., 'MeGusta'
     self.tmdbid = ""  # e.g., '63770'
+    self.edition = ""  # e.g., 'Remastered'
 
     # TV
     self.series_title = ""
@@ -322,6 +323,8 @@ class NamingData:
     if guess_data:
       self.source = _get_source(guess_data)
       self.release_group = _get_release_group(guess_data)
+      edition = guess_data.get("edition", "") or ""
+      self.edition = " ".join(edition) if isinstance(edition, list) else str(edition)
 
     self.quality_full = ("%s-%s" % (self.source, self.quality)) if self.source else self.quality
 
@@ -466,6 +469,11 @@ class NamingData:
         self.movie_year = str(year)
       self.movie_title = strip_trailing_year(movie.get("title", self.movie_title), self.movie_year)
       self.movie_cleantitle = sanitize_filename(self.movie_title)
+      if not self.tmdbid and movie.get("tmdbId"):
+        self.tmdbid = str(movie["tmdbId"])
+    edition = (data.get("parsedMovieInfo") or {}).get("edition")
+    if edition:
+      self.edition = edition
 
     log.debug("Got naming data from Radarr: %s (%s)" % (self.movie_title, self.movie_year))
 
@@ -515,7 +523,9 @@ def apply_template(template, data):
     "air-date": data.air_date,
     "airdate": data.air_date,
     "tmdbid": data.tmdbid,
-    "tmdb-id": ("tmdb-%s" % data.tmdbid) if data.tmdbid else "",
+    # Plex/Radarr id and edition tags are literal braces: {tmdb-693} {edition-Remastered}
+    "tmdb-id": ("{tmdb-%s}" % data.tmdbid) if data.tmdbid else "",
+    "edition-tag": ("{edition-%s}" % data.edition) if data.edition else "",
   }
 
   def _apply_format(val, fmt):
@@ -566,12 +576,12 @@ def apply_template(template, data):
     return _apply_format(val, fmt)
 
   # Pre-process Radarr/Plex-style nested-brace tokens.
-  # {tmdb-{TmdbId}}  → {[tmdb-id]}  renders as [tmdb-NNNNN] or ""
-  # {edition-{...}}  → ""           no edition data
+  # {tmdb-{TmdbId}}  → {tmdb-id}     renders as {tmdb-NNNNN} or ""
+  # {edition-{...}}  → {edition-tag} renders as {edition-Remastered} or ""
   # {[...3D...]}     → ""           no 3D data
   # other {x-{y}}    → ""           unknown nested token
-  template = re.sub(r"\{tmdb-\{[^}]+\}\}", "{[tmdb-id]}", template)
-  template = re.sub(r"\{edition-\{[^}]+\}\}", "", template)
+  template = re.sub(r"\{tmdb-\{[^}]+\}\}", "{tmdb-id}", template)
+  template = re.sub(r"\{edition-\{[^}]+\}\}", "{edition-tag}", template)
   template = re.sub(r"\{\[[^\]]*3[Dd][^\]]*\]\}", "", template)
   template = re.sub(r"\{[^{}]+-\{[^}]+\}\}", "", template)
 
