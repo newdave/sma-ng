@@ -1591,3 +1591,31 @@ class TestTitleYearRule:
     settings.naming_movie_template = "{Movie CleanTitle} [{VideoCodec}]"
     out = generate_name("/tmp/out.mp4", make_media_info(video_codec="h264"), self._movie_tag("Movie"), settings, lookup_path="/in/tmpname.mkv", video_copied=True, original="Movie.2020.h264-G.mkv")
     assert "[h264]" in out
+
+
+class TestMovieTmdbEditionTags:
+  def _data(self, **overrides):
+    d = NamingData()
+    d.movie_cleantitle, d.movie_year, d.quality_full = "Meet the Fockers", "2004", "BluRay-1080p"
+    d.audio_codec, d.audio_channels, d.video_codec, d.release_group = "AAC", "5.1", "x265", "BONE"
+    for k, v in overrides.items():
+      setattr(d, k, v)
+    return d
+
+  def test_default_template_keeps_tmdb_and_edition(self):
+    name = apply_template(DEFAULT_MOVIE_TEMPLATE, self._data(tmdbid="693", edition="Remastered"))
+    assert name == "Meet the Fockers (2004) {tmdb-693} {edition-Remastered} [BluRay-1080p][AAC 5.1][x265]-BONE"
+
+  def test_default_template_omits_missing_tags(self):
+    name = apply_template(DEFAULT_MOVIE_TEMPLATE, self._data())
+    assert name == "Meet the Fockers (2004) [BluRay-1080p][AAC 5.1][x265]-BONE"
+
+  def test_edition_from_guessit(self):
+    d = NamingData()
+    d.from_mediainfo(MediaInfo(), {"edition": ["Director's Cut", "Extended"]})
+    assert d.edition == "Director's Cut Extended"
+
+  def test_radarr_supplies_tmdb_and_edition(self):
+    d = self._data()
+    d._apply_radarr_data({"movie": {"title": "Meet the Fockers", "year": 2004, "tmdbId": 693}, "parsedMovieInfo": {"edition": "Remastered"}}, MagicMock())
+    assert (d.tmdbid, d.edition) == ("693", "Remastered")
