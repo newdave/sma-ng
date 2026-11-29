@@ -1,0 +1,27 @@
+docs/configuration.md
+  s_a5d3a95f71f9ea::t_513f512707e8cc 644,651-655
+resources/naming.py
+  s_a5d3a95f71f9ea::t_f385eb63a6180d 150,277,326-327,472-476,526-528,579-580,583-584
+tests/test_naming.py
+  s_a5d3a95f71f9ea::t_9052627a3fa604 1594-1621
+setup/sma-ng.yml.sample
+  s_a5d3a95f71f9ea::t_e8f9a38793341a 258-259
+resources/config_schema.py
+  s_a5d3a95f71f9ea::t_f385eb63a6180d 514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "992bf253a937a94c90193f8fab63a6c180c73a93",
+  "prompts": {},
+  "sessions": {
+    "s_a5d3a95f71f9ea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6cede18-89b0-45c5-9e10-e523bdbebcd0",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
