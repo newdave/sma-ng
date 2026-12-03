@@ -15,7 +15,7 @@
 # updates literal FROM references, not ARG-substituted ones. Keep the three
 # FROM lines on the same digest.
 
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS ffmpeg-builder
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS ffmpeg-builder
 
 ARG FFMPEG_VERSION=8.1.2
 # nv-codec-headers must match the NVENC API that FFMPEG_VERSION compiles
@@ -162,7 +162,7 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 2: Python dependency builder
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS python-builder
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS python-builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH
@@ -192,7 +192,7 @@ RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip,sharing=lock
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 3: Runtime image
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS runtime
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runtime
 
 # Injected automatically by Docker Buildx for multi-arch builds
 ARG TARGETARCH
