@@ -1,0 +1,35 @@
+tests/test_mediaprocessor.py
+  s_19a4bf791d54c1::t_ab2f550a9536dd 1803
+resources/mediaprocessor.py
+  s_19a4bf791d54c1::t_cfbeeba6675f02 774
+  s_19a4bf791d54c1::t_cfd23c4ba93773 111-113,146
+converter/avcodecs.py
+  s_19a4bf791d54c1::t_a17da7d3a09b8e 456
+  s_19a4bf791d54c1::t_3081dfc940d905 1685,1687
+  s_19a4bf791d54c1::t_d02ff09da517d2 1677-1680,1684,1686
+tests/test_avcodecs.py
+  s_19a4bf791d54c1::t_ab2f550a9536dd 24
+  s_19a4bf791d54c1::t_5dca45ce7d2b6e 662-663
+  s_19a4bf791d54c1::t_0fe59b7252902e 655,2419-2437
+docs/hardware-acceleration.md
+  s_19a4bf791d54c1::t_134050b913e06e 23-25
+  s_19a4bf791d54c1::t_a17da7d3a09b8e 92
+docs/configuration.md
+  s_19a4bf791d54c1::t_1265b1e2633733 1048-1049
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "912e2925b3ba8e5f32623a0701839a38498bf8eb",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
