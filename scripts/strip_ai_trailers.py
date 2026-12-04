@@ -15,8 +15,10 @@ message file, which is rewritten in place. Removed lines:
 When a line is removed, blank lines left at the end of the message are trimmed.
 Everything else, including other trailers (Signed-off-by, Plane-Tasks) and ``#``
 comment lines, is kept, and retained lines keep their own line endings. With
-``git commit --verbose`` only the message above git's scissors line is filtered;
-the scissors line and the diff below it stay byte for byte. The file is replaced
+``git commit --verbose`` only the message above git's scissors line (git's comment
+prefix from core.commentChar / core.commentString, then the ``>8`` cut line) is
+filtered; the scissors line and the diff below it stay byte for byte. A message
+made only of removed lines comes back empty, so git aborts the commit. The file is replaced
 atomically and keeps its permissions. The hook always exits 0: it strips, it
 never rejects a commit, and on an I/O error it leaves the message untouched.
 
@@ -27,6 +29,7 @@ import contextlib
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -52,9 +55,11 @@ AI_TOOLS = (
 _CO_AUTHOR = re.compile(r"^\s*(?:co-?authored-by|co-author)\s*:", re.IGNORECASE)
 _GENERATED = re.compile(r"^\s*(?:\U0001f916️?\s*)?generated\s+(?:with|by)\b", re.IGNORECASE)
 _LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
-# git commit --verbose: everything from "<comment char> ------------------------ >8 ------------------------"
+# git commit --verbose: everything from "<comment prefix> ------------------------ >8 ------------------------"
 # down is a diff that git discards; it is left untouched.
-_SCISSORS = re.compile(r"^\S+ -{24} >8 -{24}\r?\n?\Z")
+_CUT_LINE = " ------------------------ >8 ------------------------"
+# Candidates git picks from for core.commentChar=auto (one character each).
+_AUTO_COMMENT_CHARS = "#;@!$%^&|:"
 _AI_TOOL = re.compile(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % "|".join(AI_TOOLS), re.IGNORECASE)
 
 
@@ -69,14 +74,37 @@ def _split_lines(text):
   return _LINE.findall(text)
 
 
-def strip_message(text):
+def comment_prefixes():
+  """Return the comment prefixes git may use for the scissors line, from core.commentChar/commentString.
+
+  The last of the two keys in config order wins, as in git. ``auto`` means any one character of git's auto
+  candidate set. Without a readable setting the prefix is ``#``.
+  """
+  try:
+    result = subprocess.run(
+      ["git", "config", "--get-regexp", r"^core\.comment(char|string)$"],
+      capture_output=True,
+      text=True,
+      check=False,
+    )
+  except OSError:
+    return ("#",)
+  values = [line.partition(" ")[2] for line in result.stdout.splitlines()]
+  value = values[-1] if values else ""
+  if value == "auto":
+    return tuple(_AUTO_COMMENT_CHARS)
+  return (value or "#",)
+
+
+def strip_message(text, prefixes=("#",)):
   """Return text without co-author trailers and AI 'Generated' lines above the scissors line.
 
   Retained lines keep their original terminators. When a line was removed, blank lines left at the
   end of the message are trimmed. The scissors line and the verbose diff below it are kept byte for byte.
   """
   lines = _split_lines(text)
-  cut = next((i for i, line in enumerate(lines) if _SCISSORS.match(line)), len(lines))
+  scissors = {prefix + _CUT_LINE for prefix in prefixes}
+  cut = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") in scissors), len(lines))
   message, rest = lines[:cut], lines[cut:]
   kept = [line for line in message if not _is_attribution(line)]
   if len(kept) != len(message):
@@ -109,7 +137,7 @@ def main(argv):
   try:
     with open(path, "rb") as handle:
       text = handle.read().decode("utf-8", "surrogateescape")
-    stripped = strip_message(text)
+    stripped = strip_message(text, comment_prefixes())
     if stripped != text:
       _write_atomic(path, stripped)
   except OSError as exc:

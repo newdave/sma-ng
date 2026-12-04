@@ -134,7 +134,28 @@ class TestMessageShape:
 
   def test_scissors_with_custom_comment_char(self):
     below = "; ------------------------ >8 ------------------------\n Co-authored-by: Jane\n"
-    assert strip_message("fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below)) == "fix: x\n" + below
+    msg = "fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below)
+    assert strip_message(msg, (";",)) == "fix: x\n" + below
+
+  def test_scissors_with_auto_comment_char(self):
+    below = "@ ------------------------ >8 ------------------------\n Co-authored-by: Jane\n"
+    msg = "fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below)
+    assert strip_message(msg, tuple(strip_ai_trailers._AUTO_COMMENT_CHARS)) == "fix: x\n" + below
+
+  def test_scissors_needs_configured_prefix(self):
+    msg = "fix: x\n; ------------------------ >8 ------------------------\nCo-authored-by: Jane\n"
+    assert strip_message(msg) == "fix: x\n; ------------------------ >8 ------------------------\n"
+
+  def test_body_line_shaped_like_scissors_does_not_stop_stripping(self):
+    msg = "fix: x\n\nExample ------------------------ >8 ------------------------\nCo-authored-by: Jane <j@example.com>\n"
+    assert strip_message(msg) == "fix: x\n\nExample ------------------------ >8 ------------------------\n"
+
+  def test_only_co_author_trailer_leaves_empty_message(self):
+    assert strip_message("%s\n" % OMNIGENT_TRAILER) == ""
+
+  def test_only_multiple_trailers_leaves_empty_message(self):
+    msg = "Co-authored-by: Jane Doe <jane@example.com>\n%s\n\U0001f916 Generated with [Claude Code]\n\n" % OMNIGENT_TRAILER
+    assert strip_message(msg) == ""
 
   def test_comment_lines_kept(self):
     msg = "fix: x\n\n%s\n\n# Please enter the commit message for your changes. Lines starting\n# with '#' will be ignored.\n" % OMNIGENT_TRAILER
@@ -148,7 +169,56 @@ class TestMessageShape:
     assert strip_message("") == ""
 
 
+class TestCommentPrefixes:
+  @staticmethod
+  def _git_config(monkeypatch, stdout):
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+      calls.append(cmd)
+      return subprocess.CompletedProcess(cmd, 0 if stdout else 1, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(strip_ai_trailers.subprocess, "run", fake_run)
+    return calls
+
+  def test_default_is_hash(self, monkeypatch):
+    calls = self._git_config(monkeypatch, "")
+    assert strip_ai_trailers.comment_prefixes() == ("#",)
+    assert calls[0][:3] == ["git", "config", "--get-regexp"]
+
+  def test_comment_char(self, monkeypatch):
+    self._git_config(monkeypatch, "core.commentchar ;\n")
+    assert strip_ai_trailers.comment_prefixes() == (";",)
+
+  def test_last_key_wins(self, monkeypatch):
+    self._git_config(monkeypatch, "core.commentchar ;\ncore.commentstring //\n")
+    assert strip_ai_trailers.comment_prefixes() == ("//",)
+
+  def test_auto_accepts_git_candidate_chars(self, monkeypatch):
+    self._git_config(monkeypatch, "core.commentchar auto\n")
+    assert strip_ai_trailers.comment_prefixes() == tuple("#;@!$%^&|:")
+
+  def test_empty_value_falls_back_to_hash(self, monkeypatch):
+    self._git_config(monkeypatch, "core.commentchar\n")
+    assert strip_ai_trailers.comment_prefixes() == ("#",)
+
+  def test_git_missing_falls_back_to_hash(self, monkeypatch):
+    def no_git(*_args, **_kwargs):
+      raise FileNotFoundError("git")
+
+    monkeypatch.setattr(strip_ai_trailers.subprocess, "run", no_git)
+    assert strip_ai_trailers.comment_prefixes() == ("#",)
+
+
 class TestMain:
+  def test_uses_configured_comment_prefix_for_scissors(self, tmp_path, monkeypatch):
+    monkeypatch.setattr(strip_ai_trailers, "comment_prefixes", lambda: (";",))
+    path = tmp_path / "COMMIT_EDITMSG"
+    below = "; ------------------------ >8 ------------------------\n Co-authored-by: Jane\n"
+    path.write_text("fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below), encoding="utf-8")
+    assert strip_ai_trailers.main(["strip_ai_trailers.py", str(path)]) == 0
+    assert path.read_text(encoding="utf-8") == "fix: x\n" + below
+
   def test_rewrites_file_in_place(self, tmp_path):
     path = tmp_path / "COMMIT_EDITMSG"
     path.write_text("fix: x\n\n%s\n" % OMNIGENT_TRAILER, encoding="utf-8")
