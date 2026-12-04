@@ -398,6 +398,10 @@ instead of being overwritten.
   duration is only compared when the source reports one.
 - Usual causes are a full output disk, a damaged source or a killed encoder. Fix that and re-run. If the output
   plays correctly, report the file; the check is not configurable.
+- Some Matroska HEVC sources carry a bare 23-byte `hvcC` with no VPS/SPS/PPS; the parameter sets are only in the
+  bitstream. A plain stream copy of such a source into MP4 gave `output could not be probed`. SMA-NG now detects
+  this (ffprobe `extradata_size` of 23 bytes or less) and adds `-bsf:v hevc_mp4toannexb` to the copy, which
+  rebuilds the `hvcC`. Other HEVC copies are unchanged. If an older release failed such a file, re-run it.
 
 ### `[dolby-vision]` warning on re-encode
 

@@ -176,6 +176,8 @@ class MediaStreamInfo:
     * video_height - height of video in pixels
     * sample_aspect_ratio - pixel aspect ratio as reported by ffprobe
       (e.g. "1:1", "135:136"), or None when not reported
+    * extradata_size - codec extradata size in bytes (e.g. the hvcC record
+      of an HEVC stream), or None when ffprobe does not report it
   Audio-specific attributes are:
     * audio_channels - the number of channels in the stream
     * audio_samplerate - sample rate (Hz)
@@ -192,6 +194,7 @@ class MediaStreamInfo:
     self.video_width = None
     self.video_height = None
     self.sample_aspect_ratio = None
+    self.extradata_size = None
     self.fps = None
     self.video_level = None
     self.pix_fmt = None
@@ -324,6 +327,8 @@ class MediaStreamInfo:
     elif key == "sample_aspect_ratio":
       # ffprobe reports "N/A" or "0:1" when the stream carries no PAR.
       self.sample_aspect_ratio = val if val and ":" in val and not val.startswith("0:") else None
+    elif key == "extradata_size":
+      self.extradata_size = self.parse_int(val, None)
     elif key == "channels":
       self.audio_channels = self.parse_int(val)
     elif key == "sample_rate":

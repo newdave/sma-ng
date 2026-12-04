@@ -1251,6 +1251,7 @@ class MediaProcessor(FileOpsMixin):
     """(options, preopts, postopts) re-running ``options`` with the video copied, as the copy path builds them."""
     copy_video = {"codec": "copy", "map": options["video"]["map"]}
     bsf = self._video_bsf(info.video, info.video.codec)  # source family; HDR SEI is kept on a copy
+    bsf = self._copy_video_bsf(info.video, options.get("format"), bsf)
     if bsf:
       copy_video["bsf"] = bsf
     if options["video"].get("title"):
@@ -2579,6 +2580,24 @@ class MediaProcessor(FileOpsMixin):
     # as dvh1; players (Apple in particular) only engage Dolby Vision then.
     return "dvh1" if self.isDolbyVisionProfile5(video) else "hvc1"
 
+  # An hvcC record is 23 bytes before its VPS/SPS/PPS arrays.
+  _HVCC_HEADER_SIZE = 23
+
+  def _copy_video_bsf(self, video, output_format, bsf):
+    """``bsf`` for a copied video stream, with hevc_mp4toannexb first when the MP4 needs it.
+
+    An HEVC source whose hvcC holds no parameter sets (they are only in-band)
+    would be copied into an MP4 sample entry that cannot be initialised, and
+    the output fails to probe. hevc_mp4toannexb lets the MP4 muxer rebuild the
+    hvcC from the in-band parameter sets. A normal hvcC is left alone: the
+    filter would add parameter sets in-band at every keyframe.
+    """
+    size = video.extradata_size
+    if output_format != "mp4" or video.codec not in ["x265", "h265", "hevc"] or not size or size > self._HVCC_HEADER_SIZE:
+      return bsf
+    self.log.info("Copied HEVC stream has no parameter sets in its hvcC (extradata %d bytes); adding hevc_mp4toannexb so the MP4 hvcC is rebuilt [hevc-copy-empty-hvcc]." % size)
+    return "hevc_mp4toannexb,%s" % bsf if bsf else "hevc_mp4toannexb"
+
   def _video_codec_pool(self, hdr_input):
     """Allowed video codecs (video-codec, or hdr.codec for HDR input), with ffprobe names added."""
     vcodecs = self.settings.hdr.get("codec", []) if hdr_input and len(self.settings.hdr.get("codec", [])) > 0 else self.settings.vcodec
@@ -2915,6 +2934,8 @@ class MediaProcessor(FileOpsMixin):
     # it would delete real pictures. Pick SEI types for the codec that
     # actually lands in the output bitstream (source codec when copying).
     vbsf = self._video_bsf(info.video, info.video.codec if vcodec == "copy" else vcodec, strip_hdr_sei=hdrInput and not hdrOutput)
+    if vcodec == "copy":
+      vbsf = self._copy_video_bsf(info.video, self.settings.output_format, vbsf)
 
     if vcodec != "copy" and self.isDolbyVision(info.video.framedata):
       self.log.warning(
