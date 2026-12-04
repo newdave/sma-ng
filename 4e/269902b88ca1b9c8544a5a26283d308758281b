@@ -1,0 +1,29 @@
+tests/test_strip_ai_trailers.py
+  s_f4384a04e7e480::t_b47dbd745d6c0d 99-117,119-132,134-137
+  s_f4384a04e7e480::t_79b0c17cba0617 118,133,184
+  s_f4384a04e7e480::t_496c40a8161031 171-183,185-192
+CONTRIBUTING.md
+  s_f4384a04e7e480::t_c97dd4b8903de2 80-92
+  s_f4384a04e7e480::t_5402d65ed6029f 93-94
+.pre-commit-config.yaml
+  s_f4384a04e7e480::t_eed76026d45907 6-8,10-20
+scripts/strip_ai_trailers.py
+  s_f4384a04e7e480::t_3ec1d06ea0da45 15-21,68
+  s_f4384a04e7e480::t_fa11e7b4dc5bd3 26-27,29,31,54-57,67,69-71,73-101,110-111,114,116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4e269902b88ca1b9c8544a5a26283d308758281b",
+  "prompts": {},
+  "sessions": {
+    "s_f4384a04e7e480": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e7764369-e679-4eb1-ba15-87521a827e9d",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
