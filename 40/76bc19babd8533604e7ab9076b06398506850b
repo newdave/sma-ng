@@ -1,0 +1,38 @@
+scripts/strip_ai_trailers.py
+  s_f4384a04e7e480::t_5fef09c77799e4 1-81
+.pre-commit-config.yaml
+  s_f4384a04e7e480::t_0ee33499c3dc7e 6-7,9
+  s_f4384a04e7e480::t_2d8dc1abafced0 5,8,10,83-88
+  s_7202be1644f40b::t_84940aaf468cac 89
+tests/test_strip_ai_trailers.py
+  s_f4384a04e7e480::t_c262ba556a8c63 1-46,48-54,56-102,105-147
+  s_f4384a04e7e480::t_808ac5137b74cc 47
+  s_f4384a04e7e480::t_d2ec0911285408 55
+  s_f4384a04e7e480::t_a97a36bcf1d673 103-104
+CONTRIBUTING.md
+  s_f4384a04e7e480::t_94a8492e3222de 80-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4076bc19babd8533604e7ab9076b06398506850b",
+  "prompts": {},
+  "sessions": {
+    "s_7202be1644f40b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3300413b-c600-4bb0-b014-0b0282d5b84c",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_f4384a04e7e480": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e7764369-e679-4eb1-ba15-87521a827e9d",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
