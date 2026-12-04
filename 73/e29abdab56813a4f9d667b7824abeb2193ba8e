@@ -1,0 +1,21 @@
+scripts/strip_ai_trailers.py
+  s_f4384a04e7e480::t_96d91c2a3515ba 80,95-96
+tests/test_strip_ai_trailers.py
+  s_f4384a04e7e480::t_96d91c2a3515ba 208-210,226-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "73e29abdab56813a4f9d667b7824abeb2193ba8e",
+  "prompts": {},
+  "sessions": {
+    "s_f4384a04e7e480": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e7764369-e679-4eb1-ba15-87521a827e9d",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
