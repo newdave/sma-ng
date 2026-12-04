@@ -1,0 +1,36 @@
+resources/mediaprocessor.py
+  s_25f9b66d346934::t_a05a0230f980df 2937-2938
+  s_25f9b66d346934::t_e6ffd2147201d7 1254
+  s_25f9b66d346934::t_242b87b1e43941 2583-2600
+converter/ffmpeg.py
+  s_25f9b66d346934::t_77bc45bba98ff4 197
+  s_25f9b66d346934::t_1acacb0462067e 330-331
+  s_25f9b66d346934::t_582ec3fca38f8c 179-180
+tests/test_mediaprocessor.py
+  s_25f9b66d346934::t_f4e18ee42f8361 10186-10187
+  s_25f9b66d346934::t_6b4e52acbc2143 1719,1721
+  s_25f9b66d346934::t_0a06ec8e7fb386 10286-10292
+  s_25f9b66d346934::t_f2c5fe0b2d4f9d 1715
+  s_25f9b66d346934::t_144883265829c4 1702-1714,1716-1718,1720,1722-1733,1736-1774
+  s_25f9b66d346934::t_8902eb0ff017cb 1734-1735
+docs/troubleshooting.md
+  s_25f9b66d346934::t_a2a4cb5d049c71 401-404
+tests/test_ffmpeg_parse_extra.py
+  s_25f9b66d346934::t_846eb164507859 121-134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0cbc769c3156e2318f92f70b4346f62ee7811211",
+  "prompts": {},
+  "sessions": {
+    "s_25f9b66d346934": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7cceaaa3-45c9-4c36-9546-a8432685323a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
