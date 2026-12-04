@@ -10174,6 +10174,15 @@ class TestOutputLargerThanInput:
     assert any("[output-larger-than-input]" in w for w in warnings)
     assert all("\n" not in w for w in warnings)
 
+  def test_copy_fallback_strips_legacy_vsync_from_preopts(self, tmp_path):
+    # FFmpeg 9.1 aborts on -vsync before -i; the encode moved it into postopts already.
+    mp = self._mp()
+    mp.settings.preopts = ["-fflags", "+genpts", "-vsync", "0"]
+    src, big = self._files(tmp_path)
+    _result, calls = self._run(mp, src, big, self._info(), self._options(str(src)), postopts=("-fps_mode", "passthrough"))
+    assert calls[1][2] == ["-fflags", "+genpts"]
+    assert calls[1][3][:2] == ["-fps_mode", "passthrough"]
+
   def test_in_place_mp4_copy_keeps_first_output_name(self, tmp_path):
     # x.mp4 -> x.mp4: convert() renamed the input to x.mp4.original, so a plain
     # copy run would name its output x.mp4.mp4.

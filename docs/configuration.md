@@ -160,10 +160,14 @@ counts: deleted `completed`, `failed` and `cancelled` rows are added to an archi
 
 FFmpeg 9.1 removed the global `-vsync` option and rejects numeric `-fps_mode` values: it accepts only `passthrough`,
 `cfr`, `vfr` and `auto`. Write `postopts: [-fps_mode, passthrough]` (formerly `-vsync 0`), `cfr` (1), `vfr` (2) or
-`auto` (-1). For existing configs, SMA-NG rewrites `-vsync N` and numeric `-fps_mode N` in `postopts` to the named
-mode (`-vsync cfr` becomes `-fps_mode cfr`) and logs an `[fps-mode-legacy]` warning. It does not rewrite `preopts`,
-where `-fps_mode` is not valid; move the option to `postopts`. The old `drop` mode has no replacement, and FFmpeg 9.1
-rejects it.
+`auto` (-1). Existing configs keep working. SMA-NG rewrites them and logs a single-line `[fps-mode-legacy]` warning:
+
+- `-vsync N` and numeric `-fps_mode N` become the named mode, and `-vsync cfr` becomes `-fps_mode cfr`.
+- `drop` (discard timestamps) has no FFmpeg 9.1 equivalent and becomes `auto`, as does any unrecognised value.
+- A `-vsync` or `-fps_mode` pair in `preopts` is invalid before the input. SMA-NG moves it to the output options ahead
+  of `postopts`, so an explicit `postopts` value still wins, and applies the same rewrite and the `max-fps` rule.
+
+Unquoted YAML numbers in `preopts` and `postopts` (`postopts: [-vsync, 0]`) are read as strings.
 
 ### Output naming and overwrite safety
 

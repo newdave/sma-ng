@@ -1260,7 +1260,8 @@ class MediaProcessor(FileOpsMixin):
     copy_options["source"][0] = inputfile
     copy_options["video"] = copy_video
     # Encode preopts carry hwaccel decode and device setup; a copy needs only the operator's.
-    copy_preopts = list(self.settings.preopts)
+    # fps-mode pairs were already moved from preopts into ``postopts``.
+    copy_preopts, _moved = self._split_preopts_fps_mode(list(self.settings.preopts))
     copy_postopts = list(postopts)
     tag = self._copy_video_tag(info.video)
     if tag and not any(str(o).startswith("-tag:v") or o == "-vtag" for o in copy_postopts):
@@ -2560,8 +2561,9 @@ class MediaProcessor(FileOpsMixin):
         self.log.info("Source looks VFR; passing -fps_mode passthrough to preserve PTS/DTS [adaptive-vfr-passthrough].")
         postopts.extend(["-fps_mode", "passthrough"])
 
-    preopts.extend(self.settings.preopts)
-    postopts.extend(self._normalize_fps_mode(self.settings.postopts))
+    user_preopts, user_postopts = self._user_ffmpeg_opts()
+    preopts.extend(user_preopts)
+    postopts.extend(user_postopts)
     if options["video"].get("fps"):
       postopts = self._drop_non_cfr_fps_mode(postopts)
 
@@ -4419,22 +4421,71 @@ class MediaProcessor(FileOpsMixin):
     fitting = [r for r in STANDARD_FPS if r <= cap + 1e-6]
     return max(fitting) if fitting else cap
 
-  # FFmpeg 9 removed -vsync and accepts only named -fps_mode values.
-  _FPS_MODE_NAMES = {"0": "passthrough", "1": "cfr", "2": "vfr", "-1": "auto"}
+  # FFmpeg 9 removed -vsync and accepts only these named -fps_mode values.
+  _FPS_MODE_VALID = frozenset({"passthrough", "cfr", "vfr", "auto"})
+  # Legacy values and their FFmpeg 9 names. ``drop`` (discard timestamps) has
+  # no equivalent; ``auto`` is the closest mode FFmpeg 9.1 accepts.
+  _FPS_MODE_NAMES = {"0": "passthrough", "1": "cfr", "2": "vfr", "-1": "auto", "drop": "auto"}
+
+  @staticmethod
+  def _is_fps_mode_flag(flag):
+    flag = str(flag)
+    return flag in ("-vsync", "-fps_mode") or flag.startswith("-fps_mode:")
+
+  def _split_preopts_fps_mode(self, preopts):
+    """Split ``-vsync``/``-fps_mode`` pairs out of user *preopts*.
+
+    FFmpeg 9.1 has no global ``-vsync`` and ``-fps_mode`` is output-only, so
+    either in front of ``-i`` aborts the run. Returns ``(kept, moved)``; the
+    caller puts *moved* in the output options."""
+    kept, moved = [], []
+    i = 0
+    while i < len(preopts):
+      if self._is_fps_mode_flag(preopts[i]) and i + 1 < len(preopts):
+        moved.extend(preopts[i : i + 2])
+        i += 2
+        continue
+      kept.append(preopts[i])
+      i += 1
+    return kept, moved
+
+  def _user_ffmpeg_opts(self):
+    """Operator ``(preopts, postopts)`` made valid for FFmpeg 9.1.
+
+    fps-mode pairs from preopts move into the output options, ahead of the
+    explicit postopts so an explicit value still wins, then every pair is
+    normalised to a named ``-fps_mode``."""
+    preopts, moved = self._split_preopts_fps_mode(list(self.settings.preopts))
+    if moved:
+      self.log.warning("Moving fps-mode options from preopts to the output options: FFmpeg 9.1 rejects -vsync and -fps_mode before the input [fps-mode-legacy].")
+    return preopts, self._normalize_fps_mode(moved + list(self.settings.postopts))
 
   def _normalize_fps_mode(self, postopts):
-    """Rewrite legacy ``-vsync N`` and numeric ``-fps_mode N`` in user postopts
-    to the named ``-fps_mode`` FFmpeg 9 accepts. Named ``-vsync`` values keep
-    their value under ``-fps_mode``; anything else passes through unchanged."""
+    """Rewrite ``-vsync`` and invalid ``-fps_mode`` values to a named mode.
+
+    Numeric values map to their names (0 passthrough, 1 cfr, 2 vfr, -1 auto),
+    ``drop`` and unrecognised values become ``auto``, and ``-vsync`` becomes
+    ``-fps_mode``. Warnings name only the resulting mode, never operator text."""
     out = list(postopts)
     for i in range(len(out) - 1):
-      flag, value = str(out[i]), str(out[i + 1])
-      if flag != "-vsync" and not (flag == "-fps_mode" or flag.startswith("-fps_mode:")):
+      if not self._is_fps_mode_flag(out[i]):
         continue
+      flag, value = str(out[i]), str(out[i + 1]).strip().lower()
       new_flag = "-fps_mode" if flag == "-vsync" else flag
-      new_value = self._FPS_MODE_NAMES.get(value.strip(), value)
-      if (new_flag, new_value) != (flag, value):
-        self.log.warning("Rewriting postopts %s %s to %s %s: FFmpeg 9 rejects -vsync and numeric fps modes [fps-mode-legacy]." % (flag, value, new_flag, new_value))
+      if value in self._FPS_MODE_VALID:
+        new_value = value
+      elif value == "drop":
+        new_value = "auto"
+        self.log.warning("Rewriting fps mode drop to -fps_mode auto: FFmpeg 9.1 has no timestamp-discard equivalent [fps-mode-legacy].")
+      elif value in self._FPS_MODE_NAMES:
+        new_value = self._FPS_MODE_NAMES[value]
+        self.log.warning("Rewriting a numeric fps mode to -fps_mode %s: FFmpeg 9.1 rejects numeric values [fps-mode-legacy]." % new_value)
+      else:
+        new_value = "auto"
+        self.log.warning("Replacing an unrecognised fps mode with -fps_mode auto: FFmpeg 9.1 accepts only passthrough, cfr, vfr and auto [fps-mode-legacy].")
+      if new_flag != flag and value in self._FPS_MODE_VALID:
+        self.log.warning("Rewriting -vsync %s to -fps_mode %s: FFmpeg 9.1 removed -vsync [fps-mode-legacy]." % (new_value, new_value))
+      if new_flag != flag or value not in self._FPS_MODE_VALID:
         out[i], out[i + 1] = new_flag, new_value
     return out
 

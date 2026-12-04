@@ -889,6 +889,11 @@ class TestMaxFpsPostopts:
       (["-fps_mode", "0"], ["-fps_mode", "passthrough"]),
       (["-fps_mode:v", "2"], ["-fps_mode:v", "vfr"]),
       (["-vsync", 1], ["-fps_mode", "cfr"]),
+      # drop discarded timestamps; FFmpeg 9.1 has no equivalent, auto is the closest accepted mode.
+      (["-vsync", "drop"], ["-fps_mode", "auto"]),
+      (["-fps_mode", "drop"], ["-fps_mode", "auto"]),
+      (["-fps_mode:v", "drop"], ["-fps_mode:v", "auto"]),
+      (["-fps_mode", "bogus"], ["-fps_mode", "auto"]),
     ],
   )
   def test_legacy_vsync_and_numeric_fps_mode_are_rewritten(self, tmp_yaml, make_media_info, user_postopts, expected):
@@ -901,9 +906,12 @@ class TestMaxFpsPostopts:
     warnings = [c.args[0] for c in mp.log.warning.call_args_list if c.args and "fps-mode-legacy" in c.args[0]]
     assert len(warnings) == 1
     assert "\n" not in warnings[0]
+    # Only recognised mode names reach the log, never the operator's flag or operand text.
+    assert "bogus" not in warnings[0]
+    assert ":v" not in warnings[0]
     assert mp.settings.postopts == user_postopts
 
-  @pytest.mark.parametrize("user_postopts", [["-fps_mode", "passthrough"], ["-fps_mode", "drop"], ["-vsync"], ["-movflags", "+faststart"]])
+  @pytest.mark.parametrize("user_postopts", [["-fps_mode", "passthrough"], ["-fps_mode", "CFR"], ["-vsync"], ["-movflags", "+faststart"]])
   def test_named_fps_mode_and_unrelated_postopts_pass_through(self, tmp_yaml, make_media_info, user_postopts):
     mp = _gen_mp(tmp_yaml)
     mp.settings.postopts = list(user_postopts)
@@ -920,6 +928,40 @@ class TestMaxFpsPostopts:
     with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
       _options, _pre, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=info)
     assert postopts[-2:] == ["-fps_mode", "cfr"]
+
+  @pytest.mark.parametrize(
+    "user_preopts,user_postopts,expected_tail",
+    [
+      (["-vsync", "0"], [], ["-fps_mode", "passthrough"]),
+      (["-fflags", "+genpts", "-vsync", "drop"], ["-movflags", "+faststart"], ["-fps_mode", "auto", "-movflags", "+faststart"]),
+      # The moved pair goes first, so an explicit postopts value is last and wins.
+      (["-vsync", "2"], ["-fps_mode", "cfr"], ["-fps_mode", "vfr", "-fps_mode", "cfr"]),
+      (["-fps_mode:v", "1"], [], ["-fps_mode:v", "cfr"]),
+    ],
+  )
+  def test_legacy_fps_mode_in_preopts_moves_to_output_options(self, tmp_yaml, make_media_info, user_preopts, user_postopts, expected_tail):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.preopts = list(user_preopts)
+    mp.settings.postopts = list(user_postopts)
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      _options, preopts, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=make_media_info(video_codec="h264"))
+    assert not any(str(o).startswith(("-vsync", "-fps_mode")) for o in preopts)
+    assert "-fflags" not in user_preopts or preopts[-2:] == ["-fflags", "+genpts"]
+    assert postopts[-len(expected_tail) :] == expected_tail
+    warnings = [c.args[0] for c in mp.log.warning.call_args_list if c.args and "fps-mode-legacy" in c.args[0]]
+    assert any("Moving fps-mode options from preopts" in w for w in warnings)
+    assert all("\n" not in w for w in warnings)
+    assert mp.settings.preopts == user_preopts
+
+  def test_preopts_vsync_moved_then_dropped_under_the_max_fps_cap(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml, video_max_fps=23.976)
+    mp.settings.preopts = ["-vsync", "0"]
+    info = make_media_info(video_codec="h264")
+    info.video.fps = 29.97
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      _options, preopts, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=info)
+    assert "-vsync" not in preopts
+    assert "-fps_mode" not in postopts and "-vsync" not in postopts
 
   def test_qsv_codec_emits_the_rate(self):
     from converter.avcodecs import H265QSVCodec
