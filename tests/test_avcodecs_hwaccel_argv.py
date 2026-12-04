@@ -54,6 +54,15 @@ class TestNVEncH264:
     assert _vf(NVEncH264Codec().parse_options({**src, "codec": "h264_nvenc"})) == _vf(NVEncH265Codec().parse_options({**src, "codec": "h265_nvenc"}))
 
 
+class TestNVEncScaleCuda10Bit:
+  @pytest.mark.parametrize("cls", [NVEncH264Codec, NVEncH265Codec])
+  def test_10bit_pix_fmt_folds_into_scale_cuda(self, cls):
+    opts = cls().parse_options({"codec": cls.codec_name, "pix_fmt": "yuv420p10le", "width": 1280})
+    assert _vf(opts) == "scale_cuda=w=1280:h=trunc(ow/a/2)*2:format=yuv420p10le"
+    assert "scale_npp" not in " ".join(opts)
+    assert "-pix_fmt" not in opts
+
+
 class TestNVEncPresetCompatibility:
   @pytest.mark.parametrize("cls", [NVEncH264Codec, NVEncH265Codec])
   @pytest.mark.parametrize(
@@ -77,6 +86,13 @@ class TestNVEncPresetCompatibility:
       ("10", "p4", "lossless"),
       ("losslesshp", "p1", "lossless"),
       ("11", "p1", "lossless"),
+      # Boundaries: 1-3 are the slow/medium/fast names FFmpeg 9 still accepts; 12-18 are p1-p7.
+      ("1", "slow", None),
+      ("3", "fast", None),
+      ("12", "p1", None),
+      ("18", "p7", None),
+      ("medium", "medium", None),
+      ("p5", "p5", None),
     ],
   )
   def test_legacy_preset_name_and_number_keep_ffmpeg8_mapping(self, cls, preset, expected_preset, expected_tune):
