@@ -56,11 +56,23 @@ class TestNVEncH264:
 
 class TestNVEncScaleCuda10Bit:
   @pytest.mark.parametrize("cls", [NVEncH264Codec, NVEncH265Codec])
-  def test_10bit_pix_fmt_folds_into_scale_cuda(self, cls):
+  def test_10bit_pix_fmt_folds_into_scale_cuda_as_p010le(self, cls):
+    # FFmpeg 9.1 NVENC takes P010 for 10-bit 4:2:0, not planar yuv420p10le.
     opts = cls().parse_options({"codec": cls.codec_name, "pix_fmt": "yuv420p10le", "width": 1280})
-    assert _vf(opts) == "scale_cuda=w=1280:h=trunc(ow/a/2)*2:format=yuv420p10le"
+    assert _vf(opts) == "scale_cuda=w=1280:h=trunc(ow/a/2)*2:format=p010le"
+    assert "yuv420p10le" not in " ".join(opts)
     assert "scale_npp" not in " ".join(opts)
     assert "-pix_fmt" not in opts
+
+  @pytest.mark.parametrize("cls", [NVEncH264Codec, NVEncH265Codec])
+  def test_10bit_pix_fmt_only_emits_p010le_surface(self, cls):
+    opts = cls().parse_options({"codec": cls.codec_name, "pix_fmt": "yuv420p10le"})
+    assert _vf(opts) == "scale_cuda=format=p010le"
+
+  def test_8bit_yuv420p_unchanged(self):
+    # NVENC accepts planar yuv420p directly, so 8-bit stays as configured.
+    opts = NVEncH265Codec().parse_options({"codec": "h265_nvenc", "pix_fmt": "yuv420p"})
+    assert _vf(opts) == "scale_cuda=format=yuv420p"
 
 
 class TestNVEncPresetCompatibility:

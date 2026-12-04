@@ -1214,6 +1214,13 @@ QSV_SURFACE_FMT_MAP = {
   "yuv420p12le": "p012le",
 }
 
+# FFmpeg 9.1 NVENC registers P010 (not planar yuv420p10le) for 10-bit 4:2:0,
+# so scale_cuda must emit the semi-planar surface. 8-bit yuv420p stays as is:
+# NVENC accepts it directly.
+NVENC_SURFACE_FMT_MAP = {
+  "yuv420p10le": "p010le",
+}
+
 
 def parse_filter_segments(chain):
   """Split a ``-vf`` chain into ``(name, args, raw)`` tuples.
@@ -1437,12 +1444,15 @@ class HWAccelVideoCodec:
 
     For QSV and VAAPI, also translate CPU planar names (yuv420p,
     yuv420p10le) to the matching surface name (nv12, p010le) since
-    scale_qsv/vpp_qsv/scale_vaapi refuse the CPU names.
+    scale_qsv/vpp_qsv/scale_vaapi refuse the CPU names. For NVENC, map
+    yuv420p10le to p010le: hevc_nvenc has no planar 10-bit 4:2:0 input.
     """
     if "pix_fmt" in safe:
       value = safe["pix_fmt"]
       if self.hw_prefix in ("qsv", "vaapi"):
         value = self._QSV_SURFACE_FMT_MAP.get(value, value)
+      elif self.hw_prefix == "nvenc":
+        value = NVENC_SURFACE_FMT_MAP.get(value, value)
       safe[self.hw_prefix + "_pix_fmt"] = value
       del safe["pix_fmt"]
 

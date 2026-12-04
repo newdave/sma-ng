@@ -276,8 +276,10 @@ H.264 and HEVC NVENC use `scale_cuda`, including the `h264_nvenc_cuda` and `h265
 FFmpeg 9 removed `scale_npp`. Update custom NVIDIA scaling filters to `scale_cuda`.
 The Docker build uses Video Codec SDK 13.0 headers (`nv-codec-headers` `n13.0.19.1`) and requires NVIDIA driver
 570.0 or newer on the host for NVENC. An older driver fails with `Driver does not support the required nvenc API
-version`; see [Troubleshooting](troubleshooting.md#nvenc-fails-with-driver-does-not-support-the-required-nvenc-api-version).
-Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings.
+version`; see
+[Troubleshooting](troubleshooting.md#nvenc-fails-with-driver-does-not-support-the-required-nvenc-api-version).
+Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings. FFmpeg 9.1 NVENC takes 10-bit 4:2:0 only as
+`p010le`, so `pix-fmt: [yuv420p10le]` is sent to `scale_cuda` as `format=p010le`.
 
 **H.264 NVENC profile default changed.** With no `profile` set, FFmpeg 9.1 encodes `h264_nvenc` at the High profile.
 FFmpeg 8.1.2 used Main. SMA-NG does not pin a profile, so the image now writes High. Set `profile: [main]` for
