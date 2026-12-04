@@ -1,0 +1,48 @@
+docs/configuration.md
+  s_85802a5b91e462::t_8e98663343dfca 161-164
+converter/avcodecs.py
+  s_85802a5b91e462::t_6b17e4ea545854 1579-1580
+  s_19a4bf791d54c1::t_adab43757b8a58 1538-1556,1560-1568
+  s_85802a5b91e462::t_ce5be10bbc1c0f 1535-1537,1557-1559,1569-1578,1581-1583,1591,1608,2190,2207,2580,2586-2587
+docs/hardware-acceleration.md
+  s_85802a5b91e462::t_f015a8f87e4345 22,414
+  s_85802a5b91e462::t_ce5be10bbc1c0f 274-275
+  s_85802a5b91e462::t_078493c2aa2b59 23-24,276-278
+tests/test_avcodecs_hwaccel_argv.py
+  s_85802a5b91e462::t_d780f9276296b2 57-90,97-98,100-116
+  s_85802a5b91e462::t_6b17e4ea545854 91-96
+  s_19a4bf791d54c1::t_adab43757b8a58 99
+  s_85802a5b91e462::t_ce5be10bbc1c0f 45,50
+  s_19a4bf791d54c1::t_352d907e29b28d 11,117-118
+docker/Dockerfile
+  s_85802a5b91e462::t_ce5be10bbc1c0f 51,100,142
+  s_85802a5b91e462::t_223fc1d1cab2b3 2,20,26
+tests/test_avcodecs.py
+  s_85802a5b91e462::t_ce5be10bbc1c0f 1696,1702,1708
+tests/test_docker.py
+  s_85802a5b91e462::t_836fb811b58849 115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "83590b76def8b09fb07f501e4f5c1ca778e90f78",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_85802a5b91e462": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a241e4-b88e-77e1-986d-853b84c89341",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
