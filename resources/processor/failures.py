@@ -309,7 +309,7 @@ _CAUSE_PATTERNS: tuple[tuple[re.Pattern[str], FfmpegFailureCause, str], ...] = (
   (
     re.compile(r"non[- ]monotonic.*(?:DTS|PTS)|DTS.*<.*PTS|PTS.*<.*DTS|invalid (?:DTS|PTS)", re.IGNORECASE),
     FfmpegFailureCause.PTS_DTS_NONMONOTONIC,
-    "PTS/DTS ordering went non-monotonic — usually a VFR Matroska source remuxed as mp4. SMA-NG should pass -fps_mode passthrough (or -vsync 0) to preserve frame timestamps.",
+    "PTS/DTS ordering went non-monotonic — usually a VFR Matroska source remuxed as mp4. SMA-NG should pass -fps_mode passthrough to preserve frame timestamps.",
   ),
   (
     re.compile(r"too many B[- ]frames|B[- ]frames.*not (?:allowed|supported).*copy|cannot copy.*B[- ]frame", re.IGNORECASE),

@@ -158,9 +158,12 @@ counts: deleted `completed`, `failed` and `cancelled` rows are added to an archi
 | `postopts` | list | | Extra FFmpeg options after codec options |
 | `regex-directory-replace` | string | `[^\w\-_\. ]` | Regex of characters replaced when sanitising directory names; loaded for compatibility and not currently consumed by the pipeline |
 
-FFmpeg 9 removed the global `-vsync` option. In custom `preopts` or `postopts`, replace it with output
-`postopts: [-fps_mode, passthrough]` (formerly `-vsync 0`), `cfr` (1), `vfr` (2), or `auto` (-1).
-The old `drop` mode has no direct replacement. Use the mode that matches your timestamp requirements.
+FFmpeg 9.1 removed the global `-vsync` option and rejects numeric `-fps_mode` values: it accepts only `passthrough`,
+`cfr`, `vfr` and `auto`. Write `postopts: [-fps_mode, passthrough]` (formerly `-vsync 0`), `cfr` (1), `vfr` (2) or
+`auto` (-1). For existing configs, SMA-NG rewrites `-vsync N` and numeric `-fps_mode N` in `postopts` to the named
+mode (`-vsync cfr` becomes `-fps_mode cfr`) and logs an `[fps-mode-legacy]` warning. It does not rewrite `preopts`,
+where `-fps_mode` is not valid; move the option to `postopts`. The old `drop` mode has no replacement, and FFmpeg 9.1
+rejects it.
 
 ### Output naming and overwrite safety
 

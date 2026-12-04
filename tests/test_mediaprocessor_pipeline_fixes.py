@@ -878,6 +878,49 @@ class TestMaxFpsPostopts:
       _options, _pre, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=make_media_info(video_codec="h264"))
     assert postopts[-2:] == ["-fps_mode", "passthrough"]
 
+  @pytest.mark.parametrize(
+    "user_postopts,expected",
+    [
+      (["-vsync", "0"], ["-fps_mode", "passthrough"]),
+      (["-vsync", "1"], ["-fps_mode", "cfr"]),
+      (["-vsync", "2"], ["-fps_mode", "vfr"]),
+      (["-vsync", "-1"], ["-fps_mode", "auto"]),
+      (["-vsync", "vfr"], ["-fps_mode", "vfr"]),
+      (["-fps_mode", "0"], ["-fps_mode", "passthrough"]),
+      (["-fps_mode:v", "2"], ["-fps_mode:v", "vfr"]),
+      (["-vsync", 1], ["-fps_mode", "cfr"]),
+    ],
+  )
+  def test_legacy_vsync_and_numeric_fps_mode_are_rewritten(self, tmp_yaml, make_media_info, user_postopts, expected):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.postopts = list(user_postopts)
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      _options, _pre, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=make_media_info(video_codec="h264"))
+    assert postopts[-2:] == expected
+    assert "-vsync" not in postopts
+    warnings = [c.args[0] for c in mp.log.warning.call_args_list if c.args and "fps-mode-legacy" in c.args[0]]
+    assert len(warnings) == 1
+    assert "\n" not in warnings[0]
+    assert mp.settings.postopts == user_postopts
+
+  @pytest.mark.parametrize("user_postopts", [["-fps_mode", "passthrough"], ["-fps_mode", "drop"], ["-vsync"], ["-movflags", "+faststart"]])
+  def test_named_fps_mode_and_unrelated_postopts_pass_through(self, tmp_yaml, make_media_info, user_postopts):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.postopts = list(user_postopts)
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      _options, _pre, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=make_media_info(video_codec="h264"))
+    assert postopts[-len(user_postopts) :] == user_postopts
+    assert not [c for c in mp.log.warning.call_args_list if c.args and "fps-mode-legacy" in c.args[0]]
+
+  def test_legacy_vsync_cfr_survives_the_max_fps_cap(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml, video_max_fps=23.976)
+    mp.settings.postopts = ["-vsync", "1"]
+    info = make_media_info(video_codec="h264")
+    info.video.fps = 29.97
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      _options, _pre, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=info)
+    assert postopts[-2:] == ["-fps_mode", "cfr"]
+
   def test_qsv_codec_emits_the_rate(self):
     from converter.avcodecs import H265QSVCodec
 

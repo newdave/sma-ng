@@ -2561,7 +2561,7 @@ class MediaProcessor(FileOpsMixin):
         postopts.extend(["-fps_mode", "passthrough"])
 
     preopts.extend(self.settings.preopts)
-    postopts.extend(self.settings.postopts)
+    postopts.extend(self._normalize_fps_mode(self.settings.postopts))
     if options["video"].get("fps"):
       postopts = self._drop_non_cfr_fps_mode(postopts)
 
@@ -4418,6 +4418,25 @@ class MediaProcessor(FileOpsMixin):
     cap = next((exact for named, exact in NTSC_FPS.items() if abs(max_fps - named) < 0.01), max_fps)
     fitting = [r for r in STANDARD_FPS if r <= cap + 1e-6]
     return max(fitting) if fitting else cap
+
+  # FFmpeg 9 removed -vsync and accepts only named -fps_mode values.
+  _FPS_MODE_NAMES = {"0": "passthrough", "1": "cfr", "2": "vfr", "-1": "auto"}
+
+  def _normalize_fps_mode(self, postopts):
+    """Rewrite legacy ``-vsync N`` and numeric ``-fps_mode N`` in user postopts
+    to the named ``-fps_mode`` FFmpeg 9 accepts. Named ``-vsync`` values keep
+    their value under ``-fps_mode``; anything else passes through unchanged."""
+    out = list(postopts)
+    for i in range(len(out) - 1):
+      flag, value = str(out[i]), str(out[i + 1])
+      if flag != "-vsync" and not (flag == "-fps_mode" or flag.startswith("-fps_mode:")):
+        continue
+      new_flag = "-fps_mode" if flag == "-vsync" else flag
+      new_value = self._FPS_MODE_NAMES.get(value.strip(), value)
+      if (new_flag, new_value) != (flag, value):
+        self.log.warning("Rewriting postopts %s %s to %s %s: FFmpeg 9 rejects -vsync and numeric fps modes [fps-mode-legacy]." % (flag, value, new_flag, new_value))
+        out[i], out[i + 1] = new_flag, new_value
+    return out
 
   def _drop_non_cfr_fps_mode(self, postopts):
     """Remove ``-fps_mode``/``-vsync`` pairs other than ``cfr`` when a max-fps
