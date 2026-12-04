@@ -1,0 +1,29 @@
+converter/avcodecs.py
+  s_19a4bf791d54c1::t_f8db7eebad6ed0 1694-1696
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_19a4bf791d54c1::t_c40d259e1bd73b 971-981,987-999,1001-1002,1005,1010,1012-1013,1015-1022,1024,1026-1027
+  s_19a4bf791d54c1::t_4cc0fd9327129b 1007-1008
+  s_19a4bf791d54c1::t_9711da7dcb36db 1000,1003-1004,1006,1011,1014,1023,1025
+  s_19a4bf791d54c1::t_964e1ddbded07b 982-986
+  s_19a4bf791d54c1::t_e663f03c60a9fd 1009
+docs/hardware-acceleration.md
+  s_19a4bf791d54c1::t_938686e8fe2b06 24-26
+resources/mediaprocessor.py
+  s_19a4bf791d54c1::t_f8db7eebad6ed0 2483-2486
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f7bf7eacfd5ab3fd48b5cf9032b3e3adaced7ff9",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
