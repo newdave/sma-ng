@@ -1699,6 +1699,79 @@ class TestForceReencode:
     assert ".force-reencode" in options["video"]["debug"]
 
 
+class TestHevcCopyEmptyHvcc:
+  """An HEVC copy whose hvcC has no parameter sets gets hevc_mp4toannexb so the MP4 hvcC is rebuilt (SMANG-45)."""
+
+  def _make_mp(self, tmp_yaml, vcodec=("hevc",), output_format="mp4", removebvs=False):
+    mp = TestForceReencode()._make_mp(tmp_yaml, force_reencode=False)
+    mp.settings.vcodec = list(vcodec)
+    mp.settings.output_format = output_format
+    mp.settings.removebvs = removebvs
+    return mp
+
+  def _video(self, mp, make_media_info, codec="hevc", extradata_size=23, framedata=None):
+    info = make_media_info(video_codec=codec, video_bitrate=1_000_000, total_bitrate=1_128_000, audio_bitrate=128_000)
+    info.video.extradata_size = extradata_size
+    info.video.color = {"space": "bt709", "transfer": "bt709", "primaries": "bt709"}  # SDR: no HDR SEI strip
+    if framedata is not None:
+      info.video.framedata = framedata
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      options, _preopts, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=info)
+    assert options is not None
+    self.postopts = postopts
+    return options["video"]
+
+  @pytest.mark.parametrize("size", [23, 22, 1])
+  def test_empty_hvcc_copy_into_mp4_adds_annexb_bsf(self, tmp_yaml, make_media_info, size):
+    from converter.avcodecs import VideoCopyCodec
+
+    mp = self._make_mp(tmp_yaml)
+    video = self._video(mp, make_media_info, extradata_size=size)
+    assert video["codec"] == "copy"
+    assert video["bsf"] == "hevc_mp4toannexb"
+    opts = VideoCopyCodec().parse_options(video)
+    assert opts[opts.index("-bsf:v") + 1] == "hevc_mp4toannexb"
+    assert self.postopts[self.postopts.index("-tag:v") + 1] == "hvc1"  # tag still applied
+    assert "hevc_mp4toannexb" not in self.postopts  # not via the global postopts
+    infos = [c.args[0] for c in mp.log.info.call_args_list if c.args]
+    assert any("[hevc-copy-empty-hvcc]" in m for m in infos)
+
+  def test_chained_before_filter_units(self, tmp_yaml, make_media_info):
+    mp = self._make_mp(tmp_yaml, removebvs=True)
+    mp.hasBitstreamVideoSubs = MagicMock(return_value=True)
+    video = self._video(mp, make_media_info)
+    assert video["bsf"] == "hevc_mp4toannexb,filter_units=remove_types=39|40"
+
+  @pytest.mark.parametrize("size", [2429, 24, 0, None])
+  def test_hvcc_with_parameter_sets_or_no_hvcc_left_alone(self, tmp_yaml, make_media_info, size):
+    # 0 / None: no hvcC at all; such a Matroska stream does not probe and the bsf does not repair it.
+    mp = self._make_mp(tmp_yaml)
+    video = self._video(mp, make_media_info, extradata_size=size)
+    assert video["codec"] == "copy"
+    assert video.get("bsf") is None
+
+  def test_mkv_output_left_alone(self, tmp_yaml, make_media_info):
+    mp = self._make_mp(tmp_yaml, output_format="mkv")
+    video = self._video(mp, make_media_info)
+    assert video["codec"] == "copy"
+    assert video.get("bsf") is None
+
+  def test_non_hevc_copy_left_alone(self, tmp_yaml, make_media_info):
+    mp = self._make_mp(tmp_yaml, vcodec=("h264",))
+    mp.settings.vprofile = []
+    video = self._video(mp, make_media_info, codec="h264")
+    assert video["codec"] == "copy"
+    assert video.get("bsf") is None
+
+  @pytest.mark.parametrize("vcodec", ["h265qsv", "h265"])
+  def test_encode_left_alone(self, tmp_yaml, make_media_info, vcodec):
+    mp = self._make_mp(tmp_yaml, vcodec=(vcodec,))
+    mp.settings.force_reencode = True
+    video = self._video(mp, make_media_info)
+    assert video["codec"] == vcodec
+    assert "hevc_mp4toannexb" not in (video.get("bsf") or "")
+
+
 class TestUnknownSourceBitrateEncoderFamilies:
   """Unknown source bitrate: each encoder family gets a quality mode it supports, never FFmpeg's 200k default."""
 
@@ -10110,8 +10183,8 @@ class TestOutputLargerThanInput:
     streams = [SimpleNamespace(type="video", codec="hevc", attached_pic=False) for _ in range(videos)]
     return SimpleNamespace(streams=streams, cover_art=[], format=SimpleNamespace(duration=duration))
 
-  def _info(self, codec="hevc", pix_fmt="yuv420p10le", container="matroska,webm"):
-    video = SimpleNamespace(codec=codec, pix_fmt=pix_fmt, framedata={}, dv_profile=None, color={})
+  def _info(self, codec="hevc", pix_fmt="yuv420p10le", container="matroska,webm", extradata_size=2429):
+    video = SimpleNamespace(codec=codec, pix_fmt=pix_fmt, framedata={}, dv_profile=None, color={}, extradata_size=extradata_size)
     return SimpleNamespace(video=video, format=SimpleNamespace(format=container))
 
   def _options(self, src, codec="hevc_qsv", debug="video.max-bitrate", bsf=None, pix_fmt=None):
@@ -10209,6 +10282,13 @@ class TestOutputLargerThanInput:
     options = self._options(str(src), bsf="filter_units=remove_types=39")
     _, calls = self._run(mp, src, big, self._info(), options)
     assert "bsf" not in calls[1][1]["video"]
+
+  def test_empty_hvcc_copy_adds_annexb_bsf(self, tmp_path):
+    # SMANG-45: the hvcC holds no parameter sets, so the MP4 must rebuild it.
+    mp = self._mp()
+    src, big = self._files(tmp_path)
+    _, calls = self._run(mp, src, big, self._info(extradata_size=23), self._options(str(src)))
+    assert calls[1][1]["video"]["bsf"] == "hevc_mp4toannexb"
 
   def test_dolby_vision_p5_copy_tagged_dvh1(self, tmp_path):
     mp = self._mp()
