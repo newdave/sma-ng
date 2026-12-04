@@ -337,6 +337,15 @@ usually the FFmpeg build lacks the decoder, or the source is damaged and needs r
 - The job succeeds but runs slower. Fix the hardware issue (see below) to get GPU speed back, or set
   `fallback-policy: hw_only` while you diagnose it.
 
+### NVENC fails with `Driver does not support the required nvenc API version`
+
+The host NVIDIA driver is older than the NVENC API that the image's FFmpeg was built against. The Docker image uses
+Video Codec SDK 13.0 headers, which need driver 570.0 or newer.
+
+- Check the host driver version: `nvidia-smi --query-gpu=driver_version --format=csv,noheader`
+- Update the host driver to 570.0 or newer, then restart the container.
+- Until then, `fallback-policy: aggressive` finishes these jobs on the CPU.
+
 ### Output written as `name.2.mp4`
 
 SMA-NG never overwrites an existing file. When the output name is taken, the new output gets a number instead.

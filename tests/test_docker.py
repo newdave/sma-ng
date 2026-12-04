@@ -124,6 +124,15 @@ class TestDockerfileFFmpegBuild:
   def test_enable_ffnvcodec(self, dockerfile_raw):
     assert "--enable-ffnvcodec" in dockerfile_raw
 
+  def test_cuda_scaler_built_with_clang(self, dockerfile_raw):
+    # scale_cuda needs CUDA kernels compiled by clang (--enable-cuda-llvm); FFmpeg 9 removed scale_npp.
+    assert "--enable-cuda-llvm" in dockerfile_raw
+    assert re.search(r"^\s+clang \\$", dockerfile_raw, re.MULTILINE)
+
+  def test_nv_codec_headers_pinned_to_sdk_13_0(self, dockerfile_raw):
+    # SDK 13.0 keeps the NVENC driver floor at 570; 13.1 headers would raise it to 610.
+    assert "ARG NV_CODEC_HEADERS_VERSION=n13.0.19.1" in dockerfile_raw.splitlines()
+
   def test_enable_libvpl_for_qsv(self, dockerfile_raw):
     assert "--enable-libvpl" in dockerfile_raw
 
