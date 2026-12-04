@@ -20,8 +20,9 @@ SMA-NG supports Intel QSV, VAAPI, NVIDIA NVENC and Apple VideoToolbox. AMD AMF i
 VAAPI.
 
 The Docker image builds FFmpeg 9.1 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
-with Intel QSV (oneVPL) on amd64. FFmpeg 9 removed OpenMAX. On systems using `h264_omx`,
-select `h264_v4l2m2m` if the hardware and driver support it, or `h264` for software encoding.
+with Intel QSV (oneVPL) on amd64. FFmpeg 9 removed OpenMAX: a configured `h264_omx` now encodes with software
+`h264` (libx264) and logs an `[omx-removed]` warning. Select `h264_v4l2m2m` if the hardware and driver support it,
+or replace `h264_omx` with `h264`.
 
 When a hardware encode fails, the default `fallback-policy: aggressive` retries along a ladder that ends in a
 software encode, so the job still finishes. See [Full-software fallback](configuration.md#full-software-fallback)
@@ -88,7 +89,7 @@ bitrate target and lets constant quality drive the encode:
 
 - Software x264 and x265, and VideoToolbox on Apple Silicon, keep a `max-bitrate` ceiling as a capped CRF.
 - Other encoders drop the VBV `maxrate` and `bufsize` values, because they reject or ignore VBV without a bitrate.
-- Encoders that have no constant-quality mode (for example VideoToolbox on Intel Macs, V4L2 M2M, OMX, and the
+- Encoders that have no constant-quality mode (for example VideoToolbox on Intel Macs, V4L2 M2M, and the
   software `mpeg4`/`divx`, `theora`, `h263` and `flv` encoders) get a conservative target by output height: 20000 kbps for 2160p, 10000 for 1440p, 6000 for 1080p, 3000 for 720p and 1500 below
   that, never above `max-bitrate`.
 

@@ -453,7 +453,7 @@ class VideoCodec(BaseCodec):
     "color_space": str,
   }
 
-  # True for encoders with no constant-quality default (V4L2 M2M, OMX, mpeg4,
+  # True for encoders with no constant-quality default (V4L2 M2M, mpeg4,
   # theora, h263, flv, mpeg1/2): without a bitrate target they silently fall
   # to FFmpeg's 200 kb/s default, so the planner must always give them one.
   needs_bitrate_target = False
@@ -1674,12 +1674,17 @@ class VideotoolboxEncH264(VideotoolboxVideoCodec, H264Codec):
 
 class OMXH264Codec(H264Codec):
   """
-  OMX H.264/AVC video codec.
+  ``h264_omx`` alias for software H.264 (libx264).
+
+  FFmpeg 9 removed the OpenMAX encoder. Existing configs that name ``h264_omx``
+  encode with libx264 instead of failing (including under ``hw_only``).
   """
 
   codec_name = "h264_omx"
-  ffmpeg_codec_name = "h264_omx"
-  needs_bitrate_target = True
+
+  def parse_options(self, opt, stream=0):
+    _logging.getLogger(__name__).warning("h264_omx was removed in FFmpeg 9; encoding with software h264 (libx264) instead [omx-removed].")
+    return super().parse_options(opt, stream)
 
 
 class VAAPIVideoCodec(HWAccelVideoCodec):

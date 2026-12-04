@@ -108,7 +108,9 @@ def _strip_qsv_input_pipeline_from_preopts(preopts):
 
 # Hardware encoder (SMA codec name) -> software encoder of the same family,
 # used by the last-resort ``full_sw`` tier. Covers every hardware encoder
-# family SMA-NG can emit (QSV, VAAPI, NVENC, VideoToolbox, V4L2 M2M, OMX).
+# family SMA-NG can emit (QSV, VAAPI, NVENC, VideoToolbox, V4L2 M2M).
+# ``h264_omx`` is absent on purpose: FFmpeg 9 removed OpenMAX, so it is a
+# libx264 alias (``OMXH264Codec``) and already runs as a software encode.
 # AV1 maps to SVT-AV1: libaom (``av1``) is an order of magnitude slower and
 # would turn a rescued 4K job into a multi-day encode.
 _HW_CODEC_TO_SW = {
@@ -141,10 +143,9 @@ _HW_CODEC_TO_SW = {
   "h264_videotoolbox": "h264",
   "h265_videotoolbox": "h265",
   "hevc_videotoolbox": "h265",
-  # V4L2 M2M / OMX
+  # V4L2 M2M
   "h264_v4l2m2m": "h264",
   "hevc_v4l2m2m": "h265",
-  "h264_omx": "h264",
 }
 
 # Video option keys that only mean something to a hardware encoder. The
@@ -770,7 +771,7 @@ VBV_PEAK_RATIO = 1.5
 
 # Conservative H.264-class targets (kbps) by output height, used only when the
 # source bitrate is unknown and the encoder has no constant-quality mode
-# (V4L2 M2M, OMX); without a target FFmpeg would fall to its 200 kb/s default.
+# (V4L2 M2M, legacy encoders); without a target FFmpeg would fall to its 200 kb/s default.
 UNKNOWN_BITRATE_FALLBACK_KBPS = ((2160, 20000), (1440, 10000), (1080, 6000), (720, 3000), (0, 1500))
 
 # Exact rationals for the NTSC frame rates a max-fps setting names approximately.

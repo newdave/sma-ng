@@ -1800,7 +1800,7 @@ class TestUnknownSourceBitrateEncoderFamilies:
       assert "-maxrate:v" not in args
       assert "-bufsize" not in args
 
-  @pytest.mark.parametrize("vcodec", ["h264_v4l2m2m", "h264_omx", "hevc_v4l2m2m"])
+  @pytest.mark.parametrize("vcodec", ["h264_v4l2m2m", "hevc_v4l2m2m"])
   @pytest.mark.parametrize("height, expected_kbps", [(2160, 20000), (1080, 6000), (720, 3000)])
   def test_no_quality_mode_encoder_uses_resolution_fallback(self, tmp_yaml, make_media_info, vcodec, height, expected_kbps):
     mp = self._make_mp(tmp_yaml, vcodec, global_quality=0, vmaxbitrate=0)
