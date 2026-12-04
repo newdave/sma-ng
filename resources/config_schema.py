@@ -156,6 +156,17 @@ class ConverterSettings(_Base):
   postopts: list[str] = Field(default_factory=list)
   regex_directory_replace: str = r"[^\w\-_\. ]"
 
+  @field_validator("preopts", "postopts", mode="before")
+  @classmethod
+  def _stringify_numeric_opts(cls, value: Any) -> Any:
+    """Accept unquoted YAML numbers such as ``postopts: [-vsync, 0]``.
+
+    FFmpeg arguments are strings; YAML parses a bare ``0`` or ``1.5`` as a
+    number. Booleans and other types are left for normal validation."""
+    if isinstance(value, (list, tuple)):
+      return [str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v for v in value]
+    return value
+
   @model_validator(mode="before")
   @classmethod
   def _migrate_software_fallback(cls, data):

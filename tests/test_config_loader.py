@@ -89,6 +89,23 @@ class TestLoadErrors:
     with pytest.raises(ConfigError, match="not a YAML mapping"):
       loader.load(p)
 
+  def test_unquoted_numeric_preopts_and_postopts_become_strings(self, loader, write_yaml):
+    # YAML parses a bare 0 / -1 / 1.5 as a number; FFmpeg arguments are strings.
+    p = write_yaml("base:\n  converter:\n    preopts: [-vsync, -1]\n    postopts: [-vsync, 0, -r, 23.976, -fps_mode, cfr]\n")
+    cfg = loader.load(p)
+    assert cfg.base.converter.preopts == ["-vsync", "-1"]
+    assert cfg.base.converter.postopts == ["-vsync", "0", "-r", "23.976", "-fps_mode", "cfr"]
+
+  def test_unquoted_numeric_postopts_in_profile_overlay(self, loader, write_yaml):
+    p = write_yaml("base:\n  converter:\n    postopts: [-movflags, +faststart]\nprofiles:\n  rq:\n    converter:\n      postopts: [-vsync, 2]\n")
+    resolved = loader.apply_profile(loader.load(p), "rq")
+    assert resolved.converter.postopts == ["-vsync", "2"]
+
+  def test_boolean_postopts_still_rejected(self, loader, write_yaml):
+    p = write_yaml("base:\n  converter:\n    postopts: [-flag, true]\n")
+    with pytest.raises(ConfigError, match="Config validation failed"):
+      loader.load(p)
+
   def test_rejects_invalid_type(self, loader, write_yaml):
     p = write_yaml("daemon:\n  port: not-a-number\n")
     with pytest.raises(ConfigError, match="Config validation failed"):
