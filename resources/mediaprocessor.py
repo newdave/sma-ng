@@ -106,6 +106,47 @@ def _strip_qsv_input_pipeline_from_preopts(preopts):
   return out if changed else None
 
 
+# FFmpeg 9.1 fftools options that take NO argument: the OPT_TYPE_BOOL options
+# and the argument-less OPT_TYPE_FUNC options in fftools/ffmpeg_opt.c and
+# opt_common.h. Booleans also accept a ``no`` prefix (``-nostdin``). Every
+# other option, including codec/format AVOptions, takes exactly one value.
+# Limitation: an option added after 9.1 with no argument is treated as
+# value-taking, so a -vsync right after it is left alone (fails safe).
+_FFMPEG_NOARG_OPTIONS = frozenset(
+  {
+    "L", "accurate_seek", "an", "auto_conversion_filters", "autorotate", "autoscale", "benchmark", "benchmark_all",
+    "bitexact", "bsfs", "buildconf", "codecs", "colors", "copy_unknown", "copyinkf", "copyts", "debug_ts", "decoders",
+    "demuxers", "devices", "display_hflip", "display_vflip", "dispositions", "dn", "dump", "encoders", "filters",
+    "find_stream_info", "fix_sub_duration", "fix_sub_duration_heartbeat", "force_fps", "formats", "h", "help", "hex",
+    "hide_banner", "hwaccels", "ignore_unknown", "layouts", "license", "muxers", "n", "pix_fmts", "print_graphs",
+    "protocols", "re", "recast_media", "report", "sample_fmts", "shortest", "sinks", "sn", "sources", "start_at_zero",
+    "stats", "stdin", "version", "vn", "vstats", "xerror", "y",
+  }
+)  # fmt: skip
+
+
+def _fps_mode_flag_indices(tokens):
+  """Indices of real ``-vsync`` / ``-fps_mode[:spec]`` flags in *tokens* that have an operand.
+
+  Walks *tokens* in option position, so the operand of a value-taking option
+  (e.g. the filename after ``-dump_attachment:t``) is never read as a flag."""
+  found = []
+  i, n = 0, len(tokens)
+  while i < n:
+    tok = str(tokens[i])
+    if tok in ("-vsync", "-fps_mode") or tok.startswith("-fps_mode:"):
+      if i + 1 < n:
+        found.append(i)
+      i += 2
+    elif tok.startswith("-") and len(tok) > 1:
+      name = tok[1:].split(":", 1)[0]
+      noarg = name in _FFMPEG_NOARG_OPTIONS or (name.startswith("no") and name[2:] in _FFMPEG_NOARG_OPTIONS)
+      i += 1 if noarg else 2
+    else:
+      i += 1
+  return found
+
+
 # Hardware encoder (SMA codec name) -> software encoder of the same family,
 # used by the last-resort ``full_sw`` tier. Covers every hardware encoder
 # family SMA-NG can emit (QSV, VAAPI, NVENC, VideoToolbox, V4L2 M2M).
@@ -4430,26 +4471,18 @@ class MediaProcessor(FileOpsMixin):
   # no equivalent; ``auto`` is the closest mode FFmpeg 9.1 accepts.
   _FPS_MODE_NAMES = {"0": "passthrough", "1": "cfr", "2": "vfr", "-1": "auto", "drop": "auto"}
 
-  @staticmethod
-  def _is_fps_mode_flag(flag):
-    flag = str(flag)
-    return flag in ("-vsync", "-fps_mode") or flag.startswith("-fps_mode:")
-
   def _split_preopts_fps_mode(self, preopts):
     """Split ``-vsync``/``-fps_mode`` pairs out of user *preopts*.
 
     FFmpeg 9.1 has no global ``-vsync`` and ``-fps_mode`` is output-only, so
     either in front of ``-i`` aborts the run. Returns ``(kept, moved)``; the
-    caller puts *moved* in the output options."""
-    kept, moved = [], []
-    i = 0
-    while i < len(preopts):
-      if self._is_fps_mode_flag(preopts[i]) and i + 1 < len(preopts):
-        moved.extend(preopts[i : i + 2])
-        i += 2
-        continue
-      kept.append(preopts[i])
-      i += 1
+    caller puts *moved* in the output options. Only flags in option position
+    move (see :func:`_fps_mode_flag_indices`)."""
+    pairs = set()
+    for i in _fps_mode_flag_indices(preopts):
+      pairs.update((i, i + 1))
+    kept = [t for i, t in enumerate(preopts) if i not in pairs]
+    moved = [t for i, t in enumerate(preopts) if i in pairs]
     return kept, moved
 
   def _user_ffmpeg_opts(self):
@@ -4470,9 +4503,7 @@ class MediaProcessor(FileOpsMixin):
     ``drop`` and unrecognised values become ``auto``, and ``-vsync`` becomes
     ``-fps_mode``. Warnings name only the resulting mode, never operator text."""
     out = list(postopts)
-    for i in range(len(out) - 1):
-      if not self._is_fps_mode_flag(out[i]):
-        continue
+    for i in _fps_mode_flag_indices(out):
       flag, value = str(out[i]), str(out[i + 1]).strip().lower()
       new_flag = "-fps_mode" if flag == "-vsync" else flag
       if value in self._FPS_MODE_VALID:
@@ -4495,17 +4526,13 @@ class MediaProcessor(FileOpsMixin):
   def _drop_non_cfr_fps_mode(self, postopts):
     """Remove ``-fps_mode``/``-vsync`` pairs other than ``cfr`` when a max-fps
     cap emits ``-r:v``: ffmpeg aborts on -r with a non-CFR fps mode."""
-    kept = []
-    i = 0
-    while i < len(postopts):
-      flag = postopts[i]
-      if (flag in ("-vsync", "-fps_mode") or flag.startswith("-fps_mode:")) and i + 1 < len(postopts) and str(postopts[i + 1]).lower() not in ("cfr", "1"):
-        self.log.warning("Dropping %s %s: it contradicts the max-fps cap (-r:v) and ffmpeg would refuse the command [video-max-fps]." % (flag, postopts[i + 1]))
-        i += 2
-        continue
-      kept.append(flag)
-      i += 1
-    return kept
+    drop = set()
+    for i in _fps_mode_flag_indices(postopts):
+      if str(postopts[i + 1]).strip().lower() not in ("cfr", "1"):
+        drop.update((i, i + 1))
+    if drop:
+      self.log.warning("Dropping %d non-cfr fps-mode option(s): they contradict the max-fps cap (-r:v) and ffmpeg would refuse the command [video-max-fps]." % (len(drop) // 2))
+    return [t for i, t in enumerate(postopts) if i not in drop]
 
   @staticmethod
   def isDolbyVisionProfile5(video):
