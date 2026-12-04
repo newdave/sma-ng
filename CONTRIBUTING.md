@@ -77,9 +77,21 @@ pre-commit install
 mise run dev:precommit   # run every hook against all files
 ```
 
-`pre-commit install` installs the `pre-commit` and `commit-msg` hooks (`default_install_hook_types`). It refuses to
-run while `core.hooksPath` is set; run `git config --unset core.hooksPath` first if it is. Linked worktrees share
-the hooks, so install once from any checkout.
+`pre-commit install` installs the `pre-commit` and `commit-msg` hooks (`default_install_hook_types`). Linked
+worktrees share the hooks, so install once from any checkout.
+
+`pre-commit install` refuses to run while `core.hooksPath` is set. Check where any setting comes from first:
+
+```bash
+git config --show-origin --show-scope --get-all core.hooksPath
+```
+
+- No output: run `pre-commit install`.
+- A `local` value that points at this repository's default hooks directory (`.git/hooks`, or the absolute path
+  of it) is redundant. Remove it with `git config --local --unset core.hooksPath`, then run `pre-commit install`.
+- Any other value is an intentional hook manager, for example a shared hooks directory or a global setting. Keep
+  it and do not unset it. Instead, make that manager's `commit-msg` hook run
+  `python3 scripts/strip_ai_trailers.py "$1"` from the repository root.
 
 The `strip-ai-trailers` commit-msg hook (`scripts/strip_ai_trailers.py`) rewrites the commit message before git
 records it. It never rejects a commit. It removes:

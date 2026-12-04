@@ -96,8 +96,45 @@ class TestMessageShape:
     msg = "chore: bump\n\n%s\n\U0001f916 Generated with [Claude Code]\n\n\n" % OMNIGENT_TRAILER
     assert strip_message(msg) == "chore: bump\n"
 
-  def test_trailing_blank_lines_removed(self):
-    assert strip_message("fix: x\n\nbody\n\n  \n\n") == "fix: x\n\nbody\n"
+  def test_trailing_blank_lines_left_behind_removed(self):
+    assert strip_message("fix: x\n\nbody\n\n%s\n  \n\n" % OMNIGENT_TRAILER) == "fix: x\n\nbody\n"
+
+  def test_trailing_blanks_kept_when_nothing_stripped(self):
+    msg = "fix: x\n\nbody\n\n  \n\n"
+    assert strip_message(msg) == msg
+
+  def test_crlf_terminators_preserved(self):
+    msg = "fix: x\r\n\r\nbody\r\n\r\nSigned-off-by: Jane <j@example.com>\r\n%s\r\n" % OMNIGENT_TRAILER
+    assert strip_message(msg) == "fix: x\r\n\r\nbody\r\n\r\nSigned-off-by: Jane <j@example.com>\r\n"
+
+  def test_crlf_trailing_blank_trimmed(self):
+    assert strip_message("fix: x\r\n\r\n%s\r\n" % OMNIGENT_TRAILER) == "fix: x\r\n"
+
+  def test_unterminated_clean_subject_stays_unterminated(self):
+    assert strip_message("fix: x") == "fix: x"
+    assert strip_message("fix: x\n\n%s" % OMNIGENT_TRAILER) == "fix: x\n"
+
+  def test_unicode_line_separator_is_not_a_line_break(self):
+    msg = "fix: x\n\nbody" + chr(0x2028) + "Co-authored-by: Jane <j@example.com> stays mid-line\n"
+    assert strip_message(msg) == msg
+
+  def test_scissors_diff_preserved_byte_for_byte(self):
+    below = (
+      "# ------------------------ >8 ------------------------\n"
+      "# Do not modify or remove the line above.\n"
+      "diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md\n"
+      "@@ -1,3 +1,3 @@\n"
+      " Co-authored-by: Jane\n"
+      "+\U0001f916 Generated with [Claude Code]\n"
+      "\n"
+      "\n"
+    )
+    msg = "fix: x\n\n%s\n%s" % (OMNIGENT_TRAILER, below)
+    assert strip_message(msg) == "fix: x\n" + below
+
+  def test_scissors_with_custom_comment_char(self):
+    below = "; ------------------------ >8 ------------------------\n Co-authored-by: Jane\n"
+    assert strip_message("fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below)) == "fix: x\n" + below
 
   def test_comment_lines_kept(self):
     msg = "fix: x\n\n%s\n\n# Please enter the commit message for your changes. Lines starting\n# with '#' will be ignored.\n" % OMNIGENT_TRAILER
@@ -130,6 +167,28 @@ class TestMain:
     path.write_bytes(b"fix: caf\xe9\n\n" + OMNIGENT_TRAILER.encode() + b"\n")
     assert strip_ai_trailers.main(["strip_ai_trailers.py", str(path)]) == 0
     assert path.read_bytes() == b"fix: caf\xe9\n"
+
+  def test_permissions_preserved(self, tmp_path):
+    path = tmp_path / "COMMIT_EDITMSG"
+    path.write_text("fix: x\n\n%s\n" % OMNIGENT_TRAILER, encoding="utf-8")
+    path.chmod(0o640)
+    assert strip_ai_trailers.main(["strip_ai_trailers.py", str(path)]) == 0
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert path.read_text(encoding="utf-8") == "fix: x\n"
+
+  def test_failed_replace_leaves_original_and_no_temp(self, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "COMMIT_EDITMSG"
+    original = "fix: x\n\n%s\n" % OMNIGENT_TRAILER
+    path.write_text(original, encoding="utf-8")
+
+    def boom(_src, _dst):
+      raise OSError("disk full")
+
+    monkeypatch.setattr(strip_ai_trailers.os, "replace", boom)
+    assert strip_ai_trailers.main(["strip_ai_trailers.py", str(path)]) == 0
+    assert path.read_text(encoding="utf-8") == original
+    assert [p.name for p in tmp_path.iterdir()] == ["COMMIT_EDITMSG"]
+    assert "disk full" in capsys.readouterr().err
 
   def test_missing_file_exits_zero(self, tmp_path, capsys):
     assert strip_ai_trailers.main(["strip_ai_trailers.py", str(tmp_path / "missing")]) == 0

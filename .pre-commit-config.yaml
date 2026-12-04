@@ -3,10 +3,21 @@ default_language_version:
   node: "22.23.5"
 
 # `pre-commit install` installs both hook types, so commit messages are
-# filtered by strip-ai-trailers below. Hooks without `stages` run only at the
-# pre-commit stage; otherwise they would also run against the message file.
+# filtered by strip-ai-trailers below. default_stages is pre-commit's full
+# stage list minus commit-msg: hooks without `stages` keep running at every
+# other stage, but not against the commit message file.
 default_install_hook_types: [pre-commit, commit-msg]
-default_stages: [pre-commit]
+default_stages:
+  - post-checkout
+  - post-commit
+  - post-merge
+  - post-rewrite
+  - pre-commit
+  - pre-merge-commit
+  - pre-push
+  - pre-rebase
+  - prepare-commit-msg
+  - manual
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
