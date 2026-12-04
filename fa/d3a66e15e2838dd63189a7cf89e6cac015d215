@@ -1,0 +1,25 @@
+docs/troubleshooting.md
+  s_25f9b66d346934::t_6ed2d958d8846e 403,405
+resources/mediaprocessor.py
+  s_25f9b66d346934::t_eb4e2485ddbdf5 2593-2595
+tests/test_mediaprocessor.py
+  s_25f9b66d346934::t_b5bf1d1f2a16ba 1745
+  s_25f9b66d346934::t_bf0e36214b19ae 1747
+  s_25f9b66d346934::t_207049da2ec25a 1724
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fad3a66e15e2838dd63189a7cf89e6cac015d215",
+  "prompts": {},
+  "sessions": {
+    "s_25f9b66d346934": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7cceaaa3-45c9-4c36-9546-a8432685323a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
