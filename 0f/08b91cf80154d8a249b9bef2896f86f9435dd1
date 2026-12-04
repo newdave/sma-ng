@@ -1,0 +1,19 @@
+tests/test_avcodecs_hwaccel_argv.py
+  s_19a4bf791d54c1::t_4029b33f5bf3a9 57-65,89-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0f08b91cf80154d8a249b9bef2896f86f9435dd1",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
