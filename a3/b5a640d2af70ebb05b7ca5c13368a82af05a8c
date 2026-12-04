@@ -1,0 +1,25 @@
+tests/test_avcodecs_hwaccel_argv.py
+  s_19a4bf791d54c1::t_8fedcb358756c0 59-60,62-63,67-75
+  s_19a4bf791d54c1::t_89d41810b3b147 76
+converter/avcodecs.py
+  s_19a4bf791d54c1::t_03e0ec6e229419 1217-1223,1447-1448,1454-1455
+docs/hardware-acceleration.md
+  s_19a4bf791d54c1::t_938686e8fe2b06 279-280
+  s_19a4bf791d54c1::t_e97cafb5c5b14c 281-282
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a3b5a640d2af70ebb05b7ca5c13368a82af05a8c",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
