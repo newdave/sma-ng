@@ -2,6 +2,12 @@ default_language_version:
   python: python3.12
   node: "22.23.5"
 
+# `pre-commit install` installs both hook types, so commit messages are
+# filtered by strip-ai-trailers below. Hooks without `stages` run only at the
+# pre-commit stage; otherwise they would also run against the message file.
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -73,6 +79,13 @@ repos:
         language: system
         entry: bash -c 'if rg -n "python3?\\s+(-c|<<)" "$@"; then exit 1; fi' --
         files: ^(\.mise/tasks/|\.mise/shared/.*\.sh$|scripts/.*\.sh$|docker/docker-entrypoint\.sh$|setup/sma-(daemon-start|healthcheck)\.sh$)
+
+      - id: strip-ai-trailers
+        name: strip co-author and AI attribution trailers
+        description: Remove every Co-authored-by trailer and AI "Generated with/by" lines from the commit message; never rejects.
+        language: python
+        entry: python scripts/strip_ai_trailers.py
+        stages: [commit-msg]
 
       - id: lint-logging
         name: SMA-NG logging conventions
