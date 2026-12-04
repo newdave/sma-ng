@@ -1,0 +1,28 @@
+tests/test_docker.py
+  s_19a4bf791d54c1::t_4029b33f5bf3a9 127-135
+docs/hardware-acceleration.md
+  s_19a4bf791d54c1::t_fabb74748d56f1 276-280
+  s_19a4bf791d54c1::t_f06657a87b5fa2 281-283
+docs/docker-quickstart.md
+  s_19a4bf791d54c1::t_858b6086fab983 479-481
+docker/Dockerfile
+  s_19a4bf791d54c1::t_dc0e40d5830705 26-30
+docs/troubleshooting.md
+  s_19a4bf791d54c1::t_ef979f45467fc0 340-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "324f2ea1bc68bca4be81dab3cbe4b01858ff472b",
+  "prompts": {},
+  "sessions": {
+    "s_19a4bf791d54c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d20dc89-ceff-47e8-9064-582eee828681",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
