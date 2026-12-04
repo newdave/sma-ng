@@ -1721,7 +1721,7 @@ class TestHevcCopyEmptyHvcc:
     self.postopts = postopts
     return options["video"]
 
-  @pytest.mark.parametrize("size", [23, 22])
+  @pytest.mark.parametrize("size", [23, 22, 1])
   def test_empty_hvcc_copy_into_mp4_adds_annexb_bsf(self, tmp_yaml, make_media_info, size):
     from converter.avcodecs import VideoCopyCodec
 
@@ -1742,9 +1742,9 @@ class TestHevcCopyEmptyHvcc:
     video = self._video(mp, make_media_info)
     assert video["bsf"] == "hevc_mp4toannexb,filter_units=remove_types=39|40"
 
-  @pytest.mark.parametrize("size", [2429, 0, None])
+  @pytest.mark.parametrize("size", [2429, 24, 0, None])
   def test_hvcc_with_parameter_sets_or_no_hvcc_left_alone(self, tmp_yaml, make_media_info, size):
-    # 0 / None: Annex B source (e.g. MPEG-TS) or unknown size; the MP4 muxer already copes.
+    # 0 / None: no hvcC at all; such a Matroska stream does not probe and the bsf does not repair it.
     mp = self._make_mp(tmp_yaml)
     video = self._video(mp, make_media_info, extradata_size=size)
     assert video["codec"] == "copy"

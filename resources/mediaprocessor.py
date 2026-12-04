@@ -2590,7 +2590,9 @@ class MediaProcessor(FileOpsMixin):
     would be copied into an MP4 sample entry that cannot be initialised, and
     the output fails to probe. hevc_mp4toannexb lets the MP4 muxer rebuild the
     hvcC from the in-band parameter sets. A normal hvcC is left alone: the
-    filter would add parameter sets in-band at every keyframe.
+    filter would add parameter sets in-band at every keyframe. A size of 0 or
+    None is left alone too: an HEVC Matroska stream with no CodecPrivate does
+    not probe or decode, and the filter does not repair it.
     """
     size = video.extradata_size
     if output_format != "mp4" or video.codec not in ["x265", "h265", "hevc"] or not size or size > self._HVCC_HEADER_SIZE:

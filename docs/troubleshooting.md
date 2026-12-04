@@ -400,8 +400,9 @@ instead of being overwritten.
   plays correctly, report the file; the check is not configurable.
 - Some Matroska HEVC sources carry a bare 23-byte `hvcC` with no VPS/SPS/PPS; the parameter sets are only in the
   bitstream. A plain stream copy of such a source into MP4 gave `output could not be probed`. SMA-NG now detects
-  this (ffprobe `extradata_size` of 23 bytes or less) and adds `-bsf:v hevc_mp4toannexb` to the copy, which
+  this (ffprobe `extradata_size` from 1 to 23 bytes) and adds `-bsf:v hevc_mp4toannexb` to the copy, which
   rebuilds the `hvcC`. Other HEVC copies are unchanged. If an older release failed such a file, re-run it.
+  A source with no `hvcC` at all (`extradata_size` 0) fails to probe, so it never reaches the copy.
 
 ### `[dolby-vision]` warning on re-encode
 
