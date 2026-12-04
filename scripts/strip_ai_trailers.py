@@ -77,7 +77,7 @@ def _split_lines(text):
 def comment_prefixes():
   """Return the comment prefixes git may use for the scissors line, from core.commentChar/commentString.
 
-  The last of the two keys in config order wins, as in git. ``auto`` means any one character of git's auto
+  The last of the two keys in config order wins, as in git. ``auto`` (any case) means any one character of git's auto
   candidate set. Without a readable setting the prefix is ``#``.
   """
   try:
@@ -92,7 +92,8 @@ def comment_prefixes():
   stdout = result.stdout.decode("utf-8", "surrogateescape")
   values = [line.partition(" ")[2] for line in stdout.split("\n") if line]
   value = values[-1] if values else ""
-  if value == "auto":
+  # git compares the reserved value with strcasecmp (ASCII, any case); other values are literal prefixes.
+  if value.isascii() and value.lower() == "auto":
     return tuple(_AUTO_COMMENT_CHARS)
   return (value or "#",)
 

@@ -205,8 +205,9 @@ class TestCommentPrefixes:
     self._git_config(monkeypatch, "core.commentchar ;\ncore.commentstring //\n")
     assert strip_ai_trailers.comment_prefixes() == ("//",)
 
-  def test_auto_accepts_git_candidate_chars(self, monkeypatch):
-    self._git_config(monkeypatch, "core.commentchar auto\n")
+  @pytest.mark.parametrize("value", ["auto", "AUTO", "Auto"])
+  def test_auto_accepts_git_candidate_chars(self, monkeypatch, value):
+    self._git_config(monkeypatch, "core.commentchar %s\n" % value)
     assert strip_ai_trailers.comment_prefixes() == tuple("#;@!$%^&|:")
 
   def test_empty_value_falls_back_to_hash(self, monkeypatch):
@@ -222,6 +223,19 @@ class TestCommentPrefixes:
 
 
 class TestMain:
+  @pytest.mark.parametrize("lookalike", ["", "AUTO ------------------------ >8 ------------------------\n"])
+  def test_uppercase_auto_comment_char_from_git_config(self, tmp_path, lookalike):
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "--template=", str(repo)], check=True)
+    subprocess.run(["git", "config", "core.commentChar", "AUTO"], cwd=repo, check=True)
+    path = repo / ".git" / "COMMIT_EDITMSG"
+    above = "fix: x\n\n" + lookalike
+    below = "# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n Co-authored-by: context\n"
+    path.write_text(above + "Co-authored-by: Jane <j@example.com>\n" + below, encoding="utf-8")
+    result = subprocess.run([sys.executable, str(SCRIPTS / "strip_ai_trailers.py"), str(path)], cwd=repo, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert path.read_text(encoding="utf-8") == above.rstrip("\n") + "\n" + below
+
   def test_non_utf8_comment_string_from_git_config(self, tmp_path):
     repo = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", "--template=", str(repo)], check=True)
