@@ -1693,19 +1693,19 @@ class TestNVEncH264Additional:
     codec = NVEncH264Codec()
     opts = codec.parse_options({"codec": "h264_nvenc", "pix_fmt": "yuv420p", "width": 1280, "height": 720})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v for v in vf_parts)
+    assert any("scale_cuda" in v for v in vf_parts)
 
   def test_nvenc_h265_scaling(self):
     codec = NVEncH265Codec()
     opts = codec.parse_options({"codec": "h265_nvenc", "width": 1280, "height": 720})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v for v in vf_parts)
+    assert any("scale_cuda" in v for v in vf_parts)
 
   def test_nvenc_h265_pix_fmt_no_scale(self):
     codec = NVEncH265Codec()
     opts = codec.parse_options({"codec": "h265_nvenc", "pix_fmt": "p010le"})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v and "p010le" in v for v in vf_parts)
+    assert any("scale_cuda" in v and "p010le" in v for v in vf_parts)
 
 
 class TestAV1CodecOptions:

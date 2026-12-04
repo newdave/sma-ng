@@ -1532,6 +1532,55 @@ class QSVVideoCodec(HWAccelVideoCodec):
     return []
 
 
+# FFmpeg 9 removed these preset aliases and renumbered the remaining NVENC
+# presets. Emit names so existing settings select the same preset on 8 and 9.
+_NVENC_8_PRESETS = (
+  "default",
+  "slow",
+  "medium",
+  "fast",
+  "hp",
+  "hq",
+  "bd",
+  "ll",
+  "llhq",
+  "llhp",
+  "lossless",
+  "losslesshp",
+  "p1",
+  "p2",
+  "p3",
+  "p4",
+  "p5",
+  "p6",
+  "p7",
+)
+_NVENC_NUMERIC_PRESETS = {str(i): name for i, name in enumerate(_NVENC_8_PRESETS)}
+_NVENC_PRESET_ALIASES = {
+  "default": ("p4", None),
+  "hp": ("p1", None),
+  "hq": ("p7", None),
+  "bd": ("p5", None),
+  "ll": ("p4", "ll"),
+  "llhq": ("p7", "ll"),
+  "llhp": ("p1", "ll"),
+  "lossless": ("p4", "lossless"),
+  "losslesshp": ("p1", "lossless"),
+}
+
+
+def _normalize_nvenc_preset(safe):
+  if "preset" not in safe:
+    return
+  preset = str(safe["preset"])
+  preset = _NVENC_NUMERIC_PRESETS.get(preset, preset)
+  preset, tune = _NVENC_PRESET_ALIASES.get(preset, (preset, None))
+  safe["preset"] = preset
+  # FFmpeg 8 gave explicit lossless tuning precedence over low-latency presets.
+  if tune and safe.get("tune") not in ("lossless", "4"):
+    safe["tune"] = tune
+
+
 class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
   """
   Nvidia H.264/AVC video codec.
@@ -1539,7 +1588,7 @@ class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
 
   codec_name = "h264_nvenc"
   ffmpeg_codec_name = "h264_nvenc"
-  scale_filter = "scale_npp"
+  scale_filter = "scale_cuda"
   max_depth = 8
   hw_prefix = "nvenc"
   hw_quality_default = 23
@@ -1556,6 +1605,7 @@ class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
     self._hw_parse_scale(safe)
     self._hw_parse_quality(safe)
     self._hw_parse_pix_fmt(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
@@ -1577,7 +1627,6 @@ class NVEncH264CodecCuda(NVEncH264Codec):
   """
 
   codec_name = "h264_nvenc_cuda"
-  scale_filter = "scale_cuda"
 
 
 # VideoToolbox constant-quality level (-q:v, 1-100, higher is better) used
@@ -2138,7 +2187,7 @@ class NVEncH265Codec(HWAccelVideoCodec, H265Codec):
 
   codec_name = "h265_nvenc"
   ffmpeg_codec_name = "hevc_nvenc"
-  scale_filter = "scale_npp"
+  scale_filter = "scale_cuda"
   max_depth = 10
   hw_prefix = "nvenc"
   hw_quality_default = 23
@@ -2155,6 +2204,7 @@ class NVEncH265Codec(HWAccelVideoCodec, H265Codec):
     self._hw_parse_scale(safe)
     self._hw_parse_quality(safe)
     self._hw_parse_pix_fmt(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
@@ -2184,7 +2234,6 @@ class NVEncH265CodecCuda(NVEncH265Codec):
   """
 
   codec_name = "h265_nvenc_cuda"
-  scale_filter = "scale_cuda"
 
 
 class NVEncH265CodecCudaAlt(NVEncH265CodecCuda):
@@ -2528,11 +2577,14 @@ class NVEncAV1Codec(HWAccelVideoCodec, AV1Codec):
   def _codec_specific_parse_options(self, safe, stream=0):
     safe = super()._codec_specific_parse_options(safe, stream)
     self._hw_parse_quality(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
     optlist = super()._codec_specific_produce_ffmpeg_list(safe, stream)
     optlist.extend(self._hw_quality_opts(safe))
+    if "tune" in safe:
+      optlist.extend(["-tune", safe["tune"]])
     return optlist
 
 

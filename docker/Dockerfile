@@ -1,5 +1,5 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Stage 1: FFmpeg 8.x builder
+# Stage 1: FFmpeg builder
 #
 # Produces a mostly-static FFmpeg binary. Codec libraries (x264, x265, aac,
 # opus, etc.) are linked statically. GPU acceleration APIs (VAAPI, QSV via
@@ -17,13 +17,13 @@
 
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS ffmpeg-builder
 
-ARG FFMPEG_VERSION=8.1.2
+ARG FFMPEG_VERSION=9.1
 # nv-codec-headers must match the NVENC API that FFMPEG_VERSION compiles
 # against. Pin it — cloning the moving default branch breaks the build when
 # upstream changes the NVENC struct layout ahead of an FFmpeg release
 # (e.g. post-n13.0.19.0 split NV_ENC_CLOCK_TIMESTAMP_SET.countingType into
 # countingTypeLSB/countingTypeMSB). Bump in lockstep with FFMPEG_VERSION.
-ARG NV_CODEC_HEADERS_VERSION=n13.0.19.0
+ARG NV_CODEC_HEADERS_VERSION=n13.1.15.0
 # Injected automatically by Docker Buildx for multi-arch builds
 ARG TARGETARCH
 
@@ -48,6 +48,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     # Build tools
     build-essential \
     ccache \
+    clang \
     cmake \
     git \
     nasm \
@@ -96,7 +97,7 @@ RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,
     fi \
     && make -C "$src" install PREFIX=/usr
 
-# ── FFmpeg 8.x ────────────────────────────────────────────────────────────────
+# ── FFmpeg ────────────────────────────────────────────────────────────────
 RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,sharing=locked \
     tarball="/var/cache/ffmpeg-src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
     && if ! xz -t "$tarball" 2>/dev/null; then \
@@ -138,6 +139,7 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
     --enable-libdrm \
     ${VPL_FLAG} \
     --enable-ffnvcodec \
+    --enable-cuda-llvm \
     --enable-libx264 \
     --enable-libx265 \
     --enable-libmp3lame \

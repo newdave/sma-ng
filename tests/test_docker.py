@@ -112,7 +112,7 @@ class TestDockerfileStages:
 
 class TestDockerfileFFmpegBuild:
   def test_ffmpeg_version_arg_defined(self, dockerfile_raw):
-    assert "ARG FFMPEG_VERSION=8" in dockerfile_raw
+    assert "ARG FFMPEG_VERSION=9.1" in dockerfile_raw.splitlines()
 
   def test_enable_vaapi(self, dockerfile_raw):
     assert "--enable-vaapi" in dockerfile_raw

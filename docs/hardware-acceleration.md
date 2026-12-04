@@ -19,8 +19,9 @@ write explicitly always wins over the derived value.
 SMA-NG supports Intel QSV, VAAPI, NVIDIA NVENC and Apple VideoToolbox. AMD AMF is not supported; on AMD GPUs use
 VAAPI.
 
-The Docker image builds FFmpeg 8.1.2 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
-with Intel QSV (oneVPL) on amd64.
+The Docker image builds FFmpeg 9.1 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
+with Intel QSV (oneVPL) on amd64. FFmpeg 9 removed OpenMAX. On systems using `h264_omx`,
+select `h264_v4l2m2m` if the hardware and driver support it, or `h264` for software encoding.
 
 When a hardware encode fails, the default `fallback-policy: aggressive` retries along a ladder that ends in a
 software encode, so the job still finishes. See [Full-software fallback](configuration.md#full-software-fallback)
@@ -270,7 +271,11 @@ base:
 
 Supported NVENC encoders: `h264_nvenc`, `h265_nvenc`, `av1nvenc`. With `gpu: nvenc`, SMA-NG uses the `cuda`
 hwaccel and the `cuvid` decoders (`hevc_cuvid`, `h264_cuvid`, `vp9_cuvid`, `av1_cuvid`, `vc1_cuvid`).
-`h264_nvenc_cuda` and `h265_nvenc_cuda` are variants that scale with `scale_cuda` instead of `scale_npp`.
+H.264 and HEVC NVENC use `scale_cuda`, including the `h264_nvenc_cuda` and `h265_nvenc_cuda` aliases.
+FFmpeg 9 removed `scale_npp`. Update custom NVIDIA scaling filters to `scale_cuda`.
+The Docker build uses Video Codec SDK 13.1 headers and requires NVIDIA driver 610.0 or newer for NVENC.
+Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings. When using H.264 NVENC without a profile,
+FFmpeg 9 defaults to High. Set `profile: [main]` for devices that require Main.
 NVENC takes constant quality through `-qp`. It has no `qsv:` or `vaapi:` subblock. The NVENC encoders never emit
 `codec-parameters`, so raw FFmpeg flags that you put there are silently dropped for NVENC.
 
@@ -406,7 +411,7 @@ Clients must ignore unknown keys (see [Daemon Mode](daemon.md)).
     "render_nodes": ["/dev/dri/renderD128"],
     "vainfo_driver": "iHD",
     "vainfo_version": "23.4.0",
-    "ffmpeg_version": "8.1.2",
+    "ffmpeg_version": "9.1",
     "nvidia": false
   },
   "fallback": [

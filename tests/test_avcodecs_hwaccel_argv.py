@@ -8,6 +8,7 @@ from converter.avcodecs import (
   H264VAAPICodec,
   H265QSVCodec,
   H265VAAPICodec,
+  NVEncAV1Codec,
   NVEncH264Codec,
   NVEncH265Codec,
 )
@@ -41,16 +42,78 @@ class TestNVEncH264:
   def test_scale_and_pix_fmt_single_filter(self):
     opts = NVEncH264Codec().parse_options({"codec": "h264_nvenc", "pix_fmt": "yuv420p", "width": 1280, "height": 720})
     assert "-pix_fmt" not in opts
-    assert _vf(opts) == "scale_npp=w=1280:h=720:format=yuv420p"
+    assert _vf(opts) == "scale_cuda=w=1280:h=720:format=yuv420p"
 
   def test_pix_fmt_only(self):
     opts = NVEncH264Codec().parse_options({"codec": "h264_nvenc", "pix_fmt": "yuv420p"})
     assert "-pix_fmt" not in opts
-    assert _vf(opts) == "scale_npp=format=yuv420p"
+    assert _vf(opts) == "scale_cuda=format=yuv420p"
 
   def test_matches_h265_behaviour(self):
     src = {"codec": "CODEC", "pix_fmt": "yuv420p", "width": 1280, "height": 720}
     assert _vf(NVEncH264Codec().parse_options({**src, "codec": "h264_nvenc"})) == _vf(NVEncH265Codec().parse_options({**src, "codec": "h265_nvenc"}))
+
+
+class TestNVEncPresetCompatibility:
+  @pytest.mark.parametrize("cls", [NVEncH264Codec, NVEncH265Codec])
+  @pytest.mark.parametrize(
+    "preset,expected_preset,expected_tune",
+    [
+      ("default", "p4", None),
+      ("0", "p4", None),
+      ("hp", "p1", None),
+      ("4", "p1", None),
+      ("hq", "p7", None),
+      ("5", "p7", None),
+      ("bd", "p5", None),
+      ("6", "p5", None),
+      ("ll", "p4", "ll"),
+      ("7", "p4", "ll"),
+      ("llhq", "p7", "ll"),
+      ("8", "p7", "ll"),
+      ("llhp", "p1", "ll"),
+      ("9", "p1", "ll"),
+      ("lossless", "p4", "lossless"),
+      ("10", "p4", "lossless"),
+      ("losslesshp", "p1", "lossless"),
+      ("11", "p1", "lossless"),
+    ],
+  )
+  def test_legacy_preset_name_and_number_keep_ffmpeg8_mapping(self, cls, preset, expected_preset, expected_tune):
+    opts = cls().parse_options({"codec": cls.codec_name, "preset": preset})
+
+    assert opts[opts.index("-preset") + 1] == expected_preset
+    if expected_tune is None:
+      assert "-tune" not in opts
+    else:
+      assert opts[opts.index("-tune") + 1] == expected_tune
+
+  @pytest.mark.parametrize("tune", ["lossless", "4"])
+  def test_lossless_tune_takes_precedence_over_low_latency_preset(self, tune):
+    opts = NVEncH265Codec().parse_options({"codec": "h265_nvenc", "preset": "llhq", "tune": tune})
+    assert opts[opts.index("-preset") + 1] == "p7"
+    assert opts[opts.index("-tune") + 1] == tune
+
+  @pytest.mark.parametrize("preset", ["hp", "4"])
+  def test_explicit_tune_survives_legacy_preset_without_tune(self, preset):
+    opts = NVEncH264Codec().parse_options({"codec": "h264_nvenc", "preset": preset, "tune": "ull"})
+
+    assert opts[opts.index("-preset") + 1] == "p1"
+    assert opts[opts.index("-tune") + 1] == "ull"
+
+
+@pytest.mark.parametrize(
+  "preset,expected_preset,expected_tune",
+  [(13, "p2", None), (9, "p1", "ll")],
+)
+def test_nvenc_av1_legacy_numeric_preset_mapping(preset, expected_preset, expected_tune):
+  opts = NVEncAV1Codec().parse_options({"codec": "av1nvenc", "preset": preset})
+
+  assert opts[opts.index("-preset") + 1] == expected_preset
+  if expected_tune is None:
+    assert "-tune" not in opts
+  else:
+    assert opts[opts.index("-tune") + 1] == expected_tune
 
 
 class TestQSVSingleScaleFilter:
