@@ -968,3 +968,60 @@ class TestMaxFpsPostopts:
 
     argv = H265QSVCodec().parse_options({"codec": "h265qsv", "map": 0, "fps": 24000 / 1001})
     assert float(argv[argv.index("-r:v") + 1]) == pytest.approx(24000 / 1001)
+
+
+class TestOMXAliasSkipsHardwareInput:
+  """h264_omx is a libx264 alias (FFmpeg 9 removed OpenMAX); it must never get GPU-resident frames."""
+
+  def _mp(self, tmp_yaml, codec):
+    with patch("resources.readsettings.ReadSettings._validate_binaries"):
+      from resources.readsettings import ReadSettings
+
+      settings = ReadSettings(tmp_yaml({"base": {"video": {"gpu": "nvenc", "codec": [codec]}, "converter": {"fallback-policy": "hw_only"}}}))
+    conv = MagicMock()
+    conv.ffmpeg.codecs = {
+      "h264": {"encoders": ["libx264", "h264_nvenc"], "decoders": ["h264", "h264_cuvid"]},
+      "hevc": {"encoders": ["libx265", "hevc_nvenc"], "decoders": ["hevc", "hevc_cuvid"]},
+      "aac": {"encoders": ["aac"], "decoders": ["aac"]},
+    }
+    conv.ffmpeg.pix_fmts = {"yuv420p": 8}
+    conv.ffmpeg.hwaccels = ["cuda"]
+    conv.ffmpeg.hwaccel_decoder = lambda codec, fmt: codec + "_cuvid"
+    mp = MediaProcessor.__new__(MediaProcessor)
+    mp.settings = settings
+    mp.converter = conv
+    mp.log = MagicMock()
+    mp.deletesubs = set()
+    from resources.subtitles import SubtitleProcessor
+
+    mp.subtitles = SubtitleProcessor(mp)
+    return mp
+
+  def _command(self, mp, info, tmp_path):
+    from converter import Converter
+
+    src = tmp_path / "input.mkv"
+    src.write_bytes(b"x")
+    with patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      options, preopts, postopts, *_ = mp.generateOptions(str(src), info=info)
+    with patch("converter.FFMpeg"):
+      real = Converter()
+    return options, preopts, real.parse_options(options)
+
+  def test_h264_omx_with_gpu_profile_and_hw_only_is_all_software(self, tmp_yaml, make_media_info, tmp_path):
+    mp = self._mp(tmp_yaml, "h264_omx")
+    assert mp.settings.fallback_policy.value == "hw_only"
+    options, preopts, argv = self._command(mp, make_media_info(video_codec="hevc"), tmp_path)
+    assert options["video"]["codec"] == "h264_omx"
+    assert not [o for o in preopts if str(o).startswith(("-hwaccel", "-init_hw_device", "-filter_hw_device"))]
+    assert "-vcodec" not in preopts
+    assert argv[argv.index("-vcodec") + 1] == "libx264"
+    assert not any("cuda" in str(a) or "nvenc" in str(a) for a in argv)
+    infos = [c.args[0] for c in mp.log.info.call_args_list if c.args]
+    assert any("[omx-removed]" in m and "\n" not in m for m in infos)
+
+  def test_nvenc_encoder_still_gets_cuda_input(self, tmp_yaml, make_media_info, tmp_path):
+    mp = self._mp(tmp_yaml, "h264")
+    options, preopts, _argv = self._command(mp, make_media_info(video_codec="hevc"), tmp_path)
+    assert options["video"]["codec"] == "h264_nvenc"
+    assert preopts[preopts.index("-hwaccel") + 1] == "cuda"

@@ -1691,6 +1691,9 @@ class OMXH264Codec(H264Codec):
   """
 
   codec_name = "h264_omx"
+  # libx264 needs system-memory frames. The planner must not add automatic
+  # -hwaccel input setup (e.g. -hwaccel_output_format cuda with gpu: nvenc).
+  skips_hw_input = True
 
   def parse_options(self, opt, stream=0):
     _logging.getLogger(__name__).warning("h264_omx was removed in FFmpeg 9; encoding with software h264 (libx264) instead [omx-removed].")

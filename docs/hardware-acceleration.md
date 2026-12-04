@@ -21,8 +21,9 @@ VAAPI.
 
 The Docker image builds FFmpeg 9.1 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
 with Intel QSV (oneVPL) on amd64. FFmpeg 9 removed OpenMAX: a configured `h264_omx` now encodes with software
-`h264` (libx264) and logs an `[omx-removed]` warning. Select `h264_v4l2m2m` if the hardware and driver support it,
-or replace `h264_omx` with `h264`.
+`h264` (libx264) and logs an `[omx-removed]` warning. SMA-NG adds no automatic hardware decode for it, so a GPU
+profile does not hand GPU frames to libx264. Select `h264_v4l2m2m` if the hardware and driver support it, or replace
+`h264_omx` with `h264`.
 
 When a hardware encode fails, the default `fallback-policy: aggressive` retries along a ladder that ends in a
 software encode, so the job still finishes. See [Full-software fallback](configuration.md#full-software-fallback)

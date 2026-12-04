@@ -2480,7 +2480,10 @@ class MediaProcessor(FileOpsMixin):
     if self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int):
       postopts.extend(["-strict", "unofficial"])
 
-    if vcodec != "copy":
+    skips_hw_input = vcodec != "copy" and getattr(Converter.encoder(vcodec), "skips_hw_input", False)
+    if skips_hw_input:
+      self.log.info("Skipping hardware input setup: %s is a software encoder alias [omx-removed]." % vcodec)
+    if vcodec != "copy" and not skips_hw_input:
       try:
         opts, device = self.setAcceleration(info.video.codec, info.video.pix_fmt, codecs, pix_fmts)
         preopts.extend(opts)
