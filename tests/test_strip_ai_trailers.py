@@ -142,6 +142,17 @@ class TestMessageShape:
     msg = "fix: x\n%s\n%s" % (OMNIGENT_TRAILER, below)
     assert strip_message(msg, tuple(strip_ai_trailers._AUTO_COMMENT_CHARS)) == "fix: x\n" + below
 
+  def test_auto_comment_char_uses_last_candidate_cut_line(self):
+    lookalike = "; ------------------------ >8 ------------------------\n"
+    below = "# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\n# Everything below it will be ignored.\ndiff --git a/x b/x\n Co-authored-by: Jane\n"
+    msg = "fix: x\n\n" + lookalike + "Co-authored-by: Jane <j@example.com>\n" + below
+    assert strip_message(msg, tuple(strip_ai_trailers._AUTO_COMMENT_CHARS)) == "fix: x\n\n" + lookalike + below
+
+  def test_fixed_prefix_cuts_at_first_scissors_line_like_git(self):
+    cut = "# ------------------------ >8 ------------------------\n"
+    msg = "fix: x\n" + cut + "Co-authored-by: Jane\n" + cut
+    assert strip_message(msg) == msg
+
   def test_scissors_needs_configured_prefix(self):
     msg = "fix: x\n; ------------------------ >8 ------------------------\nCo-authored-by: Jane\n"
     assert strip_message(msg) == "fix: x\n; ------------------------ >8 ------------------------\n"
@@ -176,7 +187,7 @@ class TestCommentPrefixes:
 
     def fake_run(cmd, **_kwargs):
       calls.append(cmd)
-      return subprocess.CompletedProcess(cmd, 0 if stdout else 1, stdout=stdout, stderr="")
+      return subprocess.CompletedProcess(cmd, 0 if stdout else 1, stdout=stdout.encode("utf-8", "surrogateescape"), stderr=b"")
 
     monkeypatch.setattr(strip_ai_trailers.subprocess, "run", fake_run)
     return calls
@@ -211,6 +222,32 @@ class TestCommentPrefixes:
 
 
 class TestMain:
+  def test_non_utf8_comment_string_from_git_config(self, tmp_path):
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "--template=", str(repo)], check=True)
+    with open(repo / ".git" / "config", "ab") as handle:
+      handle.write(b"[core]\n\tcommentString = \xff\n")
+    path = repo / ".git" / "COMMIT_EDITMSG"
+    below = b"\xff ------------------------ >8 ------------------------\n Co-authored-by: Jane\n"
+    path.write_bytes(b"fix: x\n" + OMNIGENT_TRAILER.encode() + b"\n" + below)
+    result = subprocess.run([sys.executable, str(SCRIPTS / "strip_ai_trailers.py"), str(path)], cwd=repo, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert path.read_bytes() == b"fix: x\n" + below
+
+  def test_unexpected_error_leaves_message_and_exits_zero(self, tmp_path, monkeypatch, capsys):
+    def explode(*_args):
+      raise ValueError("boom\nsecond line")
+
+    monkeypatch.setattr(strip_ai_trailers, "strip_message", explode)
+    path = tmp_path / "COMMIT_EDITMSG"
+    original = "fix: x\n\n%s\n" % OMNIGENT_TRAILER
+    path.write_text(original, encoding="utf-8")
+    assert strip_ai_trailers.main(["strip_ai_trailers.py", str(path)]) == 0
+    assert path.read_text(encoding="utf-8") == original
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1
+    assert "left" in err and "ValueError: boom second line" in err
+
   def test_uses_configured_comment_prefix_for_scissors(self, tmp_path, monkeypatch):
     monkeypatch.setattr(strip_ai_trailers, "comment_prefixes", lambda: (";",))
     path = tmp_path / "COMMIT_EDITMSG"

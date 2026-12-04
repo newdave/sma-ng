@@ -91,16 +91,9 @@ git config --show-origin --show-scope --get-all core.hooksPath
   absolute path of `git rev-parse --git-common-dir` plus `/hooks`): the setting is redundant. Remove it with
   `git config --local --unset core.hooksPath`, then run `pre-commit install`. Do not unset a local value when
   another line is listed: removing the local override would switch git to the inherited global or system path.
-- Anything else is an intentional hook manager, such as a shared or global hooks directory. Keep it. Add a
-  repository-scoped call to that manager's `commit-msg` hook, so it runs the helper only in repositories that
-  contain it:
-
-```sh
-script="$(git rev-parse --show-toplevel)/scripts/strip_ai_trailers.py"
-if [ -f "$script" ]; then
-  python3 "$script" "$1"
-fi
-```
+- Anything else is an intentional hook manager, such as a shared or global hooks directory. Keep it. The hook is
+  installed per repository by `pre-commit install`, so configure your manager to run this repository's
+  `commit-msg` hook yourself; see the [pre-commit documentation](https://pre-commit.com/#pre-commit-install).
 
 The `strip-ai-trailers` commit-msg hook (`scripts/strip_ai_trailers.py`) rewrites the commit message before git
 records it. It never rejects a commit. It removes:

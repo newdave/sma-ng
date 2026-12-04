@@ -84,12 +84,13 @@ def comment_prefixes():
     result = subprocess.run(
       ["git", "config", "--get-regexp", r"^core\.comment(char|string)$"],
       capture_output=True,
-      text=True,
       check=False,
     )
   except OSError:
     return ("#",)
-  values = [line.partition(" ")[2] for line in result.stdout.splitlines()]
+  # Values may hold any bytes (e.g. 0xff); decode them the way the message file is decoded.
+  stdout = result.stdout.decode("utf-8", "surrogateescape")
+  values = [line.partition(" ")[2] for line in stdout.split("\n") if line]
   value = values[-1] if values else ""
   if value == "auto":
     return tuple(_AUTO_COMMENT_CHARS)
@@ -104,7 +105,18 @@ def strip_message(text, prefixes=("#",)):
   """
   lines = _split_lines(text)
   scissors = {prefix + _CUT_LINE for prefix in prefixes}
-  cut = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") in scissors), len(lines))
+  matches = [i for i, line in enumerate(lines) if line.rstrip("\r\n") in scissors]
+  # One known prefix: git cuts at the first scissors line, so do the same. Several candidate prefixes
+  # (core.commentChar=auto): git picks one character per message and appends its cut line after the
+  # message, so a lookalike typed in the body with another candidate comes first. Take the last match.
+  # The diff below git's cut line cannot match: its lines start with " ", "+", "-", "@@", "diff" or "index".
+  # git's explanatory line under the cut line is translated, so it is not matched.
+  if not matches:
+    cut = len(lines)
+  elif len(prefixes) == 1:
+    cut = matches[0]
+  else:
+    cut = matches[-1]
   message, rest = lines[:cut], lines[cut:]
   kept = [line for line in message if not _is_attribution(line)]
   if len(kept) != len(message):
@@ -140,8 +152,8 @@ def main(argv):
     stripped = strip_message(text, comment_prefixes())
     if stripped != text:
       _write_atomic(path, stripped)
-  except OSError as exc:
-    print(f"strip_ai_trailers: left {path} unchanged: {exc}", file=sys.stderr)
+  except Exception as exc:  # strip, never reject: any failure leaves the message as git wrote it
+    print(f"strip_ai_trailers: left {path} unchanged: {type(exc).__name__}: {exc}".replace("\n", " "), file=sys.stderr)
   return 0
 
 
