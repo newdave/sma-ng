@@ -1,0 +1,23 @@
+docker/Dockerfile
+  s_adf9cc542ad893::t_1f82ac35ff8c9b 2,20,99
+docs/hardware-acceleration.md
+  s_adf9cc542ad893::t_ce091116dfe8a3 22,409
+tests/test_docker.py
+  s_adf9cc542ad893::t_829b8ecc9331c9 115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4c2bea6273b56dcadc02ee236bde4b5715182c7f",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
