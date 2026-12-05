@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "directories": [
+    ".plane",
+    ".claude/skills/plane-tasks",
+    ".agents/skills/plane-tasks",
+    ".claude/skills/plane-tasks-selfhosted",
+    ".agents/skills/plane-tasks-selfhosted"
+  ],
+  "entries": {
+    ".plane/plane.sh": {
+      "kind": "shim",
+      "created": true
+    },
+    "config/.gitignore": {
+      "kind": "ignore",
+      "created": false
+    },
+    "AGENTS.md": {
+      "kind": "block",
+      "created": false
+    },
+    "CLAUDE.md": {
+      "kind": "block",
+      "created": false
+    },
+    ".mcp.json": {
+      "kind": "mcp-json",
+      "created": false
+    },
+    ".codex/config.toml": {
+      "kind": "codex-toml",
+      "created": false
+    },
+    ".claude/settings.json": {
+      "kind": "hooks-json",
+      "created": false,
+      "approval": "listed"
+    },
+    ".codex/hooks.json": {
+      "kind": "hooks-json",
+      "created": false
+    },
+    ".claude/skills/plane-tasks/SKILL.md": {
+      "kind": "skill",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/SKILL.md": {
+      "kind": "skill",
+      "created": true
+    }
+  }
+}
