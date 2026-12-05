@@ -1,0 +1,19 @@
+.codex/config.toml
+  s_6270530b5b4eab::t_27b942868d3b0d 29-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6e934e726a482196dcc0f2fd0c4d8d6e416d93c0",
+  "prompts": {},
+  "sessions": {
+    "s_6270530b5b4eab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24702-ef83-7c61-88e2-110b124ab77d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
