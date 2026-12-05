@@ -26,3 +26,7 @@ enabled = false
 [mcp_servers.plane]
 url = "https://mcp.plane.so/http/mcp"
 # <<< plane <<<
+
+[mcp_servers.aus-accounting]
+command = "uvx"
+args = ["--from", "aus-accounting-mcp==0.14.0", "aus-accounting-mcp"]
