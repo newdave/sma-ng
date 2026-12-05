@@ -576,7 +576,7 @@ class TestDockerWorkflow:
 
   def test_ci_python_comes_from_python_version_file(self):
     # A literal python-version in a workflow is a Renovate target: a bump to
-    # 3.15 broke pre-commit (hooks pin python3.12). Every job goes through
+    # 3.15 broke pre-commit (hooks pinned python3.12 then). Every job goes through
     # the shared action, which reads .python-version.
     workflows = os.path.join(PROJECT_ROOT, ".github", "workflows")
     for name in os.listdir(workflows):

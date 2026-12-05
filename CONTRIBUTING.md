@@ -70,7 +70,7 @@ Daemon tests that need a database skip themselves unless `TEST_DB_URL` points at
 ## Pre-commit Hooks
 
 The repository uses [pre-commit](https://pre-commit.com/) for whitespace checks, ShellCheck, markdownlint and ruff.
-The configuration pins Python 3.12 and Node 22 for the Node-based hooks, and pre-commit installs them itself.
+The configuration pins Python 3.14 and Node 22 for the Node-based hooks, and pre-commit installs them itself.
 
 ```bash
 pre-commit install

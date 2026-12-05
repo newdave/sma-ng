@@ -63,7 +63,7 @@ jobs:
           echo "Image build needed: $image (compared with ${base:-nothing})"
 
   test:
-    name: Test (Python 3.12)
+    name: Test (Python 3.14)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
@@ -185,7 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Hooks pin python3.12 (default_language_version); the runner default
+      # Hooks pin python3.14 (default_language_version); the runner default
       # moves ahead of what bandit and friends support.
       - uses: ./.github/actions/setup-python
         id: python
