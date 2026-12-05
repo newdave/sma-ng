@@ -86,20 +86,20 @@ class TestDockerfileStages:
     assert _stages(dockerfile) == ["ffmpeg-builder", "python-builder", "runtime"]
 
   def test_ffmpeg_builder_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS ffmpeg-builder$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS ffmpeg-builder$", dockerfile_raw, re.M)
 
   def test_base_image_pinned_by_digest(self, dockerfile_raw):
     # Literal digest in every FROM (Renovate cannot update ARG-substituted bases),
     # and the same digest in all three stages.
-    digests = re.findall(r"^FROM ubuntu:24\.04@(sha256:[0-9a-f]{64}) AS ", dockerfile_raw, re.M)
+    digests = re.findall(r"^FROM ubuntu:26\.04@(sha256:[0-9a-f]{64}) AS ", dockerfile_raw, re.M)
     assert len(digests) == 3 and len(set(digests)) == 1
     assert "${UBUNTU_IMAGE}" not in dockerfile_raw
 
   def test_python_builder_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS python-builder$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS python-builder$", dockerfile_raw, re.M)
 
   def test_runtime_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS runtime$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS runtime$", dockerfile_raw, re.M)
 
   def test_runtime_copies_ffmpeg_from_builder(self, dockerfile_raw):
     assert "--from=ffmpeg-builder" in dockerfile_raw
@@ -192,8 +192,14 @@ class TestDockerfileRuntime:
       assert lib in dockerfile_raw, f"Missing GPU runtime lib: {lib}"
 
   def test_intel_qsv_runtime_mfx_packages_present(self, dockerfile_raw):
-    assert "libmfx1" in dockerfile_raw
     assert "libmfx-gen1" in dockerfile_raw
+
+  def test_python_comes_from_mise_toml(self, dockerfile_raw):
+    # One interpreter version for dev, CI and the image: mise.toml.
+    assert "COPY mise.toml ./" in dockerfile_raw
+    assert "mise install python" in dockerfile_raw
+    assert "COPY --from=python-builder /opt/mise /opt/mise" in dockerfile_raw
+    assert "python3-venv" not in dockerfile_raw
 
   def test_intel_gpu_tools_installed(self, dockerfile_raw):
     assert "intel-gpu-tools" in dockerfile_raw
@@ -284,7 +290,7 @@ class TestDockerfileRuntime:
     assert "SMA_CONFIG=" not in dockerfile_raw
 
   def test_no_uid_gid_args(self, dockerfile):
-    # ubuntu:24.04 built-in 'ubuntu' user is used directly; ARG UID/GID
+    # ubuntu:26.04 built-in 'ubuntu' user is used directly; ARG UID/GID
     # are not needed and should not be present.
     args = _instructions_of("ARG", dockerfile)
     assert not any("UID" in a for a in args)
@@ -614,6 +620,7 @@ IMAGE_FILES = [
   "scripts/detect-gpu.sh",
   "sma-webhook.sh",
   "pyproject.toml",
+  "mise.toml",
   ".dockerignore",
   ".github/workflows/docker.yml",
 ]
@@ -627,7 +634,6 @@ NON_IMAGE_FILES = [
   ".github/actions/setup-python/action.yml",
   ".claude/hooks/x.py",
   ".mise/tasks/test/cov",
-  "mise.toml",
   "renovate.json",
 ]
 

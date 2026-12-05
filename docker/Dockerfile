@@ -10,12 +10,12 @@
 # available in Ubuntu's main repository. FFmpeg's native AAC encoder is used
 # instead (--enable-encoder=aac is on by default).
 # ──────────────────────────────────────────────────────────────────────────────
-# Base image pinned by digest (ubuntu:24.04 multi-arch index, resolved 2026-10-28)
+# Base image pinned by digest (ubuntu:26.04 multi-arch index, resolved 2026-12-06)
 # and written literally in each FROM line: Renovate's dockerfile manager only
 # updates literal FROM references, not ARG-substituted ones. Keep the three
 # FROM lines on the same digest.
 
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS ffmpeg-builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ffmpeg-builder
 
 ARG FFMPEG_VERSION=8.1.2
 # nv-codec-headers must match the NVENC API that FFMPEG_VERSION compiles
@@ -162,9 +162,18 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 2: Python dependency builder
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS python-builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS python-builder
 
-ENV DEBIAN_FRONTEND=noninteractive
+# Python comes from mise, not apt: `mise install python` reads the repo's
+# mise.toml, so the image runs the same interpreter version as dev and CI.
+# MISE_DATA_DIR is fixed so the runtime stage can copy the install to the
+# same path the /venv interpreter symlink points at.
+ARG MISE_VERSION=v2026.12.1
+ENV DEBIAN_FRONTEND=noninteractive \
+    MISE_DATA_DIR=/opt/mise \
+    MISE_CACHE_DIR=/root/.cache/mise \
+    MISE_PYTHON_COMPILE=0 \
+    MISE_YES=1
 ARG TARGETARCH
 
 # BuildKit cache mounts keep downloaded .deb files and apt lists between
@@ -175,24 +184,33 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
 RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-python-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-    python3 \
-    python3-venv
+    ca-certificates \
+    curl
+
+# The installer verifies the release checksum for the pinned version.
+RUN curl -fsSL https://mise.run | MISE_VERSION="$MISE_VERSION" MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
 WORKDIR /build
+
+COPY mise.toml ./
+RUN --mount=type=cache,id=mise-${TARGETARCH},target=/root/.cache/mise,sharing=locked \
+    mise trust /build/mise.toml \
+    && mise install python \
+    && ln -s "$(mise where python)" /opt/mise/python
 
 COPY setup/requirements.txt ./requirements.txt
 COPY pyproject.toml ./
 COPY README.md ./
 
 RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
-    python3 -m venv /venv \
+    /opt/mise/python/bin/python3 -m venv /venv \
     && /venv/bin/pip install --upgrade pip setuptools wheel \
     && /venv/bin/pip install --no-warn-script-location -r requirements.txt
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 3: Runtime image
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS runtime
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
 
 # Injected automatically by Docker Buildx for multi-arch builds
 ARG TARGETARCH
@@ -214,7 +232,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   vainfo       — VAAPI capability/debug utility
 #   libdrm2       — DRM/KMS                   (--enable-libdrm)
 #   libvpl2       — Intel oneVPL dispatcher    (--enable-libvpl)
-#   libmfx1       — Intel Media SDK runtime    (legacy/libmfx compatibility)
 #   libmfx-gen1*  — Intel oneVPL GPU runtime   (QSV implementation backend)
 #   intel-opencl-icd — Intel OpenCL userspace runtime (compute dependency)
 #   intel-gpu-tools — Intel GPU diagnostics    (intel_gpu_top, intel_gpu_time)
@@ -222,12 +239,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #         (--enable-ffnvcodec, run with --gpus / --runtime=nvidia)
 #
 # Video codecs:
-#   libx264-164   — H.264 encoder             (--enable-libx264)
-#   libx265-199   — H.265/HEVC encoder        (--enable-libx265)
-#   libvpx9       — VP8/VP9                   (--enable-libvpx)
+#   libx264-165   — H.264 encoder             (--enable-libx264)
+#   libx265-215   — H.265/HEVC encoder        (--enable-libx265)
+#   libvpx12      — VP8/VP9                   (--enable-libvpx)
 #   libaom3       — AV1 encoder/decoder       (--enable-libaom)
 #   libdav1d7     — AV1 decoder               (--enable-libdav1d)
-#   libsvtav1enc1d1— AV1 encoder (SVT)         (--enable-libsvtav1)
+#   libsvtav1enc2 — AV1 encoder (SVT)        (--enable-libsvtav1)
 #   libopenjp2-7  — JPEG2000                  (--enable-libopenjpeg)
 #
 # Audio codecs:
@@ -243,7 +260,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   libzimg2      — zscale filter              (--enable-libzimg)
 #
 # Network / TLS:
-#   libssl3       — OpenSSL TLS               (--enable-openssl)
+#   libssl3t64    — OpenSSL TLS               (--enable-openssl)
 # Intel oneVPL and Intel VA userspace packages are only available/useful on
 # amd64 here — add the Intel graphics PPA before installing any Intel iGPU
 # runtime packages and skip that path on arm64.
@@ -259,18 +276,17 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     && apt-get update; \
     fi \
     && apt-get install -y --no-install-recommends \
-    python3 \
     libva2 \
     libva-drm2 \
     mesa-va-drivers \
     vainfo \
     libdrm2 \
-    libx264-164 \
-    libx265-199 \
-    libvpx9 \
+    libx264-165 \
+    libx265-215 \
+    libvpx12 \
     libaom3 \
     libdav1d7 \
-    libsvtav1enc1d1 \
+    libsvtav1enc2 \
     libopenjp2-7 \
     libmp3lame0 \
     libopus0 \
@@ -280,7 +296,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     libfreetype6 \
     libfontconfig1 \
     libzimg2 \
-    libssl3 \
+    libssl3t64 \
     ca-certificates \
     util-linux \
     tini \
@@ -289,7 +305,6 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     if apt-cache show libmfx-gen1 >/dev/null 2>&1; then MFX_GEN_PKG=libmfx-gen1; else MFX_GEN_PKG=libmfx-gen1.2; fi; \
     apt-get install -y --no-install-recommends \
     libvpl2 \
-    libmfx1 \
     "$MFX_GEN_PKG" \
     intel-media-va-driver-non-free \
     i965-va-driver-shaders \
@@ -304,10 +319,11 @@ COPY --from=ffmpeg-builder /usr/local/bin/ffmpeg  /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-builder /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
 # Copy Python venv from builder
+COPY --from=python-builder /opt/mise /opt/mise
 COPY --from=python-builder /venv /venv
 
 # Copy application code
-# ubuntu:24.04 ships 'ubuntu' at UID/GID 1000 — use it as-is, but ensure it
+# ubuntu:26.04 ships 'ubuntu' at UID/GID 1000 — use it as-is, but ensure it
 # can access Intel render nodes in environments where the container relies on a
 # fixed supplemental render group.
 RUN if ! getent group render >/dev/null; then \
