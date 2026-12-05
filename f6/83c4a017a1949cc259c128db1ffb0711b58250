@@ -1,0 +1,39 @@
+.claude/skills/plane-tasks/SKILL.md
+  s_adf9cc542ad893::t_1a352acf0ab4ce 3,6,8,10,12,14,16-22,26,28-34,36,38-43,47,51,53,55-58
+.plane/plane.sh
+  s_adf9cc542ad893::t_1a352acf0ab4ce 1-148
+.plane/install.json
+  s_adf9cc542ad893::t_1a352acf0ab4ce 1-53
+.codex/hooks.json
+  s_adf9cc542ad893::t_1a352acf0ab4ce 35-43
+CLAUDE.md
+  s_adf9cc542ad893::t_1a352acf0ab4ce 221-237
+.claude/settings.json
+  s_adf9cc542ad893::t_1a352acf0ab4ce 54-62
+config/.gitignore
+  s_adf9cc542ad893::t_1a352acf0ab4ce 6-14
+AGENTS.md
+  s_adf9cc542ad893::t_1a352acf0ab4ce 164-180
+.codex/config.toml
+  s_adf9cc542ad893::t_1a352acf0ab4ce 29-35
+.agents/skills/plane-tasks/SKILL.md
+  s_adf9cc542ad893::t_1a352acf0ab4ce 3,6,8,10,12,14,16-22,26,28-34,36,38-43,47,51,53,55-58
+.mcp.json
+  s_adf9cc542ad893::t_1a352acf0ab4ce 4-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f683c4a017a1949cc259c128db1ffb0711b58250",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
