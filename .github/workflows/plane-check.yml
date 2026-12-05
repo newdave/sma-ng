@@ -1,0 +1,23 @@
+name: Check Plane MCP
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: vars.PLANE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: Call Plane through MCP
+        run: python3 scripts/plane_event.py
+        env:
+          PLANE_ENABLED: 'true'
+          PLANE_WORKSPACE: ${{ vars.PLANE_WORKSPACE }}
+          PLANE_PROJECT: ${{ vars.PLANE_PROJECT }}
+          PLANE_API_KEY: ${{ secrets.PLANE_API_KEY }}
+          PLANE_EVENT_ACTION: check

@@ -5,7 +5,7 @@
 enabled = true
 
 [plugins."bp@cc-blueprint-toolkit"]
-enabled = true
+enabled = false
 
 [plugins."superpowers@claude-plugins-official"]
 enabled = true
@@ -22,8 +22,7 @@ enabled = false
 [plugins."rust-analyzer-lsp@claude-plugins-official"]
 enabled = false
 
-# plane-toolchain:begin
+# >>> plane (managed; `strewth project plane`) >>>
 [mcp_servers.plane]
-command = "bash"
-args = [".plane/plane.sh", "mcp"]
-# plane-toolchain:end
+url = "https://mcp.plane.so/http/mcp"
+# <<< plane <<<

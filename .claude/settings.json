@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$(git rev-parse --show-toplevel)/.plane/plane.sh\"; [ ! -f \"$f\" ] || bash \"$f\" session",
+            "command": "f=\"$(git rev-parse --show-toplevel)/scripts/plane.py\"; [ ! -f \"$f\" ] || python3 \"$f\" session",
             "timeout": 5
           }
         ]
