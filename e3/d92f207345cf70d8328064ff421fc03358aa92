@@ -1,0 +1,23 @@
+.claude/rules/agent-tooling.md
+  s_58ed70c3903968::t_873b85705005ee 1-66
+.codex/config.toml
+  s_58ed70c3903968::t_fae718ff39e458 8
+CLAUDE.md
+  s_58ed70c3903968::t_1c26416205120b 103,177-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e3d92f207345cf70d8328064ff421fc03358aa92",
+  "prompts": {},
+  "sessions": {
+    "s_58ed70c3903968": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245ed-d49b-7780-9f70-be302ecc02a4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
