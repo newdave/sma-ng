@@ -1,11 +1,8 @@
 {
   "mcpServers": {
     "plane": {
-      "command": "bash",
-      "args": [
-        ".plane/plane.sh",
-        "mcp"
-      ]
+      "type": "http",
+      "url": "https://mcp.plane.so/http/mcp"
     }
   }
 }

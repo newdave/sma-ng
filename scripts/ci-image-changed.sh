@@ -9,5 +9,5 @@
 # tooling never change the image.
 set -eu
 
-grep -vE '^(tests|docs|\.claude|\.agents|\.codex|\.omnigent|\.plane|\.windsurf)/' |
+grep -vE '^(tests|docs|\.claude|\.agents|\.codex|\.omnigent|\.windsurf)/' |
   grep -qE '\.py$|^(converter|resources|autoprocess|triggers|scripts|setup|docker)/|^(sma-webhook\.sh|pyproject\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'
