@@ -1,0 +1,59 @@
+CLAUDE.md
+  s_58ed70c3903968::t_5a1b85ec0a5892 218-220
+.claude/settings.json
+  s_58ed70c3903968::t_5a1b85ec0a5892 50
+.codex/hooks.json
+  s_58ed70c3903968::t_5a1b85ec0a5892 31
+config/.gitignore
+  s_58ed70c3903968::t_5a1b85ec0a5892 4
+.codex/config.toml
+  s_58ed70c3903968::t_5a1b85ec0a5892 25,27-28
+.mcp.json
+  s_58ed70c3903968::t_5a1b85ec0a5892 4-5
+.agents/skills/plane-tasks/SKILL.md
+  s_58ed70c3903968::t_5a1b85ec0a5892 3,7-23,25,27-34,38,40-42,45,47,51,53-57,61,63-66,70,72,76,79-81,83,85,87,89-94,98,102,105-106,108
+AGENTS.md
+  s_58ed70c3903968::t_5a1b85ec0a5892 161-163
+scripts/ci-image-changed.sh
+  s_58ed70c3903968::t_5a1b85ec0a5892 12
+.claude/skills/plane-tasks/SKILL.md
+  s_58ed70c3903968::t_5a1b85ec0a5892 3,7-23,25,27-34,38,40-42,45,47,51,53-57,61,63-66,70,72,76,79-81,83,85,87,89-94,98,102,105-106,108
+.agents/skills/plane-tasks/tools.md
+  s_58ed70c3903968::t_484e9ebf9736d5 1-69
+.claude/skills/plane-tasks/tools.md
+  s_58ed70c3903968::t_372af2e5942948 1-69
+.github/workflows/plane-check.yml
+  s_58ed70c3903968::t_89457e3ec0b998 1-23
+.github/workflows/plane-comment.yml
+  s_58ed70c3903968::t_14f17cdafd6143 1-45
+.github/workflows/plane-complete.yml
+  s_58ed70c3903968::t_c6154e3ef10557 1-55
+scripts/_lib.py
+  s_58ed70c3903968::t_3036d1dc98644f 1-43
+scripts/plane.py
+  s_58ed70c3903968::t_628fa13fb584e4 1-131
+scripts/plane_event.py
+  s_58ed70c3903968::t_b5ba9508fc2ece 1-220
+scripts/plane_github_setup.py
+  s_58ed70c3903968::t_7a1f14288b2c40 1-128
+tests/test_plane.py
+  s_58ed70c3903968::t_d2436a393bc20b 1-226
+tests/test_plane_github_setup.py
+  s_58ed70c3903968::t_3fabf57d5d139f 1-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9578b1e2c8fccc23bb7520b96ca83dc5d3af5de4",
+  "prompts": {},
+  "sessions": {
+    "s_58ed70c3903968": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245ed-d49b-7780-9f70-be302ecc02a4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
