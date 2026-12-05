@@ -1,0 +1,31 @@
+docker/Dockerfile
+  s_adf9cc542ad893::t_57d4fb4ec97a2f 13,18,213,242-244,284-285,289,322,326
+  s_adf9cc542ad893::t_f4c90a06803de4 247
+  s_adf9cc542ad893::t_021517aebee539 263
+  s_adf9cc542ad893::t_ecfe5eb8ebca4c 286,299
+  s_adf9cc542ad893::t_7c9fb0856e2d3a 187-191,195-200,206
+  s_adf9cc542ad893::t_cd11a0d37f0ac0 165,167-176
+tests/test_docker.py
+  s_adf9cc542ad893::t_6eead992fd3619 89,94,99,102,293
+  s_adf9cc542ad893::t_28788c16dd6149 197-203,623
+renovate.json
+  s_adf9cc542ad893::t_6eead992fd3619 40
+scripts/ci-image-changed.sh
+  s_adf9cc542ad893::t_6eead992fd3619 7,13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f8f23a1782a704ccee67fc5e272bf29e077ec843",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
