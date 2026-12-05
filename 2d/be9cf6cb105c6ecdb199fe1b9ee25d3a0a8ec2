@@ -1,0 +1,33 @@
+mise.toml
+  s_adf9cc542ad893::t_7c64c9f41799c2 2
+.python-version
+  s_adf9cc542ad893::t_7c64c9f41799c2 1
+pyproject.toml
+  s_adf9cc542ad893::t_7c64c9f41799c2 32
+tests/test_docker.py
+  s_adf9cc542ad893::t_7c64c9f41799c2 579
+.github/workflows/ci.yml
+  s_adf9cc542ad893::t_7c64c9f41799c2 66,188
+.pre-commit-config.yaml
+  s_adf9cc542ad893::t_7c64c9f41799c2 2
+docs/getting-started.md
+  s_adf9cc542ad893::t_7c64c9f41799c2 14,125
+CONTRIBUTING.md
+  s_adf9cc542ad893::t_7c64c9f41799c2 73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2dbe9cf6cb105c6ecdb199fe1b9ee25d3a0a8ec2",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
