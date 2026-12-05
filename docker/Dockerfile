@@ -1,5 +1,5 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Stage 1: FFmpeg 8.x builder
+# Stage 1: FFmpeg 9.x builder
 #
 # Produces a mostly-static FFmpeg binary. Codec libraries (x264, x265, aac,
 # opus, etc.) are linked statically. GPU acceleration APIs (VAAPI, QSV via
@@ -17,7 +17,7 @@
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ffmpeg-builder
 
-ARG FFMPEG_VERSION=8.1.2
+ARG FFMPEG_VERSION=9.1
 # nv-codec-headers must match the NVENC API that FFMPEG_VERSION compiles
 # against. Pin it — cloning the moving default branch breaks the build when
 # upstream changes the NVENC struct layout ahead of an FFmpeg release
@@ -96,7 +96,7 @@ RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,
     fi \
     && make -C "$src" install PREFIX=/usr
 
-# ── FFmpeg 8.x ────────────────────────────────────────────────────────────────
+# ── FFmpeg 9.x ────────────────────────────────────────────────────────────────
 RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,sharing=locked \
     tarball="/var/cache/ffmpeg-src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
     && if ! xz -t "$tarball" 2>/dev/null; then \
