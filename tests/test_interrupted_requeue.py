@@ -294,7 +294,7 @@ class TestFfmpegInterrupt:
 
 class TestMediaprocessorInterruptCleanup:
   def test_interrupt_removes_partial_output_and_writes_sidecar(self, tmp_path):
-    from tests.test_mediaprocessor import TestConvert
+    from tests.mediaprocessor.test_mp_convert import TestConvert
 
     mp = TestConvert()._make_mp(tmp_path)
     src = tmp_path / "input.mkv"
