@@ -22,11 +22,6 @@ enabled = false
 [plugins."rust-analyzer-lsp@claude-plugins-official"]
 enabled = false
 
-
-[mcp_servers.aus-accounting]
-command = "uvx"
-args = ["--from", "aus-accounting-mcp==0.14.0", "aus-accounting-mcp"]
-
 # plane-toolchain:begin
 [mcp_servers.plane]
 command = "bash"
