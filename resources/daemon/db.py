@@ -177,6 +177,10 @@ JOB_LIST_COLUMNS = (
 )
 _JOB_LIST_SELECT = ", ".join(JOB_LIST_COLUMNS)
 
+# Columns the worker's status polls read; avoids SELECT * dragging the
+# large text blobs (ffmpeg_stderr, output) over the wire every few seconds.
+_JOB_STATUS_SELECT = "id, status, node_id, claim_token"
+
 
 def _append_output_tail(old, text, dropped):
   """Return (kept_text, dropped_bytes) after appending *text*.
@@ -191,6 +195,53 @@ def _append_output_tail(old, text, dropped):
     return data.decode("utf-8"), dropped
   kept = data[-_JOB_OUTPUT_MAX_BYTES:].decode("utf-8", errors="ignore")
   return kept, dropped + len(data) - len(kept.encode("utf-8"))
+
+
+# Output is appended as rows in job_output_chunks rather than rewriting one
+# growing blob on every flush; readers join the chunks and apply the cap.
+# Chunks are trimmed (whole rows, oldest first) only once they exceed twice
+# the cap, so the common append is a single small INSERT.
+_JOB_OUTPUT_TRIM_FACTOR = 2
+
+
+def _output_from_chunks(legacy, chunks, dropped):
+  """Return (output, dropped_bytes) for a legacy blob plus chunk texts."""
+  return _append_output_tail("".join([legacy or "", *chunks]), "", dropped)
+
+
+def _chunks_to_trim(sizes):
+  """Return how many leading chunk sizes can go while >= the cap remains."""
+  remaining = sum(sizes)
+  count = 0
+  for size in sizes:
+    if remaining - size < _JOB_OUTPUT_MAX_BYTES:
+      break
+    remaining -= size
+    count += 1
+  return count
+
+
+def _chunk_size(text):
+  return len(text.encode("utf-8", errors="replace"))
+
+
+_SQLITE_OUTPUT_CHUNKS_DDL = """
+  CREATE TABLE IF NOT EXISTS job_output_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    size INTEGER NOT NULL,
+    text TEXT NOT NULL
+  )
+"""
+_PG_OUTPUT_CHUNKS_DDL = """
+  CREATE TABLE IF NOT EXISTS job_output_chunks (
+    id BIGSERIAL PRIMARY KEY,
+    job_id BIGINT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    size BIGINT NOT NULL,
+    text TEXT NOT NULL
+  )
+"""
+_OUTPUT_CHUNKS_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_job_output_chunks_job ON job_output_chunks(job_id, id)"
 
 
 def _utc_now():
@@ -694,6 +745,8 @@ class SQLiteJobDatabase:
       if "capabilities" not in node_cols:
         conn.execute("ALTER TABLE cluster_nodes ADD COLUMN capabilities TEXT")
       conn.execute(_JOB_STATS_ARCHIVE_DDL)
+      conn.execute(_SQLITE_OUTPUT_CHUNKS_DDL)
+      conn.execute(_OUTPUT_CHUNKS_INDEX_DDL)
       _backfill_request_profile(conn, is_sqlite=True, logger=self.log)
     self._reset_running_jobs()
 
@@ -895,15 +948,26 @@ class SQLiteJobDatabase:
       conn.execute("UPDATE jobs SET ffmpeg_stderr = ? WHERE id = ?", (payload, job_id))
 
   def append_job_output(self, job_id, text):
-    """Append tool stdout for *job_id*, keeping the newest _JOB_OUTPUT_MAX_BYTES."""
+    """Append tool stdout for *job_id* as one chunk row; readers keep the newest _JOB_OUTPUT_MAX_BYTES."""
     if not text:
       return
+    size = _chunk_size(text)
     with self._conn() as conn:
-      row = conn.execute("SELECT output, output_dropped FROM jobs WHERE id = ?", (job_id,)).fetchone()
-      if row is None:
+      cur = conn.execute(
+        "INSERT INTO job_output_chunks (job_id, size, text) SELECT id, ?, ? FROM jobs WHERE id = ?",
+        (size, text, job_id),
+      )
+      if cur.rowcount < 1:
         return
-      kept, dropped = _append_output_tail(row["output"], text, row["output_dropped"])
-      conn.execute("UPDATE jobs SET output = ?, output_dropped = ? WHERE id = ?", (kept, dropped, job_id))
+      total = conn.execute("SELECT COALESCE(SUM(size), 0) FROM job_output_chunks WHERE job_id = ?", (job_id,)).fetchone()[0]
+      if total <= _JOB_OUTPUT_MAX_BYTES * _JOB_OUTPUT_TRIM_FACTOR:
+        return
+      rows = conn.execute("SELECT id, size FROM job_output_chunks WHERE job_id = ? ORDER BY id", (job_id,)).fetchall()
+      count = _chunks_to_trim([r["size"] for r in rows])
+      if count:
+        cut = rows[:count]
+        conn.execute("DELETE FROM job_output_chunks WHERE job_id = ? AND id <= ?", (job_id, cut[-1]["id"]))
+        conn.execute("UPDATE jobs SET output_dropped = COALESCE(output_dropped, 0) + ? WHERE id = ?", (sum(r["size"] for r in cut), job_id))
 
   def get_job_output(self, job_id):
     """Return (output, dropped_bytes) for *job_id*, or None when the job does not exist."""
@@ -911,7 +975,8 @@ class SQLiteJobDatabase:
       row = conn.execute("SELECT output, output_dropped FROM jobs WHERE id = ?", (job_id,)).fetchone()
       if row is None:
         return None
-      return row["output"] or "", int(row["output_dropped"] or 0)
+      chunks = [r["text"] for r in conn.execute("SELECT text FROM job_output_chunks WHERE job_id = ? ORDER BY id", (job_id,))]
+      return _output_from_chunks(row["output"], chunks, row["output_dropped"])
 
   def nodes_missing_capability(self, capability, online_within_seconds=120):
     """Single-node SQLite deployments have no peers to gate on."""
@@ -1053,6 +1118,12 @@ class SQLiteJobDatabase:
   def get_job(self, job_id):
     with self._conn() as conn:
       row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+      return dict(row) if row else None
+
+  def get_job_status(self, job_id):
+    """Return only the polling columns (id, status, node_id, claim_token), or None."""
+    with self._conn() as conn:
+      row = conn.execute("SELECT " + _JOB_STATUS_SELECT + " FROM jobs WHERE id = ?", (job_id,)).fetchone()
       return dict(row) if row else None
 
   def get_jobs(self, status=None, config=None, path=None, profile=None, sort=None, limit=100, offset=0):
@@ -1560,6 +1631,8 @@ class PostgreSQLJobDatabase:
         cur.execute("ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS capabilities TEXT")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_completed ON jobs(status, completed_at)")
         cur.execute(_JOB_STATS_ARCHIVE_DDL)
+        cur.execute(_PG_OUTPUT_CHUNKS_DDL)
+        cur.execute(_OUTPUT_CHUNKS_INDEX_DDL)
         # ---- library audit ---------------------------------------------------
         cur.execute("""
                     CREATE TABLE IF NOT EXISTS library_audit_runs (
@@ -1923,17 +1996,28 @@ class PostgreSQLJobDatabase:
         cur.execute("UPDATE jobs SET ffmpeg_stderr = %s WHERE id = %s", (payload, job_id))
 
   def append_job_output(self, job_id, text):
-    """Append tool stdout for *job_id*, keeping the newest _JOB_OUTPUT_MAX_BYTES."""
+    """Append tool stdout for *job_id* as one chunk row; readers keep the newest _JOB_OUTPUT_MAX_BYTES."""
     if not text:
       return
+    size = _chunk_size(text)
     with self._conn() as conn:
       with conn.cursor() as cur:
-        cur.execute("SELECT output, output_dropped FROM jobs WHERE id = %s FOR UPDATE", (job_id,))
-        row = cur.fetchone()
-        if row is None:
+        cur.execute(
+          "INSERT INTO job_output_chunks (job_id, size, text) SELECT id, %s, %s FROM jobs WHERE id = %s",
+          (size, text, job_id),
+        )
+        if cur.rowcount < 1:
           return
-        kept, dropped = _append_output_tail(row["output"], text, row["output_dropped"])
-        cur.execute("UPDATE jobs SET output = %s, output_dropped = %s WHERE id = %s", (kept, dropped, job_id))
+        cur.execute("SELECT COALESCE(SUM(size), 0) AS total FROM job_output_chunks WHERE job_id = %s", (job_id,))
+        if int(cur.fetchone()["total"]) <= _JOB_OUTPUT_MAX_BYTES * _JOB_OUTPUT_TRIM_FACTOR:
+          return
+        cur.execute("SELECT id, size FROM job_output_chunks WHERE job_id = %s ORDER BY id", (job_id,))
+        rows = cur.fetchall()
+        count = _chunks_to_trim([r["size"] for r in rows])
+        if count:
+          cut = rows[:count]
+          cur.execute("DELETE FROM job_output_chunks WHERE job_id = %s AND id <= %s", (job_id, cut[-1]["id"]))
+          cur.execute("UPDATE jobs SET output_dropped = COALESCE(output_dropped, 0) + %s WHERE id = %s", (sum(r["size"] for r in cut), job_id))
 
   def get_job_output(self, job_id):
     """Return (output, dropped_bytes) for *job_id*, or None when the job does not exist."""
@@ -1943,7 +2027,9 @@ class PostgreSQLJobDatabase:
         row = cur.fetchone()
         if row is None:
           return None
-        return row["output"] or "", int(row["output_dropped"] or 0)
+        cur.execute("SELECT text FROM job_output_chunks WHERE job_id = %s ORDER BY id", (job_id,))
+        chunks = [r["text"] for r in cur.fetchall()]
+        return _output_from_chunks(row["output"], chunks, row["output_dropped"])
 
   def nodes_missing_capability(self, capability, online_within_seconds=120):
     """Names of nodes seen recently whose heartbeat does not advertise *capability*."""
@@ -2107,6 +2193,14 @@ class PostgreSQLJobDatabase:
     with self._conn() as conn:
       with conn.cursor() as cur:
         cur.execute("SELECT * FROM jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+  def get_job_status(self, job_id):
+    """Return only the polling columns (id, status, node_id, claim_token), or None."""
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("SELECT " + _JOB_STATUS_SELECT + " FROM jobs WHERE id = %s", (job_id,))
         row = cur.fetchone()
         return dict(row) if row else None
 
