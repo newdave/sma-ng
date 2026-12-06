@@ -1,0 +1,23 @@
+scripts/ci-image-changed.sh
+  s_adf9cc542ad893::t_95c9f34c57155d 5-8,10-15
+  s_adf9cc542ad893::t_84fc9f0302141d 9,19
+tests/test_docker.py
+  s_adf9cc542ad893::t_84fc9f0302141d 687
+  s_adf9cc542ad893::t_95c9f34c57155d 658-661,679-686
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6a114fae4200e8abf3c15d9ca34969a2b8bcce51",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
