@@ -4,7 +4,8 @@ name: CI
 # changes all affect the checks below, and a skipped required check blocks merges.
 # Images build only when the changes job finds image-affecting files
 # (scripts/ci-image-changed.sh): on a PR, build and smoke test in parallel with
-# the checks; on a push to main, build and push once test and lint pass, so
+# the checks; on a push to main, build and push once test and lint pass (or are
+# skipped for a tree that already passed on its PR, scripts/ci-tree-tested.sh), so
 # `latest` never carries code that failed CI.
 on:
   push:
@@ -37,8 +38,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
+      pull-requests: read
     outputs:
       image: ${{ steps.diff.outputs.image }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,11 +70,24 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "Image build needed: $image (compared with ${base:-nothing})"
 
+      # A squash-merged PR leaves main with the tree its head commit already
+      # tested; test and lint then add nothing. Any doubt runs them.
+      - name: Check whether this tree already passed on its PR
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: scripts/ci-tree-tested.sh
+
   test:
     name: Test (Python 3.14)
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
+    # changes is skipped on release-please PRs and may fail: only an explicit
+    # tested=true skips the job on main.
+    if: ${{ !cancelled() && needs.changes.outputs.tested != 'true' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')) }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,9 +199,10 @@ jobs:
 
   lint:
     name: Lint
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
+    if: ${{ !cancelled() && needs.changes.outputs.tested != 'true' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')) }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,7 +246,11 @@ jobs:
   image:
     name: Main image
     needs: [changes, test, lint]
-    if: github.event_name == 'push' && needs.changes.outputs.image == 'true'
+    # test and lint are skipped (not failed) for a tree that already passed on its PR.
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.changes.outputs.image == 'true' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      (needs.lint.result == 'success' || needs.lint.result == 'skipped')
     permissions:
       contents: read
       packages: write

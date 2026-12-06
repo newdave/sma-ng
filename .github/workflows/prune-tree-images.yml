@@ -1,0 +1,36 @@
+name: Prune tree images
+
+# PR builds push ghcr.io/<repo>:tree-<hash> so main can reuse them. Remove the
+# ones nobody reused: versions older than 14 days whose only tags are tree-*.
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "List the versions without deleting them"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    name: Prune tree-* tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci-prune-tree-tags.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Delete stale tree-* image versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}
+        run: scripts/ci-prune-tree-tags.sh

@@ -2,13 +2,19 @@ name: Docker
 
 # Called, never triggered by repository events (plus manual dispatch):
 #   from ci.yml    when scripts/ci-image-changed.sh finds image-affecting files.
-#                  On a PR: build + smoke test the PR's image (no Trivy scan);
-#                  never pushes. On a push to main, after test and lint pass:
-#                  build, smoke test, push ghcr.io/<repo>:latest, :main and
-#                  :sha-<short> (linux/amd64).
-#   from release.yml (with ref + version) when a release is created: build the
-#                  tag, smoke test, push X.Y.Z, X.Y, X and latest (linux/amd64 +
+#                  On a PR: build + smoke test the PR's image (no Trivy scan) and,
+#                  for same-repository PRs, push it as :tree-<git tree hash>
+#                  (linux/amd64). On a push to main, after test and lint pass (or
+#                  were skipped for an already tested tree): reuse the platforms
+#                  of :tree-<hash> and build only the missing ones, then push
+#                  ghcr.io/<repo>:latest, :main, :sha-<short> and :tree-<hash>
+#                  (linux/amd64 + linux/arm64).
+#   from release.yml (with ref + version) when a release is created: reuse the
+#                  platforms of :tree-<hash> of the release commit, build the
+#                  rest, then push X.Y.Z, X.Y, X and latest (linux/amd64 +
 #                  linux/arm64).
+# The tree hash identifies the content, so an image is built once and retagged.
+# A missing or unreadable tree tag means a normal full build (scripts/ci-tree-image.sh).
 # latest therefore tracks the newest commit built by either path, so it carries
 # the release version once a release is out. The merge job never moves latest
 # back to an older commit.
@@ -48,6 +54,9 @@ jobs:
     name: Plan image build
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      packages: read
     # Job-level so a call from ci.yml or release.yml does not share the caller's group.
     concurrency:
       group: docker-${{ inputs.version || github.event.pull_request.number || github.ref }}-plan
@@ -56,7 +65,12 @@ jobs:
       push: ${{ steps.plan.outputs.push }}
       release: ${{ steps.plan.outputs.release }}
       sha: ${{ steps.commit.outputs.sha }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+      tree: ${{ steps.commit.outputs.tree }}
+      matrix: ${{ steps.reuse.outputs.matrix }}
+      build: ${{ steps.reuse.outputs.build }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      reuse_ref: ${{ steps.reuse.outputs.reuse_ref }}
+      channel: ${{ steps.plan.outputs.channel }}
       tags: ${{ steps.meta.outputs.tags }}
       labels: ${{ steps.meta.outputs.labels }}
     steps:
@@ -67,9 +81,14 @@ jobs:
           CALL_REF: ${{ inputs.ref }}
           DISPATCH_PUSH: ${{ inputs.push }}
           EVENT: ${{ github.event_name }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          ACTOR: ${{ github.actor }}
         run: |
           release=false; push=false; channel=none
-          ref="${CALL_REF:-$GITHUB_SHA}"
+          # A PR builds its head commit, not the refs/pull/N/merge ref, so the
+          # tree tag, the revision label and SMA_GIT_SHA name the PR commit.
+          ref="${CALL_REF:-${PR_HEAD:-$GITHUB_SHA}}"
           amd64='{"arch":"amd64","platform":"linux/amd64","runner":"ubuntu-latest","cache":"main","regcache":"buildcache"}'
           arm64='{"arch":"arm64","platform":"linux/arm64","runner":"ubuntu-24.04-arm","cache":"main-arm64","regcache":"buildcache-arm64"}'
           matrix="{\"include\":[$amd64]}"
@@ -78,6 +97,11 @@ jobs:
             matrix="{\"include\":[$amd64,$arm64]}"
           elif [ "$EVENT" = "push" ]; then
             push=true; channel=main
+            matrix="{\"include\":[$amd64,$arm64]}"
+          elif [ "$EVENT" = "pull_request" ] && [ "$PR_REPO" = "$GITHUB_REPOSITORY" ] && [ "$ACTOR" != "dependabot[bot]" ]; then
+            # Same-repository PRs push only :tree-<hash>; fork and Dependabot
+            # tokens cannot write packages.
+            push=true
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_PUSH" = "true" ]; then
             push=true; channel=dispatch
           fi
@@ -86,7 +110,7 @@ jobs:
             echo "push=$push"
             echo "channel=$channel"
             echo "ref=$ref"
-            echo "matrix=$matrix"
+            echo "wanted=$matrix"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,8 +120,33 @@ jobs:
       - name: Resolve commit
         id: commit
         run: |
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "short=$(git rev-parse --short=7 HEAD)"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        if: steps.plan.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Main only reuses :tree-<hash> when it is the merged PR head (pinned by
+      # digest); a PR skips a tree that exists; releases always build in full.
+      - name: Reuse existing tree image
+        id: reuse
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          TREE: ${{ steps.commit.outputs.tree }}
+          PUSH: ${{ steps.plan.outputs.push }}
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+          WANTED: ${{ steps.plan.outputs.wanted }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-tree-image.sh plan
 
       - name: Image tags
         id: meta
@@ -110,7 +159,8 @@ jobs:
             type=semver,pattern={{version}},value=${{ inputs.version }},enable=${{ steps.plan.outputs.release == 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }},enable=${{ steps.plan.outputs.release == 'true' }}
             type=semver,pattern={{major}},value=${{ inputs.version }},enable=${{ steps.plan.outputs.release == 'true' }}
-            type=raw,value=sha-${{ steps.commit.outputs.short }}
+            type=raw,value=sha-${{ steps.commit.outputs.short }},enable=${{ steps.plan.outputs.channel != 'none' }}
+            type=raw,value=tree-${{ steps.commit.outputs.tree }}
           flavor: |
             latest=false
           labels: |
@@ -119,6 +169,8 @@ jobs:
   build:
     name: Build, test & push image (${{ matrix.arch }})
     needs: plan
+    # Nothing to build when every wanted platform came from :tree-<hash>.
+    if: needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -273,7 +325,7 @@ jobs:
       # Pushed untagged; the merge job tags the multi-arch manifest.
       - name: Push image
         id: push
-        if: needs.plan.outputs.push == 'true'
+        if: needs.plan.outputs.push == 'true' && github.event_name != 'pull_request'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -294,10 +346,31 @@ jobs:
           build-args: |
             SMA_GIT_SHA=${{ needs.plan.outputs.sha }}
 
+      # Same-repository PRs push the smoke-tested image by digest; the merge job
+      # tags it :tree-<hash>. It reads and writes only the PR's own cache scope.
+      - name: Push PR image
+        id: push-pr
+        if: needs.plan.outputs.push == 'true' && github.event_name == 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: runtime
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          sbom: false
+          labels: ${{ needs.plan.outputs.labels }}
+          cache-from: |
+            type=gha,scope=pr-${{ github.event.pull_request.number }}
+            type=gha,scope=${{ matrix.cache }}
+          build-args: |
+            SMA_GIT_SHA=${{ needs.plan.outputs.sha }}
+
       - name: Export digest
         if: needs.plan.outputs.push == 'true'
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.push-pr.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
@@ -314,7 +387,11 @@ jobs:
   merge:
     name: Publish image tags
     needs: [plan, build]
-    if: needs.plan.outputs.push == 'true'
+    # build is skipped when every platform is reused from :tree-<hash>.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.push == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.plan.outputs.build == 'true' || needs.plan.outputs.reuse_ref != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -323,8 +400,16 @@ jobs:
     permissions:
       contents: read
       packages: write
+      security-events: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: scripts/ci-tree-image.sh
+          sparse-checkout-cone-mode: false
+
       - name: Download digests
+        if: needs.plan.outputs.build == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
@@ -345,33 +430,43 @@ jobs:
       # and the release build of its release commit run at once, and the main
       # build often finishes last.
       - name: Create multi-arch manifest
-        working-directory: ${{ runner.temp }}/digests
         env:
           TAGS: ${{ needs.plan.outputs.tags }}
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           SHA: ${{ needs.plan.outputs.sha }}
+          TREE: ${{ needs.plan.outputs.tree }}
+          REUSE_REF: ${{ needs.plan.outputs.reuse_ref }}
+          DIGEST_DIR: ${{ runner.temp }}/digests
           GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-tree-image.sh publish
+
+      # A reused amd64 image skipped the build job's scan, so scan the published
+      # main digest here to keep code scanning current. Report-only like the build scan.
+      - name: Resolve published main digest
+        id: published
+        if: needs.plan.outputs.channel == 'main' && needs.plan.outputs.reuse_ref != ''
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
         run: |
-          current=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' 2>/dev/null |
-            jq -r 'if has("config") then . else .["linux/amd64"] end
-              | .config.Labels["org.opencontainers.image.revision"] // empty' || true)
-          newer=false
-          if [ -n "$current" ] && [ "$current" != "$SHA" ] &&
-            [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$SHA...$current" --jq .status 2>/dev/null)" = ahead ]; then
-            newer=true
-          fi
-          tag_args=()
-          while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
-            if [ "$tag" = "$IMAGE:latest" ] && [ "$newer" = true ]; then
-              echo "Skipping $tag: it already points at newer commit $current"
-              continue
-            fi
-            tag_args+=(-t "$tag")
-          done <<<"$TAGS"
-          sources=()
-          for digest in *; do
-            sources+=("$IMAGE@sha256:$digest")
-          done
-          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
-          docker buildx imagetools inspect "${tag_args[1]}"
+          digest=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{json .Manifest}}' | jq -r .digest)
+          [ -n "$digest" ] || { echo "no digest for $IMAGE:main" >&2; exit 1; }
+          echo "ref=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Scan published image (Trivy)
+        if: steps.published.outputs.ref != ''
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.published.outputs.ref }}
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Upload scan results
+        if: steps.published.outputs.ref != ''
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        continue-on-error: true
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
