@@ -5042,6 +5042,30 @@ class MediaProcessor(FileOpsMixin):
       blob = getattr(err, "output", "") or ""
       return ladder_stop_reason(rc, blob[-TAIL_BYTES:] if isinstance(blob, str) else blob, outfile=outfile)
 
+    def _attempt(tier: str, run_preopts, run_options, *, clean: bool, stop_check: bool) -> FFMpegConvertError | None:
+      """Run one tier. Returns ``None`` on success (the ``ok`` event is emitted).
+
+      On failure the attempt is recorded and the error returned; with
+      *stop_check* a stop reason (signal exit, output-side filesystem error)
+      emits the ``failed`` event and re-raises. *clean* removes a partial
+      output left by the previous tier before running.
+      """
+      if clean and outputfile is not None and os.path.isfile(outputfile):
+        self.removeFile(outputfile)
+      t_start = time.monotonic()
+      try:
+        _run(run_preopts, run_options)
+        records.append(AttemptRecord(tier=tier, failure_class=None, duration_ms=_ms(t_start)))
+        self._emit_attempt_log(records, "ok")
+        return None
+      except FFMpegConvertError as err:
+        records.append(AttemptRecord(tier=tier, failure_class=_classify(err), duration_ms=_ms(t_start)))
+        if stop_check and (stop := _stop_reason(err)) is not None:
+          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
+          self._emit_attempt_log(records, "failed")
+          raise
+        return err
+
     hw_err: FFMpegConvertError | None = None
     hw_alt_err: FFMpegConvertError | None = None
     sw_decode_err: FFMpegConvertError | None = None
@@ -5075,44 +5099,25 @@ class MediaProcessor(FileOpsMixin):
         "Decode-side hardware failure (cause=%s); retrying with software decode + hardware encode (drop -hwaccel, keep %s encoder + QSV device) [decode-side-rescue]."
         % (cls.value, (rescue_options.get("video") or {}).get("codec")),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t_rescue = time.monotonic()
-      try:
-        _run(rescue_preopts, rescue_options)
-        records.append(AttemptRecord(tier="sw_decode_hw_encode", failure_class=None, duration_ms=_ms(t_rescue)))
-        self._emit_attempt_log(records, "ok")
-        return True
-      except FFMpegConvertError as err:
-        records.append(AttemptRecord(tier="sw_decode_hw_encode", failure_class=_classify(err), duration_ms=_ms(t_rescue)))
-        return False
+      return _attempt("sw_decode_hw_encode", rescue_preopts, rescue_options, clean=True, stop_check=False) is None
 
     # Tier 1: labelled copy / sw / hw from the options it runs
     first_tier = _first_attempt_tier(preopts, options)
-    t0 = time.monotonic()
-    try:
-      _run(preopts, options)
-      records.append(AttemptRecord(tier=first_tier, failure_class=None, duration_ms=_ms(t0)))
-      self._emit_attempt_log(records, "ok")
+    err = _attempt(first_tier, preopts, options, clean=False, stop_check=True)
+    if err is None:
       return
-    except FFMpegConvertError as err:
-      hw_err = err
-      cls = _classify(err)
-      records.append(AttemptRecord(tier=first_tier, failure_class=cls, duration_ms=_ms(t0)))
-      if (stop := _stop_reason(err)) is not None:
-        self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-        self._emit_attempt_log(records, "failed")
-        raise
-      if policy == FallbackPolicy.HW_ONLY:
-        # Carve-out: a decode-side failure can still be rescued with software
-        # decode + hardware encode without violating "no software encode".
-        if _try_decode_side_rescue(first_tier, cls):
-          return
-        self.log.warning(
-          "Conversion failed with hardware decoder and fallback-policy=hw_only; surfacing original error (cause=%s)." % cls.value,
-        )
-        self._emit_attempt_log(records, "failed")
-        raise
+    hw_err = err
+    cls = records[-1].failure_class
+    if policy == FallbackPolicy.HW_ONLY:
+      # Carve-out: a decode-side failure can still be rescued with software
+      # decode + hardware encode without violating "no software encode".
+      if _try_decode_side_rescue(first_tier, cls):
+        return
+      self.log.warning(
+        "Conversion failed with hardware decoder and fallback-policy=hw_only; surfacing original error (cause=%s)." % cls.value,
+      )
+      self._emit_attempt_log(records, "failed")
+      raise hw_err
 
     # Tier 2 (NEW): hw_alt — VAAPI encoder, QSV decoder preserved (hybrid).
     # Skipped silently when source isn't QSV-encoded, when the helper can't
@@ -5128,33 +5133,22 @@ class MediaProcessor(FileOpsMixin):
         "Conversion failed with hw QSV (cause=%s); retrying with hw_alt (swap encoder %s -> %s, preserve QSV decoder via hwmap bridge). Original error: %s"
         % (cls_hw.value if cls_hw else "unknown", original_codec_alt, retry_options_alt["video"]["codec"], str(hw_err)[:300]),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t_alt = time.monotonic()
-      try:
-        _run(retry_preopts_alt, retry_options_alt)
-        records.append(AttemptRecord(tier="hw_alt", failure_class=None, duration_ms=_ms(t_alt)))
-        self._emit_attempt_log(records, "ok")
+      err = _attempt("hw_alt", retry_preopts_alt, retry_options_alt, clean=True, stop_check=True)
+      if err is None:
         return
-      except FFMpegConvertError as err:
-        hw_alt_err = err
-        cls = _classify(err)
-        records.append(AttemptRecord(tier="hw_alt", failure_class=cls, duration_ms=_ms(t_alt)))
-        if (stop := _stop_reason(err)) is not None:
-          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-          self._emit_attempt_log(records, "failed")
-          raise
-        if policy == FallbackPolicy.HW_ALT:
-          # The VAAPI encoder swap re-used the broken QSV decoder; a decode-side
-          # failure here means software decode (keeping the QSV encoder) is the
-          # only HW-encode path left before surfacing.
-          if _try_decode_side_rescue("hw_alt", cls):
-            return
-          self.log.warning(
-            "hw_alt also failed and fallback-policy=hw_alt; surfacing error (cause=%s)." % cls.value,
-          )
-          self._emit_attempt_log(records, "failed")
-          raise
+      hw_alt_err = err
+      cls = records[-1].failure_class
+      if policy == FallbackPolicy.HW_ALT:
+        # The VAAPI encoder swap re-used the broken QSV decoder; a decode-side
+        # failure here means software decode (keeping the QSV encoder) is the
+        # only HW-encode path left before surfacing.
+        if _try_decode_side_rescue("hw_alt", cls):
+          return
+        self.log.warning(
+          "hw_alt also failed and fallback-policy=hw_alt; surfacing error (cause=%s)." % cls.value,
+        )
+        self._emit_attempt_log(records, "failed")
+        raise hw_alt_err
     else:
       if policy == FallbackPolicy.HW_ALT:
         # No VAAPI tier possible (source wasn't QSV-encoded). Try a decode-side
@@ -5183,28 +5177,17 @@ class MediaProcessor(FileOpsMixin):
       self.log.warning(
         "Conversion failed (cause=%s); retrying with software decode (stripping `-vcodec` from preopts). Last error: %s" % (cls_prev.value if cls_prev else "unknown", str(hw_alt_err or hw_err)[:300]),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t1 = time.monotonic()
-      try:
-        _run(retry_preopts, options)
-        records.append(AttemptRecord(tier="sw_decode", failure_class=None, duration_ms=_ms(t1)))
-        self._emit_attempt_log(records, "ok")
+      err = _attempt("sw_decode", retry_preopts, options, clean=True, stop_check=True)
+      if err is None:
         return
-      except FFMpegConvertError as err:
-        sw_decode_err = err
-        cls = _classify(err)
-        records.append(AttemptRecord(tier="sw_decode", failure_class=cls, duration_ms=_ms(t1)))
-        if (stop := _stop_reason(err)) is not None:
-          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-          self._emit_attempt_log(records, "failed")
-          raise
-        if policy == FallbackPolicy.SW_DECODE_ONLY:
-          self.log.warning(
-            "Conversion failed with sw decode and fallback-policy=sw_decode_only; surfacing error (cause=%s)." % cls.value,
-          )
-          self._emit_attempt_log(records, "failed")
-          raise
+      sw_decode_err = err
+      cls = records[-1].failure_class
+      if policy == FallbackPolicy.SW_DECODE_ONLY:
+        self.log.warning(
+          "Conversion failed with sw decode and fallback-policy=sw_decode_only; surfacing error (cause=%s)." % cls.value,
+        )
+        self._emit_attempt_log(records, "failed")
+        raise sw_decode_err
       from_tier = "sw_decode"
 
     # Tier 4: full software (encoder swap + every hw filter/preopt stripped)
@@ -5228,19 +5211,11 @@ class MediaProcessor(FileOpsMixin):
         str(sw_decode_err)[:300],
       ),
     )
-    if outputfile is not None and os.path.isfile(outputfile):
-      self.removeFile(outputfile)
-    t2 = time.monotonic()
-    try:
-      _run(sw_preopts, options)
-      records.append(AttemptRecord(tier="full_sw", failure_class=None, duration_ms=_ms(t2)))
-      self._emit_attempt_log(records, "ok")
+    err = _attempt("full_sw", sw_preopts, options, clean=True, stop_check=False)
+    if err is None:
       return
-    except FFMpegConvertError as third_err:
-      cls = _classify(third_err)
-      records.append(AttemptRecord(tier="full_sw", failure_class=cls, duration_ms=_ms(t2)))
-      self._emit_attempt_log(records, "failed")
-      raise
+    self._emit_attempt_log(records, "failed")
+    raise err
 
   def _resolve_vaapi_overlay(self, options):
     """Return the VAAPI overlay dict applicable to *options*.
