@@ -18,12 +18,7 @@ if [ -z "$DEPLOY_HOSTS" ]; then
   exit 1
 fi
 
-# Prefer the project venv (which has ruamel.yaml + pydantic) over system python.
-if [ -x "venv/bin/python3" ]; then
-  LOCAL_PY="venv/bin/python3"
-else
-  LOCAL_PY="python3"
-fi
+# LOCAL_PY (project venv when present) comes from lib.sh.
 
 b64enc() { printf '%s' "$1" | base64 | tr -d '\n'; }
 

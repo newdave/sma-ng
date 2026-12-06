@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 
 LOCAL="setup/local.yml"
-CFG="python3 scripts/local-config.py"
+# Prefer the project venv (which has PyYAML, ruamel.yaml and pydantic) over the
+# bare python3 on PATH, which may be a mise or system interpreter without them.
+if [ -x "venv/bin/python3" ]; then
+  LOCAL_PY="venv/bin/python3"
+else
+  LOCAL_PY="python3"
+fi
+CFG="$LOCAL_PY scripts/local-config.py"
 # lc() is a shorthand for querying local.yml without needing to handle $CFG quoting.
-lc() { python3 scripts/local-config.py "$LOCAL" "$@"; }
+lc() { "$LOCAL_PY" scripts/local-config.py "$LOCAL" "$@"; }
 
 mk_ssh_opts() {
   local port="$1" key="$2"
