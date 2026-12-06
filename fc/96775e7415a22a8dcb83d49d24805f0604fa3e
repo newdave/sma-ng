@@ -1,0 +1,35 @@
+scripts/ci-tree-tested.sh
+  s_adf9cc542ad893::t_ccd44f21b1246b 6-7,31,37,39-41
+docs/deployment.md
+  s_adf9cc542ad893::t_f6c5a804c4b997 472-473
+  s_adf9cc542ad893::t_c6049a625dbb6d 485-494,498-499,546
+  s_adf9cc542ad893::t_2bd96ff72b6165 496-497
+scripts/ci-tree-image.sh
+  s_adf9cc542ad893::t_7ee0077fd95882 5-8,10-19,21-24,27,34-49,52-63,65-67,78,80-88,92-93,116-117,121,128-129
+tests/test_docker.py
+  s_adf9cc542ad893::t_27869f6b1219c8 993-995,997-1006,1008-1013,1016-1017,1026,1028-1030,1032,1036-1038,1042-1044,1049,1052-1054,1063-1068,1070,1074-1076,1078,1081-1094,1096-1101,1133-1134,1142-1163
+  s_adf9cc542ad893::t_996b231b59e5c3 1007,1027,1035,1040
+.github/workflows/docker.yml
+  s_adf9cc542ad893::t_4a61d7c8959cf0 72-73,85,89-91,137-138,147-148,403,438,442-472
+  s_adf9cc542ad893::t_099c90bc7a0296 393-394
+scripts/ci-prune-tree-tags.sh
+  s_adf9cc542ad893::t_7d6ce23c0a820b 1-45
+.github/workflows/prune-tree-images.yml
+  s_adf9cc542ad893::t_826d2ad7f4e5a9 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fc96775e7415a22a8dcb83d49d24805f0604fa3e",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
