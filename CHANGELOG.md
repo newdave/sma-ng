@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.65](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.64...sma-ng-v3.2.65) (2026-12-06)
+
+
+### Bug Fixes
+
+* rebuild empty hvcC when stream-copying HEVC into MP4 ([#305](https://github.com/newdave/sma-ng/issues/305)) ([b82d24d](https://github.com/newdave/sma-ng/commit/b82d24df707a0e1de4f485eb6405cf68bc9ef0f5))
+
+
+### Documentation
+
+* docs/troubleshooting.md [output-verify] bullet now states 1 to 23 bytes. ([b82d24d](https://github.com/newdave/sma-ng/commit/b82d24df707a0e1de4f485eb6405cf68bc9ef0f5))
+
 ## [3.2.64](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.63...sma-ng-v3.2.64) (2026-12-06)
 
 
