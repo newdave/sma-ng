@@ -97,14 +97,19 @@ RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,
     && make -C "$src" install PREFIX=/usr
 
 # ── FFmpeg 9.x ────────────────────────────────────────────────────────────────
+# SHA-256 of ffmpeg-${FFMPEG_VERSION}.tar.xz; bump FFMPEG_SHA256 with FFMPEG_VERSION.
+# Declared here, next to its only use, so changing it does not bust earlier layers.
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,sharing=locked \
     tarball="/var/cache/ffmpeg-src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    && if ! xz -t "$tarball" 2>/dev/null; then \
+    && if ! echo "${FFMPEG_SHA256}  $tarball" | sha256sum -c - >/dev/null 2>&1; then \
     rm -f "$tarball" \
     && wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O "$tarball.part" \
+    && echo "${FFMPEG_SHA256}  $tarball.part" | sha256sum -c - \
     && xz -t "$tarball.part" \
     && mv "$tarball.part" "$tarball"; \
     fi \
+    && echo "${FFMPEG_SHA256}  $tarball" | sha256sum -c - \
     && tar -xf "$tarball" -C /tmp \
     && mv /tmp/ffmpeg-${FFMPEG_VERSION} /tmp/ffmpeg
 
@@ -169,6 +174,10 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 # MISE_DATA_DIR is fixed so the runtime stage can copy the install to the
 # same path the /venv interpreter symlink points at.
 ARG MISE_VERSION=v2026.12.1
+# SHA-256 of the mise release tarballs (GitHub release asset digests).
+# Bump both with MISE_VERSION.
+ARG MISE_SHA256_AMD64=30df70ba1573f1a904d34ca07f2004a48f7ceb134b4d4fc2b716d33bca6ccaa6
+ARG MISE_SHA256_ARM64=59cdec694a1d3f51106732c914740b79e8505c9f003e340f2e3af09757cc70b5
 ENV DEBIAN_FRONTEND=noninteractive \
     MISE_DATA_DIR=/opt/mise \
     MISE_CACHE_DIR=/root/.cache/mise \
@@ -187,8 +196,19 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     ca-certificates \
     curl
 
-# The installer verifies the release checksum for the pinned version.
-RUN curl -fsSL https://mise.run | MISE_VERSION="$MISE_VERSION" MISE_INSTALL_PATH=/usr/local/bin/mise sh
+# Pinned release tarball, verified against a hard-coded SHA-256 before install.
+RUN case "$TARGETARCH" in \
+    amd64) mise_arch=x64; mise_sha="$MISE_SHA256_AMD64" ;; \
+    arm64) mise_arch=arm64; mise_sha="$MISE_SHA256_ARM64" ;; \
+    *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && mise_tar="mise-${MISE_VERSION}-linux-${mise_arch}.tar.gz" \
+    && curl -fsSL -o "/tmp/$mise_tar" "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/${mise_tar}" \
+    && echo "${mise_sha}  /tmp/${mise_tar}" | sha256sum -c - \
+    && tar -xzf "/tmp/$mise_tar" -C /tmp mise/bin/mise \
+    && install -m 0755 /tmp/mise/bin/mise /usr/local/bin/mise \
+    && rm -rf "/tmp/$mise_tar" /tmp/mise \
+    && mise --version
 
 WORKDIR /build
 

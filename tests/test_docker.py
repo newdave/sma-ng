@@ -201,6 +201,16 @@ class TestDockerfileRuntime:
     assert "COPY --from=python-builder /opt/mise /opt/mise" in dockerfile_raw
     assert "python3-venv" not in dockerfile_raw
 
+  def test_mise_python_chain_to_venv(self, dockerfile_raw, dockerignore):
+    # mise data dir -> stable symlink -> venv built from it; runtime has no system python3.
+    assert "MISE_DATA_DIR=/opt/mise" in dockerfile_raw
+    assert 'ln -s "$(mise where python)" /opt/mise/python' in dockerfile_raw
+    assert "/opt/mise/python/bin/python3 -m venv /venv" in dockerfile_raw
+    assert "COPY --from=python-builder /venv /venv" in dockerfile_raw
+    ignored = [line.strip() for line in dockerignore.splitlines()]
+    assert not any(line.lstrip("!/") == "mise.toml" and not line.startswith("!") for line in ignored)
+    assert not any(line in ("*.toml", "mise.*") for line in ignored)
+
   def test_intel_gpu_tools_installed(self, dockerfile_raw):
     assert "intel-gpu-tools" in dockerfile_raw
 
@@ -703,6 +713,15 @@ class TestImageChangeDetection:
     test_build = steps[names.index("Build image for testing")]
     assert test_build["with"]["load"] is True and "push" not in test_build["with"]
 
+  def test_image_python_version_matches_mise_toml(self, docker_workflow):
+    steps = docker_workflow["jobs"]["build"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    check = steps[names.index("Check image Python matches mise.toml")]
+    assert names.index("Smoke-test image") < names.index("Check image Python matches mise.toml")
+    assert names.index("Check image Python matches mise.toml") < names.index("Push image")
+    assert "if" not in check
+    assert "/venv/bin/python3" in check["run"] and "mise.toml" in check["run"]
+
   def test_platform_images_pushed_by_digest_and_tagged_once(self, docker_workflow):
     steps = docker_workflow["jobs"]["build"]["steps"]
     push = next(s for s in steps if s.get("name") == "Push image")
@@ -843,3 +862,23 @@ class TestFFmpegBuildCaching:
       assert mount in dockerfile_raw, mount
     saves = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
     assert saves[0]["id"] in dance["with"]["skip-extraction"]
+
+
+class TestDockerfileInputIntegrity:
+  """Downloaded build inputs are pinned by SHA-256 and verified (SMANG-48)."""
+
+  def test_mise_downloaded_as_pinned_release_with_checksum(self, dockerfile_raw):
+    assert "mise.run" not in dockerfile_raw
+    assert re.search(r"^ARG MISE_SHA256_AMD64=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert re.search(r"^ARG MISE_SHA256_ARM64=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert "/releases/download/${MISE_VERSION}/" in dockerfile_raw
+    assert '"${mise_sha}  /tmp/${mise_tar}" | sha256sum -c -' in dockerfile_raw
+
+  def test_ffmpeg_tarball_verified_before_extract(self, dockerfile_raw):
+    assert re.search(r"^ARG FFMPEG_SHA256=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert "bump FFMPEG_SHA256 with FFMPEG_VERSION" in dockerfile_raw
+    block = dockerfile_raw[dockerfile_raw.index('tarball="/var/cache/ffmpeg-src/ffmpeg-') :]
+    block = block[: block.index("mv /tmp/ffmpeg-")]
+    # cache probe, fresh download and final check all verify before extract
+    assert block.count("sha256sum -c") >= 3
+    assert block.rindex("sha256sum -c") < block.index("tar -xf")

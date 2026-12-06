@@ -225,6 +225,18 @@ jobs:
           TAG: ${{ env.SMOKE_TAG }}
         run: mise run build:smoke
 
+      # The image's /venv comes from the mise-installed Python; fail when its
+      # major.minor drifts from the version pinned in mise.toml.
+      - name: Check image Python matches mise.toml
+        env:
+          TAG: ${{ env.SMOKE_TAG }}
+        run: |
+          want=$(sed -n 's/^python = "\([0-9]*\.[0-9]*\)".*/\1/p' mise.toml)
+          [ -n "$want" ] || { echo "no python = \"X.Y\" in mise.toml" >&2; exit 1; }
+          got=$(docker run --rm --entrypoint /venv/bin/python3 "$TAG" -V | sed -n 's/^Python \([0-9]*\.[0-9]*\)\..*/\1/p')
+          echo "mise.toml python=$want, image /venv python=$got"
+          [ "$got" = "$want" ] || { echo "image Python $got != mise.toml $want" >&2; exit 1; }
+
       # Skipped on PR builds (report-only there, and fork PRs cannot upload).
       # Report-only for now: findings land in code scanning (Security tab)
       # without failing the build. Fork PRs cannot upload, hence continue-on-error.
