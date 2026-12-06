@@ -626,8 +626,9 @@ def test_ci_pr_triggers_include_ready_for_review_and_labeled():
   ci = _load_yaml(".github/workflows/ci.yml")
   triggers = ci.get("on", ci.get(True))
   types = triggers["pull_request"]["types"]
-  for t in ("opened", "synchronize", "reopened", "ready_for_review", "labeled"):
+  for t in ("opened", "synchronize", "reopened", "ready_for_review"):
     assert t in types
+  assert "labeled" not in types
 
 
 def test_codeql_pr_paths_and_schedule():
