@@ -1,0 +1,23 @@
+.grok/config.toml
+  s_adf9cc542ad893::t_2b069e6991f2a0 1-5
+.agents/mcp_config.json
+  s_adf9cc542ad893::t_2b069e6991f2a0 1-11
+.plane/install.json
+  s_adf9cc542ad893::t_2b069e6991f2a0 8-9,52-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "355473e728d9c47bb0e20fe03922ada56fa10b72",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
