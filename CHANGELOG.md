@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.64](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.63...sma-ng-v3.2.64) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deploy:** run local-config helpers with the venv Python ([#314](https://github.com/newdave/sma-ng/issues/314)) ([103f615](https://github.com/newdave/sma-ng/commit/103f61598dad7427ba96ca719bf0a7fef8b99a5c))
+
 ## [3.2.63](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.62...sma-ng-v3.2.63) (2026-12-06)
 
 
