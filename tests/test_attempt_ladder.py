@@ -657,3 +657,36 @@ class TestAttemptLadderOutputSideStops:
     mp, n, raised = _ladder(FallbackPolicy.AGGRESSIVE, ["/out/movie.mp4: Input/output error"], cmd=cmd)
     assert raised and n == 1
     assert _stop_lines(mp) == ["[attempt-ladder] stop: filesystem eio; no further tiers"]
+
+
+class TestAttemptTierRunner:
+  """The shared per-tier runner records one attempt per tier and one final event."""
+
+  def test_failed_tier_then_success_records_both_tiers_in_one_event(self):
+    mp = _make_mp(FallbackPolicy.AGGRESSIVE)
+    runs = []
+
+    def run_fn(preopts, _options=None):
+      runs.append(list(preopts))
+      if len(runs) == 1:
+        raise _err()
+
+    mp._attempt_ladder(["-vcodec", "h264_qsv", "-hwaccel", "qsv"], {"video": {"codec": "h264qsv"}}, None, run_fn)
+    events = [json.loads(c.args[0]) for c in mp.log.info.call_args_list if c.args and '"ffmpeg.attempts"' in str(c.args[0])]
+    assert len(events) == 1
+    assert events[0]["result"] == "ok"
+    assert [a["failure_class"] is None for a in events[0]["attempts"]] == [False, True]
+    assert len(runs) == 2
+
+  def test_exhausted_tiers_emit_failed_event_and_reraise(self):
+    mp = _make_mp(FallbackPolicy.AGGRESSIVE)
+
+    def run_fn(_preopts, _options=None):
+      raise _err()
+
+    with pytest.raises(FFMpegConvertError):
+      mp._attempt_ladder(["-vcodec", "h264_qsv", "-hwaccel", "qsv"], {"video": {"codec": "h264qsv"}}, None, run_fn)
+    events = [json.loads(c.args[0]) for c in mp.log.info.call_args_list if c.args and '"ffmpeg.attempts"' in str(c.args[0])]
+    assert len(events) == 1
+    assert events[0]["result"] == "failed"
+    assert all(a["failure_class"] is not None for a in events[0]["attempts"])
