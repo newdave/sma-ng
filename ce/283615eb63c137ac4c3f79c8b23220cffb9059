@@ -1,0 +1,21 @@
+resources/daemon/db.py
+  s_bccd87ba23f524::t_0d536e6bb50917 2005-2008,2010
+tests/test_db_job_kinds.py
+  s_bccd87ba23f524::t_c8585653aabac1 268-270,277,282
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ce283615eb63c137ac4c3f79c8b23220cffb9059",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
