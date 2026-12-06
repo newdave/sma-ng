@@ -2649,265 +2649,21 @@ class MediaProcessor(FileOpsMixin):
     analyzer_recommendations = analyzer_recommendations or AnalyzerRecommendations()
     vcodecs = self._reorder_codec_pool(vcodecs, analyzer_recommendations.codec_order)
     self.log.debug("Pool of video codecs is %s." % (vcodecs))
-    vcodec = "copy" if info.video.codec in vcodecs else vcodecs[0]
-
-    # Custom
-    try:
-      if blockVideoCopy and blockVideoCopy(self, info.video, inputfile):
-        self.log.info("Custom video stream copy check is preventing copying the stream.")
-        vdebug = vdebug + ".custom"
-        vcodec = vcodecs[0]
-    except KeyboardInterrupt:
-      raise
-    except Exception:
-      self.log.exception("Custom video stream copy check error.")
-
-    # force-reencode: operator explicitly wants the video stream rebuilt (e.g.
-    # to fix a broken GOP/keyframe grid) even though its codec is already in the
-    # accepted pool and would otherwise be copied. Copying can't apply
-    # codec-parameters like -g, so honour the request by re-encoding.
-    if self.settings.force_reencode and vcodec == "copy":
-      self.log.info("Force-reencode is enabled; video stream will be re-encoded rather than copied [force-reencode].")
-      vdebug = vdebug + ".force-reencode"
-      vcodec = vcodecs[0]
-
-    vbitrate_estimate = self.estimateVideoBitrate(info)
-    vbitrate_ratio = self.settings.vbitrateratio.get(info.video.codec, self.settings.vbitrateratio.get("*", 1.0))
-    # Unknown source bitrate (estimate None, or negative when assumed audio
-    # exceeds the container bitrate): no ratio/max-bitrate/clamp maths is
-    # possible, so leave the target unset and let ICQ/CRF drive the encode.
-    vbitrate_unknown = not vbitrate_estimate or vbitrate_estimate <= 0
-    vbitrate = None if vbitrate_unknown else vbitrate_estimate * vbitrate_ratio
-    if vbitrate and analyzer_recommendations.bitrate_ratio_multiplier:
-      vbitrate = vbitrate * analyzer_recommendations.bitrate_ratio_multiplier
-    analyzer_max_bitrate = analyzer_recommendations.max_bitrate_ceiling
-    effective_vmaxbitrate = self.settings.vmaxbitrate
-    hdr_unlimited = False
-    if hdrInput:
-      hdr_max_bitrate = self.settings.hdr.get("max_bitrate", -1)
-      if hdr_max_bitrate >= 0:
-        effective_vmaxbitrate = hdr_max_bitrate
-        hdr_unlimited = hdr_max_bitrate == 0
-    if analyzer_max_bitrate and not hdr_unlimited:
-      effective_vmaxbitrate = min(effective_vmaxbitrate, analyzer_max_bitrate) if effective_vmaxbitrate else analyzer_max_bitrate
-    if vbitrate_unknown:
-      self.log.debug("Source video bitrate is unknown; skipping bitrate ratio and max-bitrate checks [video-bitrate-unknown].")
-    else:
-      self.log.debug("Using video bitrate ratio of %f, which results in %f changing to %f." % (vbitrate_ratio, vbitrate_estimate, vbitrate))
-    if effective_vmaxbitrate and vbitrate and vbitrate > effective_vmaxbitrate:
-      self.log.debug("Overriding video bitrate. Codec cannot be copied because video bitrate is too high [video-max-bitrate].")
-      vdebug = vdebug + ".max-bitrate"
-      vcodec = vcodecs[0]
-      vbitrate = effective_vmaxbitrate
-
-    vwidth = None
-    if self.settings.vwidth and self.settings.vwidth < info.video.video_width:
-      self.log.debug("Video width is over the max width, it will be downsampled. Video stream can no longer be copied [video-max-width].")
-      vdebug = vdebug + ".max-width"
-      vcodec = vcodecs[0]
-      vwidth = self.settings.vwidth
-
-    # Runtime-only explicit output dimensions (manual.py --repair-hybrid
-    # reencode). Both axes are forced so the encoder applies a corrective
-    # scale — this intentionally resamples the picture (undoing a prior
-    # stretch), so it always implies a re-encode.
-    vheight = None
-    dims_override = getattr(self.settings, "video_dims_override", None)
-    if dims_override:
-      vwidth, vheight = int(dims_override[0]), int(dims_override[1])
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".dims-override"
-      self.log.info("Explicit output dimensions %dx%d requested; video stream will be re-encoded with a corrective scale [video-dims-override]." % (vwidth, vheight))
-
-    vlevel = self.settings.video_level
-    if self.settings.video_level and info.video.video_level and (info.video.video_level > self.settings.video_level):
-      self.log.debug("Video level %0.1f. Codec cannot be copied because video level is too high [video-max-level]." % (info.video.video_level))
-      vdebug = vdebug + ".max-level"
-      vcodec = vcodecs[0]
-
-    vprofile = None
-    if hdrInput and len(self.settings.hdr.get("profile")) > 0:
-      if info.video.profile in self.settings.hdr.get("profile"):
-        vprofile = info.video.profile
-      else:
-        vprofile = self.settings.hdr.get("profile")[0]
-        self.log.debug("Overriding video profile. Codec cannot be copied because profile is not approved [hdr-profile].")
-        vdebug = vdebug + ".hdr-profile-fmt"
-        vcodec = vcodecs[0]
-    else:
-      if len(self.settings.vprofile) > 0:
-        target_family = self._codec_family(info.video.codec if vcodec == "copy" else vcodec)
-        if info.video.profile in self.settings.vprofile and self._codec_family(info.video.codec) == target_family:
-          vprofile = info.video.profile
-        elif info.video.profile in self.settings.vprofile:
-          # Same profile name, different codec family (H.264 "Main" is not HEVC "main"): the stream is being
-          # re-encoded anyway, so take the first listed profile the target encoder accepts (none fits: no
-          # profile) and let the bit-depth step pick the depth match.
-          vprofile = self._first_listed_profile(target_family)
-        else:
-          self.log.debug("Video profile is not supported. Video stream can no longer be copied [video-profile].")
-          vdebug = vdebug + ".profile"
-          vcodec = vcodecs[0]
-          vprofile = self._first_listed_profile(self._codec_family(vcodec))
+    vcodec, vdebug, vbitrate_estimate, vbitrate_unknown, vbitrate, analyzer_max_bitrate, effective_vmaxbitrate, vwidth, vheight, dims_override, vlevel, vprofile = self._video_copy_gates(
+      inputfile, info, hdrInput, vcodecs, analyzer_recommendations, vdebug
+    )
 
     vfieldorder = info.video.field_order
 
-    vmaxrate = None
-    vbufsize = None
-    src_height = info.video.video_height
-    is_uhd = src_height is not None and src_height > 1080
-    is_hd = src_height is not None and 720 <= src_height <= 1080
-    profile_match = None if vbitrate_unknown else self._match_bitrate_profile(vbitrate_estimate, hd=is_hd, uhd=is_uhd)
-    if profile_match and profile_match["target"] >= vbitrate_estimate:
-      self.log.debug("Bitrate profile target %dkbps is not below source %dkbps; not forcing a re-encode [crf-profiles]." % (profile_match["target"], vbitrate_estimate))
-      profile_match = None
-    if profile_match:
-      vbitrate = profile_match["target"]
-      vmaxrate = "%dk" % profile_match["maxrate"]
-      vbufsize = "%dk" % (profile_match["maxrate"] * 2)
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".crf-profile"
-      self.log.debug("Bitrate profile matched at source %dkbps: target=%dkbps maxrate=%s bufsize=%s [crf-profiles]." % (vbitrate_estimate, vbitrate, vmaxrate, vbufsize))
-    elif effective_vmaxbitrate > 0:
-      # When the cap forced the re-encode, max-bitrate is the average target;
-      # give the VBV room to peak above it so complex scenes (grain, motion,
-      # dark gradients) are not starved. Otherwise max-bitrate is the ceiling.
-      peak = VBV_PEAK_RATIO if ".max-bitrate" in vdebug else 1.0
-      vmaxrate = "%dk" % int(effective_vmaxbitrate * peak)
-      vbufsize = "%dk" % int(effective_vmaxbitrate * peak * 2)
-      self.log.debug("Setting VBV maxrate=%s bufsize=%s from max-bitrate [video-max-bitrate]." % (vmaxrate, vbufsize))
+    vcodec, vdebug, vbitrate, vmaxrate, vbufsize, profile_match = self._video_rate_targets(
+      info, vcodecs, vcodec, vdebug, vbitrate, vbitrate_estimate, vbitrate_unknown, effective_vmaxbitrate, analyzer_max_bitrate
+    )
 
-    if analyzer_max_bitrate:
-      if vbitrate and vbitrate > analyzer_max_bitrate:
-        vbitrate = analyzer_max_bitrate
-      if vmaxrate:
-        vmaxrate = "%dk" % min(int(vmaxrate[:-1]), analyzer_max_bitrate)
-        vbufsize = "%dk" % (int(vmaxrate[:-1]) * 2)
-      elif analyzer_max_bitrate > 0:
-        vmaxrate = "%dk" % analyzer_max_bitrate
-        vbufsize = "%dk" % (analyzer_max_bitrate * 2)
+    vcodec, vdebug, vfilter, vpreset, vparams, vlook_ahead_depth, vglobal_quality, vb_frames, vref_frames = self._video_hdr_overlay(hdrInput, vcodecs, vcodec, vdebug)
 
-    # HDR settings overlay onto video settings: for each scalar field the
-    # `hdr.<field>` value wins only when the operator has explicitly set
-    # it (i.e. it differs from the schema's "unset" sentinel). Otherwise
-    # the corresponding `video.<field>` value carries through. This lets
-    # the YAML hdr block hold only HDR-specific deltas (e.g. colour-tag
-    # codec-parameters) instead of repeating every video tuning verbatim.
-    vfilter = self.settings.vfilter or None
-    if hdrInput and self.settings.hdr.get("filter"):
-      vfilter = self.settings.hdr.get("filter")
-    if hdrInput and self.settings.hdr.get("filter") and self.settings.hdr.get("forcefilter"):
-      self.log.debug("Video HDR force filter is enabled. Video stream can no longer be copied [hdr-force-filter].")
-      vdebug = vdebug + ".hdr-force-filter"
-      vcodec = vcodecs[0]
-    elif not hdrInput and vfilter and self.settings.vforcefilter:
-      self.log.debug("Video force filter is enabled. Video stream can no longer be copied [video-force-filter].")
-      vfilter = self.settings.vfilter
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".force-filter"
+    vcodec, vdebug, vpix_fmt, source_bit_depth, bit_depth = self._video_pix_fmt(info, pix_fmts, hdrInput, vcodecs, vcodec, vdebug)
 
-    vpreset = self.settings.preset or None
-    if hdrInput and self.settings.hdr.get("preset"):
-      vpreset = self.settings.hdr.get("preset")
-
-    # codec_params: HDR contribution is appended to (not replacing) the
-    # video codec_params so operators only need to write HDR-specific
-    # additions (e.g. colour metadata) in the hdr block.
-    vparams = self.settings.codec_params or ""
-    if hdrInput and self.settings.hdr.get("codec_params"):
-      hdr_params = self.settings.hdr.get("codec_params")
-      vparams = ((vparams.rstrip() + " " + hdr_params.lstrip()).strip()) if vparams else hdr_params
-    vparams = vparams or None
-
-    # Scalar overlay: hdr value wins only when it's non-sentinel.
-    hdr_look_ahead = self.settings.hdr.get("look_ahead_depth", 0)
-    vlook_ahead_depth = hdr_look_ahead if (hdrInput and hdr_look_ahead > 0) else self.settings.look_ahead_depth
-    hdr_global_quality = self.settings.hdr.get("global_quality", 0)
-    vglobal_quality = hdr_global_quality if (hdrInput and hdr_global_quality > 0) else self.settings.global_quality
-    hdr_b_frames = self.settings.hdr.get("b_frames", -1)
-    vb_frames = hdr_b_frames if (hdrInput and hdr_b_frames >= 0) else self.settings.b_frames
-    hdr_ref_frames = self.settings.hdr.get("ref_frames", -1)
-    vref_frames = hdr_ref_frames if (hdrInput and hdr_ref_frames >= 0) else self.settings.ref_frames
-
-    vpix_fmt = None
-    if hdrInput and len(self.settings.hdr.get("pix_fmt")) > 0:
-      if info.video.pix_fmt in self.settings.hdr.get("pix_fmt"):
-        vpix_fmt = info.video.pix_fmt if self.settings.keep_source_pix_fmt else self.settings.hdr.get("pix_fmt")[0]
-      else:
-        vpix_fmt = self.settings.hdr.get("pix_fmt")[0]
-        self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [hdr-pix-fmt].")
-        vdebug = vdebug + ".hdr-pix_fmt"
-        vcodec = vcodecs[0]
-    elif not hdrInput and len(self.settings.pix_fmt):
-      if info.video.pix_fmt in self.settings.pix_fmt:
-        vpix_fmt = info.video.pix_fmt if self.settings.keep_source_pix_fmt else self.settings.pix_fmt[0]
-      else:
-        vpix_fmt = self.settings.pix_fmt[0]
-        self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [pix-fmt].")
-        vdebug = vdebug + ".pix_fmt"
-        vcodec = vcodecs[0]
-
-    # Bit depth pix-fmt safety check
-    source_bit_depth = pix_fmts.get(info.video.pix_fmt, 0)
-    output_bit_depth = pix_fmts.get(vpix_fmt, 0)
-    bit_depth = output_bit_depth or source_bit_depth
-    self.log.debug("Source bit-depth %d, output %d, using depth %d." % (source_bit_depth, output_bit_depth, bit_depth))
-
-    if vcodec != "copy":
-      vencoder = Converter.encoder(vcodec)
-      if vencoder and not vencoder.supportsBitDepth(bit_depth):
-        self.log.debug("Selected video encoder %s does not support bit depth %d." % (vcodec, bit_depth))
-        vpix_fmt = None
-        viable_formats = sorted([x for x in pix_fmts if pix_fmts[x] <= vencoder.max_depth], key=lambda x: pix_fmts[x], reverse=True)
-        match = re.search(r"yuv[a-z]?[0-9]{3}", info.video.pix_fmt)
-        if match:
-          vpix_fmt = next((x for x in viable_formats if match.group(0) in x), None)
-        if vpix_fmt:
-          self.log.info("Pix-fmt adjusted to %s in order to maintain compatible bit-depth <=%d." % (vpix_fmt, vencoder.max_depth))
-        else:
-          self.log.debug("No viable pix-fmt option found for bit-depth %d, leave as %s." % (vencoder.max_depth, vpix_fmt))
-
-    if analyzer_recommendations.force_reencode and vcodec == "copy":
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".analyzer-force-reencode"
-
-    if analyzer_recommendations.filters:
-      vfilter = self._merge_video_filters(vfilter, analyzer_recommendations.filters)
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".analyzer-filter"
-
-    if analyzer_recommendations.preset and vcodec != "copy":
-      vpreset = analyzer_recommendations.preset
-      vdebug = vdebug + ".analyzer-preset"
-
-    # Frame-rate cap: a source faster than video.max-fps is re-encoded at
-    # that rate (-r:v drops frames evenly). 0.2 % slack so rounding and true
-    # 24p (24.000 vs 23.976) never cost a re-encode to drop 1 frame in 1000.
-    vfps = None
-    max_fps = self.settings.video_max_fps
-    if max_fps and info.video.fps and info.video.fps > max_fps * 1.002:
-      vfps = self._capped_fps(info.video.fps, max_fps)
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".max-fps"
-      self.log.info("Source frame rate %.3f fps exceeds max-fps %s; re-encoding at %.3f fps [video-max-fps]." % (info.video.fps, max_fps, vfps))
-
-    # Dolby Vision profile 5 has no HDR10/SDR base layer: the picture is
-    # IPTPQc2 and only looks right once a player applies the RPU. A plain
-    # re-encode drops the RPU and bakes in a green/purple picture, so copy
-    # the stream instead, whatever asked for the re-encode.
-    dv_p5_copy = vcodec != "copy" and self.isDolbyVisionProfile5(info.video)
-    if dv_p5_copy:
-      self.log.warning(
-        "Source is Dolby Vision profile 5, which has no HDR10/SDR fallback layer; copying the video stream instead of re-encoding (%s) so its colours stay correct [dolby-vision-p5]."
-        % vdebug.lstrip(".")
-      )
-      vcodec = "copy"
-      vfilter = None
-      vfps = None
-      vdebug = vdebug + ".dv-p5-copy"
+    vcodec, vdebug, vfilter, vpreset, vfps, dv_p5_copy = self._video_analyzer_fps_dv(info, vcodecs, vcodec, vdebug, vfilter, vpreset, analyzer_recommendations, hdrInput)
 
     vframedata = self.normalizeFramedata(info.video.framedata, hdrInput) if self.settings.dynamic_params else None
     if vpix_fmt and vframedata and "pix_fmt" in vframedata and vframedata["pix_fmt"] != vpix_fmt:
@@ -2976,7 +2732,329 @@ class MediaProcessor(FileOpsMixin):
     # allowed". Adaptive pre-flight per the golden rule: degrade settings
     # rather than fail.
     vb_frames, vref_frames = self._cap_frames_to_profile(vcodec, vprofile, vb_frames, vref_frames)
+    vbitrate, vmaxrate, vbufsize = self._video_same_family_clamp(info, vcodec, vbitrate, vbitrate_estimate, vmaxrate, vbufsize)
 
+    vbitrate, vmaxrate, vbufsize, vdebug = self._video_rate_control(
+      info, vcodec, vdebug, vbitrate, vmaxrate, vbufsize, vbitrate_unknown, vglobal_quality, vwidth, vheight, effective_vmaxbitrate, profile_match, analyzer_max_bitrate
+    )
+
+    vmaxrate, vbufsize = self._clamp_vbv_to_level(vcodec, vlevel, vbitrate, vmaxrate, vbufsize)
+
+    self.log.info("Creating %s video stream from source stream %d." % (vcodec, info.video.index))
+
+    video_settings = {
+      "codec": vcodec,
+      "map": info.video.index,
+      "bitrate": vbitrate,
+      "maxrate": vmaxrate,
+      "bufsize": vbufsize,
+      "level": vlevel,
+      "profile": vprofile,
+      "preset": vpreset,
+      "pix_fmt": vpix_fmt,
+      "field_order": vfieldorder,
+      "width": vwidth,
+      "height": vheight,
+      "filter": vfilter,
+      "params": vparams,
+      "framedata": vframedata,
+      "bsf": vbsf,
+      "debug": vdebug,
+      "look_ahead_depth": vlook_ahead_depth,
+      "b_frames": vb_frames,
+      "ref_frames": vref_frames,
+      "color_primaries": vcolor_primaries,
+      "color_transfer": vcolor_transfer,
+      "color_space": vcolor_space,
+    }
+    if vfps:
+      video_settings["fps"] = vfps
+    if dims_override:
+      # The override dims ARE the corrected geometry (e.g. undoing a hybrid
+      # 1920x1088 stretch): scale exactly to them. The default pad mode
+      # would emit pad=W:H smaller than the scaled picture and abort.
+      video_settings["mode"] = "stretch"
+    if vglobal_quality and vglobal_quality > 0:
+      if vbitrate:
+        self.log.debug("global_quality=%d configured but bitrate target is set; ICQ will be ignored in favor of VBR." % vglobal_quality)
+      else:
+        video_settings["global_quality"] = vglobal_quality
+    video_settings["title"] = self.videoStreamTitle(info.video, video_settings, hdr=hdrOutput, tagdata=tagdata)
+
+    return video_settings, vcodecs, vcodec, hdrOutput
+
+  @staticmethod
+  def _force_reencode(vcodec, vcodecs, vdebug, reason, only_if_copy=False):
+    """Mark the video stream for re-encoding: return ``(vcodec, vdebug)``.
+
+    *reason* is the ``.tag`` appended to the debug string. With *only_if_copy*
+    the first pool codec replaces *vcodec* only while it is still ``copy``
+    (the tag is appended either way).
+    """
+    if not only_if_copy or vcodec == "copy":
+      vcodec = vcodecs[0]
+    return vcodec, vdebug + reason
+
+  def _video_copy_gates(self, inputfile, info, hdrInput, vcodecs, analyzer_recommendations, vdebug):
+    """Decide whether the source video stream can be copied.
+
+    Applies the custom/force-reencode/bitrate/width/dims/level/profile gates and
+    returns the resulting codec and debug tag plus the sizing inputs they set.
+    """
+    vcodec = "copy" if info.video.codec in vcodecs else vcodecs[0]
+
+    # Custom
+    try:
+      if blockVideoCopy and blockVideoCopy(self, info.video, inputfile):
+        self.log.info("Custom video stream copy check is preventing copying the stream.")
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".custom")
+    except KeyboardInterrupt:
+      raise
+    except Exception:
+      self.log.exception("Custom video stream copy check error.")
+
+    # force-reencode: operator explicitly wants the video stream rebuilt (e.g.
+    # to fix a broken GOP/keyframe grid) even though its codec is already in the
+    # accepted pool and would otherwise be copied. Copying can't apply
+    # codec-parameters like -g, so honour the request by re-encoding.
+    if self.settings.force_reencode and vcodec == "copy":
+      self.log.info("Force-reencode is enabled; video stream will be re-encoded rather than copied [force-reencode].")
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".force-reencode")
+
+    vbitrate_estimate = self.estimateVideoBitrate(info)
+    vbitrate_ratio = self.settings.vbitrateratio.get(info.video.codec, self.settings.vbitrateratio.get("*", 1.0))
+    # Unknown source bitrate (estimate None, or negative when assumed audio
+    # exceeds the container bitrate): no ratio/max-bitrate/clamp maths is
+    # possible, so leave the target unset and let ICQ/CRF drive the encode.
+    vbitrate_unknown = not vbitrate_estimate or vbitrate_estimate <= 0
+    vbitrate = None if vbitrate_unknown else vbitrate_estimate * vbitrate_ratio
+    if vbitrate and analyzer_recommendations.bitrate_ratio_multiplier:
+      vbitrate = vbitrate * analyzer_recommendations.bitrate_ratio_multiplier
+    analyzer_max_bitrate = analyzer_recommendations.max_bitrate_ceiling
+    effective_vmaxbitrate = self.settings.vmaxbitrate
+    hdr_unlimited = False
+    if hdrInput:
+      hdr_max_bitrate = self.settings.hdr.get("max_bitrate", -1)
+      if hdr_max_bitrate >= 0:
+        effective_vmaxbitrate = hdr_max_bitrate
+        hdr_unlimited = hdr_max_bitrate == 0
+    if analyzer_max_bitrate and not hdr_unlimited:
+      effective_vmaxbitrate = min(effective_vmaxbitrate, analyzer_max_bitrate) if effective_vmaxbitrate else analyzer_max_bitrate
+    if vbitrate_unknown:
+      self.log.debug("Source video bitrate is unknown; skipping bitrate ratio and max-bitrate checks [video-bitrate-unknown].")
+    else:
+      self.log.debug("Using video bitrate ratio of %f, which results in %f changing to %f." % (vbitrate_ratio, vbitrate_estimate, vbitrate))
+    if effective_vmaxbitrate and vbitrate and vbitrate > effective_vmaxbitrate:
+      self.log.debug("Overriding video bitrate. Codec cannot be copied because video bitrate is too high [video-max-bitrate].")
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".max-bitrate")
+      vbitrate = effective_vmaxbitrate
+
+    vwidth = None
+    if self.settings.vwidth and self.settings.vwidth < info.video.video_width:
+      self.log.debug("Video width is over the max width, it will be downsampled. Video stream can no longer be copied [video-max-width].")
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".max-width")
+      vwidth = self.settings.vwidth
+
+    # Runtime-only explicit output dimensions (manual.py --repair-hybrid
+    # reencode). Both axes are forced so the encoder applies a corrective
+    # scale — this intentionally resamples the picture (undoing a prior
+    # stretch), so it always implies a re-encode.
+    vheight = None
+    dims_override = getattr(self.settings, "video_dims_override", None)
+    if dims_override:
+      vwidth, vheight = int(dims_override[0]), int(dims_override[1])
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".dims-override", only_if_copy=True)
+      self.log.info("Explicit output dimensions %dx%d requested; video stream will be re-encoded with a corrective scale [video-dims-override]." % (vwidth, vheight))
+
+    vlevel = self.settings.video_level
+    if self.settings.video_level and info.video.video_level and (info.video.video_level > self.settings.video_level):
+      self.log.debug("Video level %0.1f. Codec cannot be copied because video level is too high [video-max-level]." % (info.video.video_level))
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".max-level")
+
+    vprofile = None
+    if hdrInput and len(self.settings.hdr.get("profile")) > 0:
+      if info.video.profile in self.settings.hdr.get("profile"):
+        vprofile = info.video.profile
+      else:
+        vprofile = self.settings.hdr.get("profile")[0]
+        self.log.debug("Overriding video profile. Codec cannot be copied because profile is not approved [hdr-profile].")
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".hdr-profile-fmt")
+    else:
+      if len(self.settings.vprofile) > 0:
+        target_family = self._codec_family(info.video.codec if vcodec == "copy" else vcodec)
+        if info.video.profile in self.settings.vprofile and self._codec_family(info.video.codec) == target_family:
+          vprofile = info.video.profile
+        elif info.video.profile in self.settings.vprofile:
+          # Same profile name, different codec family (H.264 "Main" is not HEVC "main"): the stream is being
+          # re-encoded anyway, so take the first listed profile the target encoder accepts (none fits: no
+          # profile) and let the bit-depth step pick the depth match.
+          vprofile = self._first_listed_profile(target_family)
+        else:
+          self.log.debug("Video profile is not supported. Video stream can no longer be copied [video-profile].")
+          vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".profile")
+          vprofile = self._first_listed_profile(self._codec_family(vcodec))
+    return vcodec, vdebug, vbitrate_estimate, vbitrate_unknown, vbitrate, analyzer_max_bitrate, effective_vmaxbitrate, vwidth, vheight, dims_override, vlevel, vprofile
+
+  def _video_rate_targets(self, info, vcodecs, vcodec, vdebug, vbitrate, vbitrate_estimate, vbitrate_unknown, effective_vmaxbitrate, analyzer_max_bitrate):
+    """Pick bitrate/maxrate/bufsize from the CRF profile ladder, max-bitrate and analyzer ceiling."""
+    vmaxrate = None
+    vbufsize = None
+    src_height = info.video.video_height
+    is_uhd = src_height is not None and src_height > 1080
+    is_hd = src_height is not None and 720 <= src_height <= 1080
+    profile_match = None if vbitrate_unknown else self._match_bitrate_profile(vbitrate_estimate, hd=is_hd, uhd=is_uhd)
+    if profile_match and profile_match["target"] >= vbitrate_estimate:
+      self.log.debug("Bitrate profile target %dkbps is not below source %dkbps; not forcing a re-encode [crf-profiles]." % (profile_match["target"], vbitrate_estimate))
+      profile_match = None
+    if profile_match:
+      vbitrate = profile_match["target"]
+      vmaxrate = "%dk" % profile_match["maxrate"]
+      vbufsize = "%dk" % (profile_match["maxrate"] * 2)
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".crf-profile")
+      self.log.debug("Bitrate profile matched at source %dkbps: target=%dkbps maxrate=%s bufsize=%s [crf-profiles]." % (vbitrate_estimate, vbitrate, vmaxrate, vbufsize))
+    elif effective_vmaxbitrate > 0:
+      # When the cap forced the re-encode, max-bitrate is the average target;
+      # give the VBV room to peak above it so complex scenes (grain, motion,
+      # dark gradients) are not starved. Otherwise max-bitrate is the ceiling.
+      peak = VBV_PEAK_RATIO if ".max-bitrate" in vdebug else 1.0
+      vmaxrate = "%dk" % int(effective_vmaxbitrate * peak)
+      vbufsize = "%dk" % int(effective_vmaxbitrate * peak * 2)
+      self.log.debug("Setting VBV maxrate=%s bufsize=%s from max-bitrate [video-max-bitrate]." % (vmaxrate, vbufsize))
+
+    if analyzer_max_bitrate:
+      if vbitrate and vbitrate > analyzer_max_bitrate:
+        vbitrate = analyzer_max_bitrate
+      if vmaxrate:
+        vmaxrate = "%dk" % min(int(vmaxrate[:-1]), analyzer_max_bitrate)
+        vbufsize = "%dk" % (int(vmaxrate[:-1]) * 2)
+      elif analyzer_max_bitrate > 0:
+        vmaxrate = "%dk" % analyzer_max_bitrate
+        vbufsize = "%dk" % (analyzer_max_bitrate * 2)
+    return vcodec, vdebug, vbitrate, vmaxrate, vbufsize, profile_match
+
+  def _video_hdr_overlay(self, hdrInput, vcodecs, vcodec, vdebug):
+    """Overlay HDR-specific filter/preset/params/scalars onto the video settings."""
+    # HDR settings overlay onto video settings: for each scalar field the
+    # `hdr.<field>` value wins only when the operator has explicitly set
+    # it (i.e. it differs from the schema's "unset" sentinel). Otherwise
+    # the corresponding `video.<field>` value carries through. This lets
+    # the YAML hdr block hold only HDR-specific deltas (e.g. colour-tag
+    # codec-parameters) instead of repeating every video tuning verbatim.
+    vfilter = self.settings.vfilter or None
+    if hdrInput and self.settings.hdr.get("filter"):
+      vfilter = self.settings.hdr.get("filter")
+    if hdrInput and self.settings.hdr.get("filter") and self.settings.hdr.get("forcefilter"):
+      self.log.debug("Video HDR force filter is enabled. Video stream can no longer be copied [hdr-force-filter].")
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".hdr-force-filter")
+    elif not hdrInput and vfilter and self.settings.vforcefilter:
+      self.log.debug("Video force filter is enabled. Video stream can no longer be copied [video-force-filter].")
+      vfilter = self.settings.vfilter
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".force-filter")
+
+    vpreset = self.settings.preset or None
+    if hdrInput and self.settings.hdr.get("preset"):
+      vpreset = self.settings.hdr.get("preset")
+
+    # codec_params: HDR contribution is appended to (not replacing) the
+    # video codec_params so operators only need to write HDR-specific
+    # additions (e.g. colour metadata) in the hdr block.
+    vparams = self.settings.codec_params or ""
+    if hdrInput and self.settings.hdr.get("codec_params"):
+      hdr_params = self.settings.hdr.get("codec_params")
+      vparams = ((vparams.rstrip() + " " + hdr_params.lstrip()).strip()) if vparams else hdr_params
+    vparams = vparams or None
+
+    # Scalar overlay: hdr value wins only when it's non-sentinel.
+    hdr_look_ahead = self.settings.hdr.get("look_ahead_depth", 0)
+    vlook_ahead_depth = hdr_look_ahead if (hdrInput and hdr_look_ahead > 0) else self.settings.look_ahead_depth
+    hdr_global_quality = self.settings.hdr.get("global_quality", 0)
+    vglobal_quality = hdr_global_quality if (hdrInput and hdr_global_quality > 0) else self.settings.global_quality
+    hdr_b_frames = self.settings.hdr.get("b_frames", -1)
+    vb_frames = hdr_b_frames if (hdrInput and hdr_b_frames >= 0) else self.settings.b_frames
+    hdr_ref_frames = self.settings.hdr.get("ref_frames", -1)
+    vref_frames = hdr_ref_frames if (hdrInput and hdr_ref_frames >= 0) else self.settings.ref_frames
+    return vcodec, vdebug, vfilter, vpreset, vparams, vlook_ahead_depth, vglobal_quality, vb_frames, vref_frames
+
+  def _video_pix_fmt(self, info, pix_fmts, hdrInput, vcodecs, vcodec, vdebug):
+    """Resolve the output pix_fmt and keep it compatible with the encoder's bit depth."""
+    vpix_fmt = None
+    if hdrInput and len(self.settings.hdr.get("pix_fmt")) > 0:
+      if info.video.pix_fmt in self.settings.hdr.get("pix_fmt"):
+        vpix_fmt = info.video.pix_fmt if self.settings.keep_source_pix_fmt else self.settings.hdr.get("pix_fmt")[0]
+      else:
+        vpix_fmt = self.settings.hdr.get("pix_fmt")[0]
+        self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [hdr-pix-fmt].")
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".hdr-pix_fmt")
+    elif not hdrInput and len(self.settings.pix_fmt):
+      if info.video.pix_fmt in self.settings.pix_fmt:
+        vpix_fmt = info.video.pix_fmt if self.settings.keep_source_pix_fmt else self.settings.pix_fmt[0]
+      else:
+        vpix_fmt = self.settings.pix_fmt[0]
+        self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [pix-fmt].")
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".pix_fmt")
+
+    # Bit depth pix-fmt safety check
+    source_bit_depth = pix_fmts.get(info.video.pix_fmt, 0)
+    output_bit_depth = pix_fmts.get(vpix_fmt, 0)
+    bit_depth = output_bit_depth or source_bit_depth
+    self.log.debug("Source bit-depth %d, output %d, using depth %d." % (source_bit_depth, output_bit_depth, bit_depth))
+
+    if vcodec != "copy":
+      vencoder = Converter.encoder(vcodec)
+      if vencoder and not vencoder.supportsBitDepth(bit_depth):
+        self.log.debug("Selected video encoder %s does not support bit depth %d." % (vcodec, bit_depth))
+        vpix_fmt = None
+        viable_formats = sorted([x for x in pix_fmts if pix_fmts[x] <= vencoder.max_depth], key=lambda x: pix_fmts[x], reverse=True)
+        match = re.search(r"yuv[a-z]?[0-9]{3}", info.video.pix_fmt)
+        if match:
+          vpix_fmt = next((x for x in viable_formats if match.group(0) in x), None)
+        if vpix_fmt:
+          self.log.info("Pix-fmt adjusted to %s in order to maintain compatible bit-depth <=%d." % (vpix_fmt, vencoder.max_depth))
+        else:
+          self.log.debug("No viable pix-fmt option found for bit-depth %d, leave as %s." % (vencoder.max_depth, vpix_fmt))
+    return vcodec, vdebug, vpix_fmt, source_bit_depth, bit_depth
+
+  def _video_analyzer_fps_dv(self, info, vcodecs, vcodec, vdebug, vfilter, vpreset, analyzer_recommendations, hdrInput):
+    """Apply analyzer recommendations, the frame-rate cap and the Dolby Vision profile 5 copy rule."""
+    if analyzer_recommendations.force_reencode and vcodec == "copy":
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".analyzer-force-reencode")
+
+    if analyzer_recommendations.filters:
+      vfilter = self._merge_video_filters(vfilter, analyzer_recommendations.filters)
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".analyzer-filter", only_if_copy=True)
+
+    if analyzer_recommendations.preset and vcodec != "copy":
+      vpreset = analyzer_recommendations.preset
+      vdebug = vdebug + ".analyzer-preset"
+
+    # Frame-rate cap: a source faster than video.max-fps is re-encoded at
+    # that rate (-r:v drops frames evenly). 0.2 % slack so rounding and true
+    # 24p (24.000 vs 23.976) never cost a re-encode to drop 1 frame in 1000.
+    vfps = None
+    max_fps = self.settings.video_max_fps
+    if max_fps and info.video.fps and info.video.fps > max_fps * 1.002:
+      vfps = self._capped_fps(info.video.fps, max_fps)
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs, vdebug, ".max-fps", only_if_copy=True)
+      self.log.info("Source frame rate %.3f fps exceeds max-fps %s; re-encoding at %.3f fps [video-max-fps]." % (info.video.fps, max_fps, vfps))
+
+    # Dolby Vision profile 5 has no HDR10/SDR base layer: the picture is
+    # IPTPQc2 and only looks right once a player applies the RPU. A plain
+    # re-encode drops the RPU and bakes in a green/purple picture, so copy
+    # the stream instead, whatever asked for the re-encode.
+    dv_p5_copy = vcodec != "copy" and self.isDolbyVisionProfile5(info.video)
+    if dv_p5_copy:
+      self.log.warning(
+        "Source is Dolby Vision profile 5, which has no HDR10/SDR fallback layer; copying the video stream instead of re-encoding (%s) so its colours stay correct [dolby-vision-p5]."
+        % vdebug.lstrip(".")
+      )
+      vcodec = "copy"
+      vfilter = None
+      vfps = None
+      vdebug = vdebug + ".dv-p5-copy"
+    return vcodec, vdebug, vfilter, vpreset, vfps, dv_p5_copy
+
+  def _video_same_family_clamp(self, info, vcodec, vbitrate, vbitrate_estimate, vmaxrate, vbufsize):
+    """Cap a same-family re-encode's bitrate at the source estimate."""
     # Same-family re-encode (e.g. hevc -> hevc_qsv) at a bitrate above the
     # source's effective bitrate just bloats the output without quality gain
     # (hevc -> hevc_qsv outputs came out 9-14% larger), so cap the target at
@@ -2999,7 +3077,10 @@ class MediaProcessor(FileOpsMixin):
                 vbufsize = "%dk" % int(soft_cap * 3.0)
             except ValueError:
               pass
+    return vbitrate, vmaxrate, vbufsize
 
+  def _video_rate_control(self, info, vcodec, vdebug, vbitrate, vmaxrate, vbufsize, vbitrate_unknown, vglobal_quality, vwidth, vheight, effective_vmaxbitrate, profile_match, analyzer_max_bitrate):
+    """Choose ICQ vs VBR rate control, the unknown-bitrate fallback and the minimum-bitrate floor."""
     # Rate-control selection for forced re-encodes. When the re-encode was
     # not requested for bitrate reasons (profile/pix-fmt/filter/custom/
     # force-reencode), a ratio-derived VBR target just re-inflicts the
@@ -3053,51 +3134,7 @@ class MediaProcessor(FileOpsMixin):
             vbufsize = "%dk" % int(vbitrate * 2)
         except ValueError:
           pass
-
-    vmaxrate, vbufsize = self._clamp_vbv_to_level(vcodec, vlevel, vbitrate, vmaxrate, vbufsize)
-
-    self.log.info("Creating %s video stream from source stream %d." % (vcodec, info.video.index))
-
-    video_settings = {
-      "codec": vcodec,
-      "map": info.video.index,
-      "bitrate": vbitrate,
-      "maxrate": vmaxrate,
-      "bufsize": vbufsize,
-      "level": vlevel,
-      "profile": vprofile,
-      "preset": vpreset,
-      "pix_fmt": vpix_fmt,
-      "field_order": vfieldorder,
-      "width": vwidth,
-      "height": vheight,
-      "filter": vfilter,
-      "params": vparams,
-      "framedata": vframedata,
-      "bsf": vbsf,
-      "debug": vdebug,
-      "look_ahead_depth": vlook_ahead_depth,
-      "b_frames": vb_frames,
-      "ref_frames": vref_frames,
-      "color_primaries": vcolor_primaries,
-      "color_transfer": vcolor_transfer,
-      "color_space": vcolor_space,
-    }
-    if vfps:
-      video_settings["fps"] = vfps
-    if dims_override:
-      # The override dims ARE the corrected geometry (e.g. undoing a hybrid
-      # 1920x1088 stretch): scale exactly to them. The default pad mode
-      # would emit pad=W:H smaller than the scaled picture and abort.
-      video_settings["mode"] = "stretch"
-    if vglobal_quality and vglobal_quality > 0:
-      if vbitrate:
-        self.log.debug("global_quality=%d configured but bitrate target is set; ICQ will be ignored in favor of VBR." % vglobal_quality)
-      else:
-        video_settings["global_quality"] = vglobal_quality
-    video_settings["title"] = self.videoStreamTitle(info.video, video_settings, hdr=hdrOutput, tagdata=tagdata)
-
-    return video_settings, vcodecs, vcodec, hdrOutput
+    return vbitrate, vmaxrate, vbufsize, vdebug
 
   def _process_audio_stream(self, a, inputfile, info, awl, allowua, blocked_audio_languages, blocked_audio_dispositions, audio_settings, tagdata, acodecs=None, ua_codecs=None):
     """
