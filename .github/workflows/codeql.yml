@@ -10,8 +10,9 @@ on:
     branches: [main]
     paths:
       - "**/*.py"
+      - ".github/workflows/**"
+      - ".github/actions/**"
       - "pyproject.toml"
-      - ".github/workflows/codeql.yml"
   schedule:
     - cron: "23 4 * * 1"
 

@@ -620,10 +620,37 @@ class TestDockerWorkflow:
     pr = ci["jobs"]["image-pr"]
     assert pr["uses"] == "./.github/workflows/docker.yml"
     assert pr["needs"] == "changes"
-    assert pr["if"] == "github.event_name == 'pull_request' && needs.changes.outputs.image == 'true'"
+    cond = " ".join(pr["if"].split())
+    assert "github.event_name == 'pull_request'" in cond
+    assert "needs.changes.outputs.image == 'true'" in cond
+    # Drafts skip the build unless labelled build-image.
+    assert "!github.event.pull_request.draft" in cond
+    assert "contains(github.event.pull_request.labels.*.name, 'build-image')" in cond
     diff = next(s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "diff")["run"]
     assert "scripts/ci-image-changed.sh" in diff
     assert "image=true" in diff  # unknown base: build
+
+
+def test_ci_pr_triggers_include_ready_for_review_and_labeled():
+  ci = _load_yaml(".github/workflows/ci.yml")
+  triggers = ci.get("on", ci.get(True))
+  types = triggers["pull_request"]["types"]
+  for t in ("opened", "synchronize", "reopened", "ready_for_review"):
+    assert t in types
+  assert "labeled" not in types
+
+
+def test_codeql_pr_paths_and_schedule():
+  cq = _load_yaml(".github/workflows/codeql.yml")
+  triggers = cq.get("on", cq.get(True))
+  assert set(triggers["pull_request"]["paths"]) == {
+    "**/*.py",
+    ".github/workflows/**",
+    ".github/actions/**",
+    "pyproject.toml",
+  }
+  assert triggers["schedule"]  # weekly full scan is not path filtered
+  assert "paths" not in triggers.get("push", {})
 
 
 IMAGE_FILES = [
@@ -637,6 +664,10 @@ IMAGE_FILES = [
   "docker/Dockerfile",
   "docker/docker-entrypoint.sh",
   "scripts/detect-gpu.sh",
+  "scripts/probe-hw.py",
+  "scripts/local-config.py",
+  "setup/sma-host.sh",
+  "setup/custom.py.sample",
   "sma-webhook.sh",
   "pyproject.toml",
   "mise.toml",
@@ -654,6 +685,15 @@ NON_IMAGE_FILES = [
   ".claude/hooks/x.py",
   ".mise/tasks/test/cov",
   "renovate.json",
+  "scripts/plane.py",
+  "scripts/plane_event.py",
+  "scripts/wiki_sync.py",
+  "scripts/sync_agent_mirrors.py",
+  "scripts/_lib.py",
+  "scripts/ci-image-changed.sh",
+  "scripts/validate-config.py",
+  "setup/local.yml.sample",
+  "setup/requirements-dev.txt",
 ]
 
 
