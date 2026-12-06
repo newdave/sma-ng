@@ -3152,11 +3152,55 @@ class MediaProcessor(FileOpsMixin):
       acodecs = self.settings.acodec
     if ua_codecs is None:
       ua_codecs = self.settings.ua
+    if not self._audio_stream_allowed(a, inputfile, info, awl, blocked_audio_languages, blocked_audio_dispositions, tagdata):
+      return allowua
+
+    ua, uadata = self._audio_universal_data(a, inputfile, info, allowua, ua_codecs, tagdata)
+
+    adisposition = a.dispostr
+    acodec, audio_channels, abitrate, avbr, aprofile, adebug, afilter, asample = self._audio_codec_selection(a, inputfile, ua, acodecs, ua_codecs)
+    abitrate, acodec = self._audio_bitrate_limits(a, acodec, abitrate, audio_channels, acodecs)
+    acodec, atmos_extra_copy = self._audio_atmos_policy(a, acodec)
+
+    self.log.debug("Audio codec: %s." % acodec)
+    self.log.debug("Channels: %s." % audio_channels)
+    self.log.debug("Bitrate: %s." % abitrate)
+    self.log.debug("VBR: %s." % avbr)
+    self.log.debug("Audio Profile: %s." % aprofile)
+    self.log.debug("Language: %s." % a.metadata["language"])
+    self.log.debug("Filter: %s." % afilter)
+    self.log.debug("Disposition: %s." % adisposition)
+    self.log.debug("Debug: %s." % adebug)
+
+    # If the ua_first_only option is enabled, disable the ua option after the first audio stream is processed
+    if ua and self.settings.ua_first_only:
+      self.log.debug("Not creating any additional universal audio streams [universal-audio-first-stream-only].")
+      allowua = False
+
+    # Downmix 7.1 → 5.1 when the target encoder can't handle >6 channels
+    # (native ac3/eac3/dca). A no-op for copy and higher-capacity encoders.
+    audio_channels = self._cap_audio_channels(acodec, audio_channels)
+
+    absf = "aac_adtstoasc" if acodec == "copy" and a.codec == "aac" and self.settings.aac_adtstoasc else None
+
+    # Auto-resample for encoders with a native max sample rate. libfdk_aac
+    # and the AAC encoders top out at 48 kHz; opus is 48 kHz native. If
+    # source is higher (96 kHz / 192 kHz studio captures) the encoder
+    # refuses to initialise. Force a downsample so the transcode succeeds.
+    asample = self._cap_audio_samplerate(acodec, a.audio_samplerate, asample)
+    self._append_audio_settings(
+      a, tagdata, audio_settings, blocked_audio_languages, uadata, acodec, audio_channels, abitrate, aprofile, avbr, afilter, asample, adisposition, absf, adebug, atmos_extra_copy
+    )
+
+    return allowua
+
+  def _audio_stream_allowed(self, a, inputfile, info, awl, blocked_audio_languages, blocked_audio_dispositions, tagdata):
+    """Return False when the custom skip hook or the language/disposition filters reject stream *a*."""
     # Custom skip
     try:
       if skipStream and skipStream(self, a, info, inputfile, tagdata):
         self.log.info("Audio stream %s will be skipped, custom skipStream function returned True." % (a.index))
-        return allowua
+        return False
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -3166,10 +3210,13 @@ class MediaProcessor(FileOpsMixin):
       self.log.debug("Audio stream %s is flagged as default, forcing inclusion [Audio.force-default]." % (a.index))
     else:
       if not self.validLanguage(a.metadata["language"], awl, blocked_audio_languages):
-        return allowua
+        return False
       if not self.validDisposition(a, self.settings.ignored_audio_dispositions, self.settings.unique_audio_dispositions, a.metadata["language"], blocked_audio_dispositions):
-        return allowua
+        return False
+    return True
 
+  def _audio_universal_data(self, a, inputfile, info, allowua, ua_codecs, tagdata):
+    """Decide whether a universal-audio stream applies and build its settings (``None`` when not needed)."""
     try:
       ua = allowua and not (skipUA and skipUA(self, a, info, inputfile, tagdata))
     except KeyboardInterrupt:
@@ -3219,13 +3266,15 @@ class MediaProcessor(FileOpsMixin):
         "debug": "universal-audio",
       }
       uadata["title"] = self.audioStreamTitle(a, uadata, tagdata=tagdata)
+    return ua, uadata
 
+  def _audio_codec_selection(self, a, inputfile, ua, acodecs, ua_codecs):
+    """Pick codec, channels, bitrate, filter and sample rate for the main audio stream."""
     adebug = "audio"
     # If the universal audio option is enabled and the source audio channel is only stereo, the additional universal stream will be skipped and a single channel will be made regardless of codec preference to avoid multiple stereo channels
     afilter = None
     asample = None
     avbr = None
-    adisposition = a.dispostr
     aprofile = None
     if ua and a.audio_channels <= 2:
       self.log.debug("Overriding default channel settings because universal audio is enabled but the source is stereo [universal-audio].")
@@ -3310,7 +3359,10 @@ class MediaProcessor(FileOpsMixin):
         asample = self.settings.audio_samplerates[0]
         acodec = acodecs[0]
         adebug = adebug + ".audio-sample-rates"
+    return acodec, audio_channels, abitrate, avbr, aprofile, adebug, afilter, asample
 
+  def _audio_bitrate_limits(self, a, acodec, abitrate, audio_channels, acodecs):
+    """Apply the source-derived bitrate, max-bitrate override and same-codec clamp."""
     # Bitrate calculations/overrides
     if self.settings.abitrate == 0:
       self.log.debug("Attempting to set bitrate based on source stream bitrate.")
@@ -3333,7 +3385,10 @@ class MediaProcessor(FileOpsMixin):
       if source_kbps > 0 and abitrate > source_kbps:
         self.log.warning("Output audio bitrate %dk exceeds source bitrate %dk for same-codec %s re-encode; clamping to source [audio-same-codec-bitrate-clamp]." % (abitrate, source_kbps, acodec))
         abitrate = source_kbps
+    return abitrate, acodec
 
+  def _audio_atmos_policy(self, a, acodec):
+    """Force copy (or an extra copy for MP4) for Atmos streams."""
     # Force copy if Atmos. TrueHD in MP4 is unplayable on most clients (Plex
     # transcodes it), so in MP4 output a TrueHD Atmos stream keeps its
     # converted stream first and the TrueHD Atmos is copied alongside it.
@@ -3345,34 +3400,12 @@ class MediaProcessor(FileOpsMixin):
       else:
         self.log.debug("Source audio stream contains Atmos data, forcing codec copy to preserve [audio-atmos-force-copy].")
         acodec = "copy"
+    return acodec, atmos_extra_copy
 
-    self.log.debug("Audio codec: %s." % acodec)
-    self.log.debug("Channels: %s." % audio_channels)
-    self.log.debug("Bitrate: %s." % abitrate)
-    self.log.debug("VBR: %s." % avbr)
-    self.log.debug("Audio Profile: %s." % aprofile)
-    self.log.debug("Language: %s." % a.metadata["language"])
-    self.log.debug("Filter: %s." % afilter)
-    self.log.debug("Disposition: %s." % adisposition)
-    self.log.debug("Debug: %s." % adebug)
-
-    # If the ua_first_only option is enabled, disable the ua option after the first audio stream is processed
-    if ua and self.settings.ua_first_only:
-      self.log.debug("Not creating any additional universal audio streams [universal-audio-first-stream-only].")
-      allowua = False
-
-    # Downmix 7.1 → 5.1 when the target encoder can't handle >6 channels
-    # (native ac3/eac3/dca). A no-op for copy and higher-capacity encoders.
-    audio_channels = self._cap_audio_channels(acodec, audio_channels)
-
-    absf = "aac_adtstoasc" if acodec == "copy" and a.codec == "aac" and self.settings.aac_adtstoasc else None
-
-    # Auto-resample for encoders with a native max sample rate. libfdk_aac
-    # and the AAC encoders top out at 48 kHz; opus is 48 kHz native. If
-    # source is higher (96 kHz / 192 kHz studio captures) the encoder
-    # refuses to initialise. Force a downsample so the transcode succeeds.
-    asample = self._cap_audio_samplerate(acodec, a.audio_samplerate, asample)
-
+  def _append_audio_settings(
+    self, a, tagdata, audio_settings, blocked_audio_languages, uadata, acodec, audio_channels, abitrate, aprofile, avbr, afilter, asample, adisposition, absf, adebug, atmos_extra_copy
+  ):
+    """Append the converted, universal-audio and copy-original entries for stream *a*."""
     self.log.info("Creating %s audio stream from source stream %d." % (acodec, a.index))
     audio_setting = {
       "map": a.index,
@@ -3421,8 +3454,6 @@ class MediaProcessor(FileOpsMixin):
     if self.settings.audio_first_language_stream and a.metadata["language"] != BaseCodec.UNDEFINED:
       blocked_audio_languages.append(a.metadata["language"])
       self.log.debug("Blocking further %s audio streams to prevent multiple streams of the same language [audio-first-stream-of-language]." % a.metadata["language"])
-
-    return allowua
 
   # Atmos carriers that MP4 can hold but most players cannot decode there
   # (EAC3 Atmos, i.e. JOC, plays fine and is copied as-is).
