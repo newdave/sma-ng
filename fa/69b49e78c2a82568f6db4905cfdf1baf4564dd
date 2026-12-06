@@ -1,0 +1,54 @@
+docs/deployment.md
+  s_adf9cc542ad893::t_cb485e2c8f417a 415-416,468-469,471-472,480-496,542
+.github/workflows/docker.yml
+  s_adf9cc542ad893::t_5502bd732095f5 82-83
+  s_adf9cc542ad893::t_e1f5f37744c615 68-71
+  s_adf9cc542ad893::t_097bd5eddc1e57 125
+  s_adf9cc542ad893::t_6762cb42a28c38 118-122
+  s_adf9cc542ad893::t_ff0bea18531597 164-165
+  s_adf9cc542ad893::t_c79fe00ea22118 154-155
+  s_adf9cc542ad893::t_a80a28ac4380c1 395-400
+  s_adf9cc542ad893::t_647dbb223c694c 95-99
+  s_adf9cc542ad893::t_9bc19342616a62 123-124,126-141
+  s_adf9cc542ad893::t_a1d8ce6107aa50 57-59
+  s_adf9cc542ad893::t_eb6ea3f3baf2a4 402
+  s_adf9cc542ad893::t_ac2d8f11692e3a 427-429
+  s_adf9cc542ad893::t_4ea507e6d0385d 108
+  s_adf9cc542ad893::t_6a73b5846aa462 320
+  s_adf9cc542ad893::t_6cad20a696ca8b 5-14,16-17
+  s_adf9cc542ad893::t_cef69ed19db237 341-361,365
+  s_adf9cc542ad893::t_44849fb7a80f28 431
+  s_adf9cc542ad893::t_e6ca3db508dc21 382-385
+.github/workflows/ci.yml
+  s_adf9cc542ad893::t_c69024b393726b 198,201
+  s_adf9cc542ad893::t_9c9dad30f0ab33 81,84-86
+  s_adf9cc542ad893::t_f3657036ef8870 37-38,41
+  s_adf9cc542ad893::t_2d16bb77052db7 242-246
+  s_adf9cc542ad893::t_cb485e2c8f417a 7-8
+  s_adf9cc542ad893::t_f02e62068a8f50 69-78
+tests/test_docker.py
+  s_adf9cc542ad893::t_f21c32ce3f5c62 918,971
+  s_adf9cc542ad893::t_7d639a41c98a7d 712-713,722,742,744-745,751-753,932-934
+  s_adf9cc542ad893::t_f10fd5e12c7a5d 10,579-587,699,898-917,919-931,935-970,972-1051
+scripts/ci-tree-tested.sh
+  s_adf9cc542ad893::t_f62c4ac8a3f5f1 1-31,33-42
+  s_adf9cc542ad893::t_4f29b3d3d9bc78 32
+scripts/ci-tree-image.sh
+  s_adf9cc542ad893::t_6fedc2c9164346 1-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fa69b49e78c2a82568f6db4905cfdf1baf4564dd",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
