@@ -1,0 +1,28 @@
+docker/Dockerfile
+  s_adf9cc542ad893::t_d1643bce2752dd 100-102
+  s_adf9cc542ad893::t_ea6547e0e361fb 199-211
+  s_adf9cc542ad893::t_24d6d1ce9ea4f9 105,108,112
+  s_adf9cc542ad893::t_7136693357db01 177-180
+.github/workflows/docker.yml
+  s_adf9cc542ad893::t_a34734d8217e21 228-239
+tests/test_docker.py
+  s_adf9cc542ad893::t_f8a6ca36ec1eac 204-213
+  s_adf9cc542ad893::t_924dd9db8213f2 865-884
+  s_adf9cc542ad893::t_98880da27bd32c 716-724
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d28e96b812a592579df18f892978036116d3ebb5",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
