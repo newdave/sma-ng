@@ -412,7 +412,8 @@ To use PostgreSQL, set `daemon.db_url` in `config/sma-ng.yml`.
 
 Tags:
 
-- `main` tracks the newest `main` commit whose CI passed, as a linux/amd64 image. `sha-<short>` pins one commit.
+- `main` tracks the newest `main` commit whose CI passed, as a linux/amd64 and linux/arm64 image. `sha-<short>` pins
+  one commit. `tree-<hash>` is the image for one git tree (see [Image reuse by tree](#image-reuse-by-tree)).
 - Each release adds `X.Y.Z`, `X.Y` and `X` for linux/amd64 and linux/arm64.
 - `latest` tracks the newer of the two: the `main` image or the newest release image. Right after a release it is
   the release image, so `sma upgrade` and `deploy:remote` report the release version.
@@ -464,16 +465,34 @@ the package directories, `setup/`, `docker/`, `scripts/`, `sma-webhook.sh`, `pyp
 therefore reach a host with the next image build.
 
 - **Pull request:** CI compares the merge commit with the base branch, then builds and smoke-tests the image alongside
-  the other checks. Nothing is pushed.
+  the other checks. Pull requests from this repository push the smoke-tested linux/amd64 image as `tree-<hash>` only;
+  forks and Dependabot push nothing.
 - **Push to `main`:** CI compares with the last `main` commit whose CI passed (or builds when that is unknown). The
-  image job runs only after the test and lint jobs pass, then smoke-tests and pushes `latest`, `main` and
-  `sha-<short>`. Because of this order, `latest` never carries code that failed CI. The push skips `latest` when it
+  image job runs only after the test and lint jobs pass (or are skipped, see below), then reuses or builds both
+  platforms and pushes `latest`, `main`, `sha-<short>` and `tree-<hash>`. Because of this order, `latest` never carries code that failed CI. The push skips `latest` when it
   already points at a newer commit, such as the release image of the release commit that follows.
 - **Manual:** dispatch `docker.yml` to rebuild by hand.
 
 Hosts then pick the image up with `mise run deploy:remote`. Trivy findings are report-only and appear in the Security
 tab. Each platform builds and is smoke-tested on a native runner (arm64 on `ubuntu-24.04-arm`, not emulation) and is
 pushed by digest; a final job publishes one multi-architecture manifest under the tags.
+
+### Image reuse by tree
+
+An image is built once per git tree and retagged afterwards. `tree-<hash>` uses `git rev-parse HEAD^{tree}` of the
+commit that was built, so identical content gets the same tag whatever the commit.
+
+- **Push to `main`:** if `tree-<hash>` of the pushed commit already has a platform (for example the PR build, which is
+  linux/amd64), that platform is not rebuilt. Only the missing platforms build, and `imagetools create` combines the
+  reused image and the new digests into `latest`, `main`, `sha-<short>` and a multi-architecture `tree-<hash>`. A
+  squash-merged PR reuses its image when the merge commit has the same tree as the PR's merge ref, which holds while
+  the base branch has not moved. Otherwise, or when the registry cannot be read, the image builds in full as before.
+- **Release:** if the release commit's tree already has both platforms, the release tags are created from it without
+  a build. Otherwise the release image builds as before. `latest` still never moves back to an older commit.
+- **Test and lint on `main`:** a push to `main` skips the test and lint jobs when the commit's tree equals the head
+  tree of the merged PR it came from and that head commit's `Test (Python 3.14)` and `Lint` checks succeeded
+  (`scripts/ci-tree-tested.sh`). Any doubt (no PR, other tree, missing or failed check, API error) runs them.
+- Reused images keep the revision label and `SMA_GIT_SHA` of the commit that built them, which can be the PR commit.
 
 ### Build caching
 
@@ -520,7 +539,7 @@ footer. Auto-merge uses `gh pr merge --auto` when branch protection with require
 direct squash merge otherwise.
 
 Merging the release PR creates the GitHub release and the `sma-ng-vX.Y.Z` tag. The release workflow then attaches the
-wheel and sdist and builds the release image (`X.Y.Z`, `X.Y`, `X` and `latest`; amd64 and arm64) by calling
+wheel and sdist and builds the release image (`X.Y.Z`, `X.Y`, `X` and `latest`; amd64 and arm64, reusing `tree-<hash>` when it exists) by calling
 `docker.yml` directly, because tags created with `GITHUB_TOKEN` start no workflow. When the patch auto-merge merges
 the PR directly, the same run creates the release at once. With branch-protection auto-merge, the next push to `main`
 creates it. A bot-merged release commit starts no CI run, so the release image is the only image of that commit;
