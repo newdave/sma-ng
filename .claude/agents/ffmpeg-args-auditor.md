@@ -33,7 +33,7 @@ Audit diffs that touch any of:
 ## Rules
 
 - Cite file:line for every finding.
-- Cross-check option spellings against `converter/avcodecs.py` definitions and existing tests under `tests/test_mediaprocessor.py`, `tests/test_vaapi_overlay.py`, etc.
+- Cross-check option spellings against `converter/avcodecs.py` definitions and existing tests under `tests/mediaprocessor/`, `tests/test_vaapi_overlay.py`, etc.
 - Do not propose abstractions or refactors — only flag correctness/regression risks.
 - If a finding depends on FFmpeg version, name the version boundary.
 - Use `grep`/`rg` to verify a flag is/isn't referenced elsewhere before declaring it dead or duplicated.
