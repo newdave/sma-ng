@@ -1,0 +1,24 @@
+.mise/tasks/deploy/config
+  s_adf9cc542ad893::t_981381cb11e8cf 21
+.mise/shared/deploy/lib.sh
+  s_adf9cc542ad893::t_778804cd9d376d 4-11,13
+.mise/tasks/deploy/check
+  s_adf9cc542ad893::t_1abbbb35e9a29a 13
+  s_adf9cc542ad893::t_cf79d5b6129ef4 5-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "92a781875c807c5f2123b21a37fc68b13f06cdd4",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
