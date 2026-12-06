@@ -22,11 +22,14 @@ enabled = false
 [plugins."rust-analyzer-lsp@claude-plugins-official"]
 enabled = false
 
-# >>> plane (managed; `strewth project plane`) >>>
-[mcp_servers.plane]
-url = "https://mcp.plane.so/http/mcp"
-# <<< plane <<<
 
 [mcp_servers.aus-accounting]
 command = "uvx"
 args = ["--from", "aus-accounting-mcp==0.14.0", "aus-accounting-mcp"]
+
+# plane-toolchain:begin
+[mcp_servers.plane]
+command = "bash"
+args = [".plane/plane.sh", "mcp"]
+env_vars = ["PLANE_API_KEY", "PLANE_TOOLCHAIN", "SOPS_AGE_KEY", "SOPS_AGE_KEY_FILE", "XDG_CONFIG_HOME"]
+# plane-toolchain:end
