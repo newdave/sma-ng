@@ -1,5 +1,5 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Stage 1: FFmpeg 8.x builder
+# Stage 1: FFmpeg 9.x builder
 #
 # Produces a mostly-static FFmpeg binary. Codec libraries (x264, x265, aac,
 # opus, etc.) are linked statically. GPU acceleration APIs (VAAPI, QSV via
@@ -10,14 +10,14 @@
 # available in Ubuntu's main repository. FFmpeg's native AAC encoder is used
 # instead (--enable-encoder=aac is on by default).
 # ──────────────────────────────────────────────────────────────────────────────
-# Base image pinned by digest (ubuntu:24.04 multi-arch index, resolved 2026-10-28)
+# Base image pinned by digest (ubuntu:26.04 multi-arch index, resolved 2026-12-06)
 # and written literally in each FROM line: Renovate's dockerfile manager only
 # updates literal FROM references, not ARG-substituted ones. Keep the three
 # FROM lines on the same digest.
 
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS ffmpeg-builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ffmpeg-builder
 
-ARG FFMPEG_VERSION=8.1.2
+ARG FFMPEG_VERSION=9.1
 # nv-codec-headers must match the NVENC API that FFMPEG_VERSION compiles
 # against. Pin it — cloning the moving default branch breaks the build when
 # upstream changes the NVENC struct layout ahead of an FFmpeg release
@@ -96,15 +96,20 @@ RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,
     fi \
     && make -C "$src" install PREFIX=/usr
 
-# ── FFmpeg 8.x ────────────────────────────────────────────────────────────────
+# ── FFmpeg 9.x ────────────────────────────────────────────────────────────────
+# SHA-256 of ffmpeg-${FFMPEG_VERSION}.tar.xz; bump FFMPEG_SHA256 with FFMPEG_VERSION.
+# Declared here, next to its only use, so changing it does not bust earlier layers.
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 RUN --mount=type=cache,id=ffmpeg-src-${TARGETARCH},target=/var/cache/ffmpeg-src,sharing=locked \
     tarball="/var/cache/ffmpeg-src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    && if ! xz -t "$tarball" 2>/dev/null; then \
+    && if ! echo "${FFMPEG_SHA256}  $tarball" | sha256sum -c - >/dev/null 2>&1; then \
     rm -f "$tarball" \
     && wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O "$tarball.part" \
+    && echo "${FFMPEG_SHA256}  $tarball.part" | sha256sum -c - \
     && xz -t "$tarball.part" \
     && mv "$tarball.part" "$tarball"; \
     fi \
+    && echo "${FFMPEG_SHA256}  $tarball" | sha256sum -c - \
     && tar -xf "$tarball" -C /tmp \
     && mv /tmp/ffmpeg-${FFMPEG_VERSION} /tmp/ffmpeg
 
@@ -162,9 +167,22 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 2: Python dependency builder
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS python-builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS python-builder
 
-ENV DEBIAN_FRONTEND=noninteractive
+# Python comes from mise, not apt: `mise install python` reads the repo's
+# mise.toml, so the image runs the same interpreter version as dev and CI.
+# MISE_DATA_DIR is fixed so the runtime stage can copy the install to the
+# same path the /venv interpreter symlink points at.
+ARG MISE_VERSION=v2026.12.1
+# SHA-256 of the mise release tarballs (GitHub release asset digests).
+# Bump both with MISE_VERSION.
+ARG MISE_SHA256_AMD64=30df70ba1573f1a904d34ca07f2004a48f7ceb134b4d4fc2b716d33bca6ccaa6
+ARG MISE_SHA256_ARM64=59cdec694a1d3f51106732c914740b79e8505c9f003e340f2e3af09757cc70b5
+ENV DEBIAN_FRONTEND=noninteractive \
+    MISE_DATA_DIR=/opt/mise \
+    MISE_CACHE_DIR=/root/.cache/mise \
+    MISE_PYTHON_COMPILE=0 \
+    MISE_YES=1
 ARG TARGETARCH
 
 # BuildKit cache mounts keep downloaded .deb files and apt lists between
@@ -175,24 +193,44 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
 RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-python-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-    python3 \
-    python3-venv
+    ca-certificates \
+    curl
+
+# Pinned release tarball, verified against a hard-coded SHA-256 before install.
+RUN case "$TARGETARCH" in \
+    amd64) mise_arch=x64; mise_sha="$MISE_SHA256_AMD64" ;; \
+    arm64) mise_arch=arm64; mise_sha="$MISE_SHA256_ARM64" ;; \
+    *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && mise_tar="mise-${MISE_VERSION}-linux-${mise_arch}.tar.gz" \
+    && curl -fsSL -o "/tmp/$mise_tar" "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/${mise_tar}" \
+    && echo "${mise_sha}  /tmp/${mise_tar}" | sha256sum -c - \
+    && tar -xzf "/tmp/$mise_tar" -C /tmp mise/bin/mise \
+    && install -m 0755 /tmp/mise/bin/mise /usr/local/bin/mise \
+    && rm -rf "/tmp/$mise_tar" /tmp/mise \
+    && mise --version
 
 WORKDIR /build
+
+COPY mise.toml ./
+RUN --mount=type=cache,id=mise-${TARGETARCH},target=/root/.cache/mise,sharing=locked \
+    mise trust /build/mise.toml \
+    && mise install python \
+    && ln -s "$(mise where python)" /opt/mise/python
 
 COPY setup/requirements.txt ./requirements.txt
 COPY pyproject.toml ./
 COPY README.md ./
 
 RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
-    python3 -m venv /venv \
+    /opt/mise/python/bin/python3 -m venv /venv \
     && /venv/bin/pip install --upgrade pip setuptools wheel \
     && /venv/bin/pip install --no-warn-script-location -r requirements.txt
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 3: Runtime image
 # ──────────────────────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS runtime
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
 
 # Injected automatically by Docker Buildx for multi-arch builds
 ARG TARGETARCH
@@ -214,7 +252,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   vainfo       — VAAPI capability/debug utility
 #   libdrm2       — DRM/KMS                   (--enable-libdrm)
 #   libvpl2       — Intel oneVPL dispatcher    (--enable-libvpl)
-#   libmfx1       — Intel Media SDK runtime    (legacy/libmfx compatibility)
 #   libmfx-gen1*  — Intel oneVPL GPU runtime   (QSV implementation backend)
 #   intel-opencl-icd — Intel OpenCL userspace runtime (compute dependency)
 #   intel-gpu-tools — Intel GPU diagnostics    (intel_gpu_top, intel_gpu_time)
@@ -222,12 +259,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #         (--enable-ffnvcodec, run with --gpus / --runtime=nvidia)
 #
 # Video codecs:
-#   libx264-164   — H.264 encoder             (--enable-libx264)
-#   libx265-199   — H.265/HEVC encoder        (--enable-libx265)
-#   libvpx9       — VP8/VP9                   (--enable-libvpx)
+#   libx264-165   — H.264 encoder             (--enable-libx264)
+#   libx265-215   — H.265/HEVC encoder        (--enable-libx265)
+#   libvpx12      — VP8/VP9                   (--enable-libvpx)
 #   libaom3       — AV1 encoder/decoder       (--enable-libaom)
 #   libdav1d7     — AV1 decoder               (--enable-libdav1d)
-#   libsvtav1enc1d1— AV1 encoder (SVT)         (--enable-libsvtav1)
+#   libsvtav1enc2 — AV1 encoder (SVT)        (--enable-libsvtav1)
 #   libopenjp2-7  — JPEG2000                  (--enable-libopenjpeg)
 #
 # Audio codecs:
@@ -243,7 +280,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   libzimg2      — zscale filter              (--enable-libzimg)
 #
 # Network / TLS:
-#   libssl3       — OpenSSL TLS               (--enable-openssl)
+#   libssl3t64    — OpenSSL TLS               (--enable-openssl)
 # Intel oneVPL and Intel VA userspace packages are only available/useful on
 # amd64 here — add the Intel graphics PPA before installing any Intel iGPU
 # runtime packages and skip that path on arm64.
@@ -259,18 +296,17 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     && apt-get update; \
     fi \
     && apt-get install -y --no-install-recommends \
-    python3 \
     libva2 \
     libva-drm2 \
     mesa-va-drivers \
     vainfo \
     libdrm2 \
-    libx264-164 \
-    libx265-199 \
-    libvpx9 \
+    libx264-165 \
+    libx265-215 \
+    libvpx12 \
     libaom3 \
     libdav1d7 \
-    libsvtav1enc1d1 \
+    libsvtav1enc2 \
     libopenjp2-7 \
     libmp3lame0 \
     libopus0 \
@@ -280,7 +316,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     libfreetype6 \
     libfontconfig1 \
     libzimg2 \
-    libssl3 \
+    libssl3t64 \
     ca-certificates \
     util-linux \
     tini \
@@ -289,7 +325,6 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     if apt-cache show libmfx-gen1 >/dev/null 2>&1; then MFX_GEN_PKG=libmfx-gen1; else MFX_GEN_PKG=libmfx-gen1.2; fi; \
     apt-get install -y --no-install-recommends \
     libvpl2 \
-    libmfx1 \
     "$MFX_GEN_PKG" \
     intel-media-va-driver-non-free \
     i965-va-driver-shaders \
@@ -304,10 +339,11 @@ COPY --from=ffmpeg-builder /usr/local/bin/ffmpeg  /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-builder /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
 # Copy Python venv from builder
+COPY --from=python-builder /opt/mise /opt/mise
 COPY --from=python-builder /venv /venv
 
 # Copy application code
-# ubuntu:24.04 ships 'ubuntu' at UID/GID 1000 — use it as-is, but ensure it
+# ubuntu:26.04 ships 'ubuntu' at UID/GID 1000 — use it as-is, but ensure it
 # can access Intel render nodes in environments where the container relies on a
 # fixed supplemental render group.
 RUN if ! getent group render >/dev/null; then \

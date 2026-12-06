@@ -19,7 +19,7 @@ write explicitly always wins over the derived value.
 SMA-NG supports Intel QSV, VAAPI, NVIDIA NVENC and Apple VideoToolbox. AMD AMF is not supported; on AMD GPUs use
 VAAPI.
 
-The Docker image builds FFmpeg 8.1.2 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
+The Docker image builds FFmpeg 9.1 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
 with Intel QSV (oneVPL) on amd64.
 
 When a hardware encode fails, the default `fallback-policy: aggressive` retries along a ladder that ends in a
@@ -406,7 +406,7 @@ Clients must ignore unknown keys (see [Daemon Mode](daemon.md)).
     "render_nodes": ["/dev/dri/renderD128"],
     "vainfo_driver": "iHD",
     "vainfo_version": "23.4.0",
-    "ffmpeg_version": "8.1.2",
+    "ffmpeg_version": "9.1",
     "nvidia": false
   },
   "fallback": [

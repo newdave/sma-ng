@@ -86,20 +86,20 @@ class TestDockerfileStages:
     assert _stages(dockerfile) == ["ffmpeg-builder", "python-builder", "runtime"]
 
   def test_ffmpeg_builder_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS ffmpeg-builder$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS ffmpeg-builder$", dockerfile_raw, re.M)
 
   def test_base_image_pinned_by_digest(self, dockerfile_raw):
     # Literal digest in every FROM (Renovate cannot update ARG-substituted bases),
     # and the same digest in all three stages.
-    digests = re.findall(r"^FROM ubuntu:24\.04@(sha256:[0-9a-f]{64}) AS ", dockerfile_raw, re.M)
+    digests = re.findall(r"^FROM ubuntu:26\.04@(sha256:[0-9a-f]{64}) AS ", dockerfile_raw, re.M)
     assert len(digests) == 3 and len(set(digests)) == 1
     assert "${UBUNTU_IMAGE}" not in dockerfile_raw
 
   def test_python_builder_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS python-builder$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS python-builder$", dockerfile_raw, re.M)
 
   def test_runtime_from_ubuntu(self, dockerfile_raw):
-    assert re.search(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS runtime$", dockerfile_raw, re.M)
+    assert re.search(r"^FROM ubuntu:26\.04@sha256:[0-9a-f]{64} AS runtime$", dockerfile_raw, re.M)
 
   def test_runtime_copies_ffmpeg_from_builder(self, dockerfile_raw):
     assert "--from=ffmpeg-builder" in dockerfile_raw
@@ -112,7 +112,7 @@ class TestDockerfileStages:
 
 class TestDockerfileFFmpegBuild:
   def test_ffmpeg_version_arg_defined(self, dockerfile_raw):
-    assert "ARG FFMPEG_VERSION=8" in dockerfile_raw
+    assert "ARG FFMPEG_VERSION=9" in dockerfile_raw
 
   def test_enable_vaapi(self, dockerfile_raw):
     assert "--enable-vaapi" in dockerfile_raw
@@ -192,8 +192,24 @@ class TestDockerfileRuntime:
       assert lib in dockerfile_raw, f"Missing GPU runtime lib: {lib}"
 
   def test_intel_qsv_runtime_mfx_packages_present(self, dockerfile_raw):
-    assert "libmfx1" in dockerfile_raw
     assert "libmfx-gen1" in dockerfile_raw
+
+  def test_python_comes_from_mise_toml(self, dockerfile_raw):
+    # One interpreter version for dev, CI and the image: mise.toml.
+    assert "COPY mise.toml ./" in dockerfile_raw
+    assert "mise install python" in dockerfile_raw
+    assert "COPY --from=python-builder /opt/mise /opt/mise" in dockerfile_raw
+    assert "python3-venv" not in dockerfile_raw
+
+  def test_mise_python_chain_to_venv(self, dockerfile_raw, dockerignore):
+    # mise data dir -> stable symlink -> venv built from it; runtime has no system python3.
+    assert "MISE_DATA_DIR=/opt/mise" in dockerfile_raw
+    assert 'ln -s "$(mise where python)" /opt/mise/python' in dockerfile_raw
+    assert "/opt/mise/python/bin/python3 -m venv /venv" in dockerfile_raw
+    assert "COPY --from=python-builder /venv /venv" in dockerfile_raw
+    ignored = [line.strip() for line in dockerignore.splitlines()]
+    assert not any(line.lstrip("!/") == "mise.toml" and not line.startswith("!") for line in ignored)
+    assert not any(line in ("*.toml", "mise.*") for line in ignored)
 
   def test_intel_gpu_tools_installed(self, dockerfile_raw):
     assert "intel-gpu-tools" in dockerfile_raw
@@ -284,7 +300,7 @@ class TestDockerfileRuntime:
     assert "SMA_CONFIG=" not in dockerfile_raw
 
   def test_no_uid_gid_args(self, dockerfile):
-    # ubuntu:24.04 built-in 'ubuntu' user is used directly; ARG UID/GID
+    # ubuntu:26.04 built-in 'ubuntu' user is used directly; ARG UID/GID
     # are not needed and should not be present.
     args = _instructions_of("ARG", dockerfile)
     assert not any("UID" in a for a in args)
@@ -576,7 +592,7 @@ class TestDockerWorkflow:
 
   def test_ci_python_comes_from_python_version_file(self):
     # A literal python-version in a workflow is a Renovate target: a bump to
-    # 3.15 broke pre-commit (hooks pin python3.12). Every job goes through
+    # 3.15 broke pre-commit (hooks pinned python3.12 then). Every job goes through
     # the shared action, which reads .python-version.
     workflows = os.path.join(PROJECT_ROOT, ".github", "workflows")
     for name in os.listdir(workflows):
@@ -614,6 +630,7 @@ IMAGE_FILES = [
   "scripts/detect-gpu.sh",
   "sma-webhook.sh",
   "pyproject.toml",
+  "mise.toml",
   ".dockerignore",
   ".github/workflows/docker.yml",
 ]
@@ -627,7 +644,6 @@ NON_IMAGE_FILES = [
   ".github/actions/setup-python/action.yml",
   ".claude/hooks/x.py",
   ".mise/tasks/test/cov",
-  "mise.toml",
   "renovate.json",
 ]
 
@@ -696,6 +712,15 @@ class TestImageChangeDetection:
     assert steps[push]["if"] == "needs.plan.outputs.push == 'true'"
     test_build = steps[names.index("Build image for testing")]
     assert test_build["with"]["load"] is True and "push" not in test_build["with"]
+
+  def test_image_python_version_matches_mise_toml(self, docker_workflow):
+    steps = docker_workflow["jobs"]["build"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    check = steps[names.index("Check image Python matches mise.toml")]
+    assert names.index("Smoke-test image") < names.index("Check image Python matches mise.toml")
+    assert names.index("Check image Python matches mise.toml") < names.index("Push image")
+    assert "if" not in check
+    assert "/venv/bin/python3" in check["run"] and "mise.toml" in check["run"]
 
   def test_platform_images_pushed_by_digest_and_tagged_once(self, docker_workflow):
     steps = docker_workflow["jobs"]["build"]["steps"]
@@ -837,3 +862,23 @@ class TestFFmpegBuildCaching:
       assert mount in dockerfile_raw, mount
     saves = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
     assert saves[0]["id"] in dance["with"]["skip-extraction"]
+
+
+class TestDockerfileInputIntegrity:
+  """Downloaded build inputs are pinned by SHA-256 and verified (SMANG-48)."""
+
+  def test_mise_downloaded_as_pinned_release_with_checksum(self, dockerfile_raw):
+    assert "mise.run" not in dockerfile_raw
+    assert re.search(r"^ARG MISE_SHA256_AMD64=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert re.search(r"^ARG MISE_SHA256_ARM64=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert "/releases/download/${MISE_VERSION}/" in dockerfile_raw
+    assert '"${mise_sha}  /tmp/${mise_tar}" | sha256sum -c -' in dockerfile_raw
+
+  def test_ffmpeg_tarball_verified_before_extract(self, dockerfile_raw):
+    assert re.search(r"^ARG FFMPEG_SHA256=[0-9a-f]{64}$", dockerfile_raw, re.M)
+    assert "bump FFMPEG_SHA256 with FFMPEG_VERSION" in dockerfile_raw
+    block = dockerfile_raw[dockerfile_raw.index('tarball="/var/cache/ffmpeg-src/ffmpeg-') :]
+    block = block[: block.index("mv /tmp/ffmpeg-")]
+    # cache probe, fresh download and final check all verify before extract
+    assert block.count("sha256sum -c") >= 3
+    assert block.rindex("sha256sum -c") < block.index("tar -xf")
