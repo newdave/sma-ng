@@ -1,0 +1,25 @@
+tests/mediaprocessor/test_mp_audio.py
+  s_bccd87ba23f524::t_1d294e881c02bf 8,482-487,489,494-497,500-517,522-523,529-530,537-538,545-546,551-552,562,565-566,570-631
+tests/mediaprocessor/test_mp_files.py
+  s_bccd87ba23f524::t_6194b742555c68 3,8,672-718
+tests/mediaprocessor/test_mp_video.py
+  s_bccd87ba23f524::t_0d4f62943bbfd7 9,1574,1577-1578,1583-1603,1607,1610-1614,1617-1718,1721-1722,1726-1728,1733-1734,1739-1740
+tests/test_attempt_ladder.py
+  s_bccd87ba23f524::t_868c3ab46ce310 660-692
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0760f7a9fb0b0fdebcec770311bad078eb775e98",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
