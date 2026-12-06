@@ -1,0 +1,26 @@
+tests/test_worker.py
+  s_bccd87ba23f524::t_6b981d5d2601c9 147,162,175,188,212-213,229,242,271,288,377,666,963,1001,1126,1153,1171,1195,1360
+tests/test_handler.py
+  s_bccd87ba23f524::t_30833db572dfe3 2786
+  s_bccd87ba23f524::t_fc0d59b29f9e6f 1785
+resources/daemon/handler.py
+  s_bccd87ba23f524::t_e0fea97ce7c03e 1271-1272
+resources/daemon/worker.py
+  s_bccd87ba23f524::t_e0fea97ce7c03e 384,546,558,674,737
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f30ece7ea692243d13c14a8fb025ea99eec6b8d1",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
