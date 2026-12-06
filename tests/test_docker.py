@@ -990,11 +990,31 @@ class TestTreeImageReuse:
     assert steps["Download digests"]["if"] == "needs.plan.outputs.build == 'true'"
     create = steps["Create multi-arch manifest"]
     assert create["run"] == "scripts/ci-tree-image.sh publish"
-    assert create["env"]["REUSE"] == "${{ needs.plan.outputs.reuse }}"
+    assert create["env"]["REUSE_REF"] == "${{ needs.plan.outputs.reuse_ref }}"
+    # A PR whose tree tag already exists has nothing to publish.
+    assert "needs.plan.outputs.reuse_ref != ''" in merge["if"]
 
-  def test_release_goes_through_the_same_workflow(self):
+  def test_pr_builds_bake_the_head_commit_not_the_merge_ref(self, docker_workflow):
+    plan = _plan_step(docker_workflow, "plan")
+    assert plan["env"]["PR_HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    assert 'ref="${CALL_REF:-${PR_HEAD:-$GITHUB_SHA}}"' in plan["run"]
+
+  def test_reused_main_image_is_trivy_scanned_in_the_merge_job(self, docker_workflow):
+    merge = docker_workflow["jobs"]["merge"]
+    assert merge["permissions"]["security-events"] == "write"
+    steps = {s.get("name"): s for s in merge["steps"]}
+    scan = steps["Scan published image (Trivy)"]
+    build_scan = next(s for s in docker_workflow["jobs"]["build"]["steps"] if "trivy-action" in s.get("uses", ""))
+    assert scan["uses"] == build_scan["uses"]
+    assert "published.outputs.ref" in scan["with"]["image-ref"]
+    assert steps["Resolve published main digest"]["if"].startswith("needs.plan.outputs.channel == 'main'")
+    assert steps["Upload scan results"]["with"]["category"] == "trivy-image"
+
+  def test_releases_are_built_in_full(self, docker_workflow):
     release = _load_yaml(".github/workflows/release.yml")
     assert release["jobs"]["docker"]["uses"] == "./.github/workflows/docker.yml"
+    # reuse is only considered for main and PR channels
+    assert '[ "$CHANNEL" = main ] || [ "$CHANNEL" = none ]' in _read("scripts/ci-tree-image.sh")
 
   def test_tree_image_script_is_posix_and_falls_back_to_building(self):
     text = _read("scripts/ci-tree-image.sh")
@@ -1003,24 +1023,35 @@ class TestTreeImageReuse:
     assert "docker buildx imagetools create" in text
     assert "|| true" in text  # an unreadable registry means nothing to reuse
     assert "newer" in text and ":latest" in text  # latest never moves back
+    # The main commit is recorded on the index, and latest's age is read from it first.
+    assert "index:org.opencontainers.image.revision=$SHA" in text
+    assert "imagetools inspect --raw" in text
+    assert '.annotations["org.opencontainers.image.revision"]' in text
+    assert "release" not in text.lower().replace("releases", "")
 
-  def _run_plan(self, tmp_path, have, wanted, push="true", channel="main"):
+  def _run_plan(self, tmp_path, have, wanted, channel="main", revision="head1", heads="head1"):
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    image = {p: {"os": "linux", "architecture": p.split("/")[1], "config": {"Labels": {"org.opencontainers.image.revision": revision}}} for p in (have or [])}
+    (tmp_path / "image.json").write_text(json.dumps(image))
+    (tmp_path / "manifest.json").write_text(json.dumps({"digest": "sha256:feed"} if have else {}))
+    (tmp_path / "heads").write_text(heads + "\n")
     docker = bindir / "docker"
-    docker.write_text('#!/bin/sh\ncat "$FAKE_INSPECT" 2>/dev/null || exit 1\n')
+    docker.write_text('#!/bin/sh\ncase "$*" in\n*"json .Manifest"*) cat "$FAKE_DIR/manifest.json" ;;\n*) cat "$FAKE_DIR/image.json" ;;\nesac\n')
     docker.chmod(0o755)
-    inspect = tmp_path / "inspect.json"
-    if have is not None:
-      inspect.write_text(json.dumps({p: {"os": "linux", "architecture": p.split("/")[1]} for p in have}))
+    gh = bindir / "gh"
+    gh.write_text('#!/bin/sh\ncat "$FAKE_DIR/heads"\n')
+    gh.chmod(0o755)
     out = tmp_path / "out"
     env = {
       **os.environ,
       "PATH": f"{bindir}:{os.environ['PATH']}",
-      "FAKE_INSPECT": str(inspect),
+      "FAKE_DIR": str(tmp_path),
       "IMAGE": "ghcr.io/o/r",
       "TREE": "abc",
-      "PUSH": push,
+      "SHA": "mainsha",
+      "GITHUB_REPOSITORY": "o/r",
+      "PUSH": "true",
       "CHANNEL": channel,
       "WANTED": json.dumps({"include": [{"platform": p} for p in wanted]}),
       "GITHUB_OUTPUT": str(out),
@@ -1029,28 +1060,45 @@ class TestTreeImageReuse:
     subprocess.run([script, "plan"], env=env, check=True, capture_output=True)  # noqa: S603
     return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
-  @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-  def test_plan_skips_platforms_the_tree_tag_has(self, tmp_path):
-    got = self._run_plan(tmp_path, ["linux/amd64"], ["linux/amd64", "linux/arm64"])
+  both = ["linux/amd64", "linux/arm64"]
+  needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+
+  @needs_jq
+  def test_main_reuses_amd64_pinned_by_digest(self, tmp_path):
+    got = self._run_plan(tmp_path, ["linux/amd64"], self.both)
     assert got["reuse"] == "linux/amd64"
+    assert got["reuse_ref"] == "ghcr.io/o/r@sha256:feed"
     assert got["build"] == "true"
     assert json.loads(got["matrix"]) == {"include": [{"platform": "linux/arm64"}]}
 
-  @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-  def test_plan_builds_nothing_when_tree_image_is_complete(self, tmp_path):
-    got = self._run_plan(tmp_path, ["linux/amd64", "linux/arm64"], ["linux/amd64", "linux/arm64"])
-    assert got["build"] == "false"
-
-  @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-  def test_plan_falls_back_to_full_build_without_tree_image(self, tmp_path):
-    got = self._run_plan(tmp_path, None, ["linux/amd64", "linux/arm64"])
+  @needs_jq
+  def test_main_rejects_tree_image_not_built_from_the_merged_pr_head(self, tmp_path):
+    got = self._run_plan(tmp_path, ["linux/amd64"], self.both, revision="stranger", heads="head1")
     assert got["reuse"] == ""
-    assert got["build"] == "true"
+    assert got["reuse_ref"] == ""
     assert len(json.loads(got["matrix"])["include"]) == 2
 
-  @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-  def test_pr_builds_never_reuse(self, tmp_path):
+  @needs_jq
+  def test_main_falls_back_to_full_build_without_tree_image(self, tmp_path):
+    got = self._run_plan(tmp_path, None, self.both)
+    assert got["reuse"] == "" and got["reuse_ref"] == ""
+    assert got["build"] == "true"
+
+  @needs_jq
+  def test_releases_never_reuse(self, tmp_path):
+    got = self._run_plan(tmp_path, self.both, self.both, channel="release")
+    assert got["reuse"] == "" and got["reuse_ref"] == ""
+    assert got["build"] == "true"
+
+  @needs_jq
+  def test_pr_skips_a_tree_tag_that_already_exists(self, tmp_path):
     got = self._run_plan(tmp_path, ["linux/amd64"], ["linux/amd64"], channel="none")
+    assert got["build"] == "false"
+    assert got["reuse_ref"] == ""
+
+  @needs_jq
+  def test_pr_builds_when_tree_tag_is_missing(self, tmp_path):
+    got = self._run_plan(tmp_path, None, ["linux/amd64"], channel="none")
     assert got["build"] == "true"
 
 
@@ -1082,6 +1130,8 @@ class TestSkipTestedTree:
     assert "'Test (Python 3.14)'" in text and "'Lint'" in text
     assert "check-runs" in text
     assert "emit false" in text  # every uncertain branch fails safe
+    assert '.app.slug == \\"github-actions\\"' in text
+    assert "merge-base --is-ancestor 'HEAD^'" in text
 
   def test_script_reports_false_off_main(self, tmp_path):
     out = tmp_path / "out"
@@ -1089,3 +1139,25 @@ class TestSkipTestedTree:
     script = os.path.join(PROJECT_ROOT, "scripts", "ci-tree-tested.sh")
     subprocess.run([script], env=env, check=True, capture_output=True)  # noqa: S603
     assert out.read_text().strip() == "tested=false"
+
+
+class TestPruneTreeImages:
+  """SMANG-50: stale tree-* image versions are deleted weekly."""
+
+  def test_weekly_workflow_has_minimal_permissions(self):
+    wf = _load_yaml(".github/workflows/prune-tree-images.yml")
+    assert "schedule" in wf[True] if True in wf else "schedule" in wf["on"]
+    assert wf["permissions"] == {"contents": "read"}
+    job = wf["jobs"]["prune"]
+    assert job["permissions"] == {"contents": "read", "packages": "write"}
+    for step in job["steps"]:
+      if "uses" in step:
+        assert re.search(r"@[0-9a-f]{40}", step["uses"])
+    assert job["steps"][-1]["run"] == "scripts/ci-prune-tree-tags.sh"
+
+  def test_script_only_deletes_old_tree_only_versions(self):
+    text = _read("scripts/ci-prune-tree-tags.sh")
+    assert text.startswith("#!/bin/sh\n")
+    assert 'all(startswith(\\"tree-\\"))' in text
+    assert "MAX_AGE_DAYS:-14" in text
+    assert "-X DELETE" in text

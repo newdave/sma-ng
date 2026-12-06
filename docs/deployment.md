@@ -469,8 +469,8 @@ therefore reach a host with the next image build.
   forks and Dependabot push nothing.
 - **Push to `main`:** CI compares with the last `main` commit whose CI passed (or builds when that is unknown). The
   image job runs only after the test and lint jobs pass (or are skipped, see below), then reuses or builds both
-  platforms and pushes `latest`, `main`, `sha-<short>` and `tree-<hash>`. Because of this order, `latest` never carries code that failed CI. The push skips `latest` when it
-  already points at a newer commit, such as the release image of the release commit that follows.
+  platforms and pushes `latest`, `main`, `sha-<short>` and `tree-<hash>`. Because of this order,
+  `latest` never carries code that failed CI. The push skips `latest` when it already points at a newer commit, such as the release image of the release commit that follows.
 - **Manual:** dispatch `docker.yml` to rebuild by hand.
 
 Hosts then pick the image up with `mise run deploy:remote`. Trivy findings are report-only and appear in the Security
@@ -482,17 +482,21 @@ pushed by digest; a final job publishes one multi-architecture manifest under th
 An image is built once per git tree and retagged afterwards. `tree-<hash>` uses `git rev-parse HEAD^{tree}` of the
 commit that was built, so identical content gets the same tag whatever the commit.
 
-- **Push to `main`:** if `tree-<hash>` of the pushed commit already has a platform (for example the PR build, which is
-  linux/amd64), that platform is not rebuilt. Only the missing platforms build, and `imagetools create` combines the
-  reused image and the new digests into `latest`, `main`, `sha-<short>` and a multi-architecture `tree-<hash>`. A
-  squash-merged PR reuses its image when the merge commit has the same tree as the PR's merge ref, which holds while
-  the base branch has not moved. Otherwise, or when the registry cannot be read, the image builds in full as before.
-- **Release:** if the release commit's tree already has both platforms, the release tags are created from it without
-  a build. Otherwise the release image builds as before. `latest` still never moves back to an older commit.
+- **Pull request:** the image is built from the PR head commit, not the merge ref, so `tree-<hash>` is the tree of
+  the PR head. If the tag already exists with the platform, it is not pushed again.
+- **Push to `main`:** if `tree-<hash>` of the pushed commit exists, its digest is pinned and reused only when the image
+  revision label equals the head commit of the merged PR for that commit (`gh api commits/<sha>/pulls`). Reused
+  platforms are not rebuilt; the missing ones build. `imagetools create` combines them into `latest`, `main`,
+  `sha-<short>` and a multi-architecture `tree-<hash>`, with an index annotation holding the `main` commit. A
+  reused main image reports the merged PR head commit in `sma version`, which has the same tree as `main`. The Trivy
+  scan then runs on the published `main` digest in the merge job. Any doubt builds in full.
+- **Release:** always a full build, so release images keep their SBOM, provenance and Trivy scan. `latest` never moves
+  back to an older commit; the check reads the index annotation first and the image label second.
 - **Test and lint on `main`:** a push to `main` skips the test and lint jobs when the commit's tree equals the head
-  tree of the merged PR it came from and that head commit's `Test (Python 3.14)` and `Lint` checks succeeded
-  (`scripts/ci-tree-tested.sh`). Any doubt (no PR, other tree, missing or failed check, API error) runs them.
-- Reused images keep the revision label and `SMA_GIT_SHA` of the commit that built them, which can be the PR commit.
+  tree of the merged PR it came from, that head commit contains the previous `main` commit, and its
+  `Test (Python 3.14)` and `Lint` GitHub Actions checks succeeded (`scripts/ci-tree-tested.sh`). Any doubt (no PR, other tree, missing or failed check, API error) runs them.
+- The `Prune tree images` workflow runs weekly and deletes package versions whose tags are all `tree-*` and that are
+  older than 14 days (`scripts/ci-prune-tree-tags.sh`); versions also tagged `latest`, `main` or a version are kept.
 
 ### Build caching
 
@@ -539,7 +543,7 @@ footer. Auto-merge uses `gh pr merge --auto` when branch protection with require
 direct squash merge otherwise.
 
 Merging the release PR creates the GitHub release and the `sma-ng-vX.Y.Z` tag. The release workflow then attaches the
-wheel and sdist and builds the release image (`X.Y.Z`, `X.Y`, `X` and `latest`; amd64 and arm64, reusing `tree-<hash>` when it exists) by calling
+wheel and sdist and builds the release image (`X.Y.Z`, `X.Y`, `X` and `latest`; amd64 and arm64, always built in full) by calling
 `docker.yml` directly, because tags created with `GITHUB_TOKEN` start no workflow. When the patch auto-merge merges
 the PR directly, the same run creates the release at once. With branch-protection auto-merge, the next push to `main`
 creates it. A bot-merged release commit starts no CI run, so the release image is the only image of that commit;
