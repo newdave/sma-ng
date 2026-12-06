@@ -2,12 +2,18 @@
 # Read changed file paths (one per line) on stdin; exit 0 when any of them
 # changes what the Docker image ships or how it is built, 1 otherwise.
 #
-# Image-affecting: application source (*.py and the package directories,
-# including their non-Python assets), setup/ (requirements, samples, host
-# CLI), docker/, scripts/, the webhook script, pyproject.toml, mise.toml (image Python version), .dockerignore
-# and the image workflow itself. Tests, docs, planning files and agent
-# tooling never change the image.
+# Image-affecting: the application (top-level *.py entrypoints and the converter,
+# resources, autoprocess and triggers packages with their assets), docker/, the
+# webhook script, pyproject.toml, mise.toml (image Python version), .dockerignore
+# and the image workflow itself. Only the runtime part of setup/ and scripts/ counts:
+#   setup/   requirements.txt and requirements-openvino.txt, the three seeded samples, sma-host.sh, sma-healthcheck.sh, post_process/
+#   scripts/ detect-gpu.sh (entrypoint), probe-hw.py (daemon), local-config.py (webhook),
+#            prepare_models.py (OpenVINO models; kept when unsure)
+# Repo tooling (plane*, wiki_sync, _lib, ci-*, setup/local.yml.sample, ...) never
+# reaches a running container, so it does not rebuild the image. Tests, docs,
+# planning files and agent tooling never change the image either.
+# When unsure whether a path is used at runtime, list it above (include).
 set -eu
 
 grep -vE '^(tests|docs|\.claude|\.agents|\.codex|\.omnigent|\.windsurf)/' |
-  grep -qE '\.py$|^(converter|resources|autoprocess|triggers|scripts|setup|docker)/|^(sma-webhook\.sh|pyproject\.toml|mise\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'
+  grep -qE '^[^/]+\.py$|^(converter|resources|autoprocess|triggers|docker)/|^setup/(requirements(-openvino)?\.txt|sma-ng\.yml\.sample|daemon\.env\.sample|custom\.py\.sample|sma-host\.sh|sma-healthcheck\.sh|post_process/)|^scripts/(detect-gpu\.sh|probe-hw\.py|local-config\.py|prepare_models\.py)$|^(sma-webhook\.sh|pyproject\.toml|mise\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'
