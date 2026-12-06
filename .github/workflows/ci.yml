@@ -11,6 +11,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # ready_for_review starts the image build when a draft is marked ready;
+    # labeled picks up the build-image label (see image-pr).
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
 # Superseded PR runs are cancelled; runs on main are never cancelled so every
 # main commit gets a result (and a gated image build).
@@ -209,7 +212,10 @@ jobs:
   image-pr:
     name: PR image
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.image == 'true'
+    # Draft PRs skip the ~10 min build unless labelled build-image.
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.image == 'true' &&
+      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'build-image'))
     permissions:
       contents: read
       packages: write
