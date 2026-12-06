@@ -1,0 +1,21 @@
+.github/workflows/ci.yml
+  s_adf9cc542ad893::t_9b8a70cff06447 14-17
+tests/test_docker.py
+  s_adf9cc542ad893::t_a30b30a3db5432 629,631
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d794e24aeb533c006dd2b3e1825686487e46d635",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
