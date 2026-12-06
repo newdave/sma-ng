@@ -1,0 +1,25 @@
+tests/test_worker_reliability.py
+  s_bccd87ba23f524::t_e1475d8519c0f3 106,144,149,155,162,168,174,180,242
+tests/test_interrupted_requeue.py
+  s_bccd87ba23f524::t_e1475d8519c0f3 41,111
+tests/test_worker_start_errors.py
+  s_bccd87ba23f524::t_e1475d8519c0f3 72,81,90-91,98-99,108-109,125,133-134,247,251,253
+tests/test_claim_token.py
+  s_bccd87ba23f524::t_ba6d37de4b2948 164,171,278,285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b096b0880c372dec3b7f731ce9368cecf8813923",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
