@@ -2002,12 +2002,12 @@ class PostgreSQLJobDatabase:
     size = _chunk_size(text)
     with self._conn() as conn:
       with conn.cursor() as cur:
-        cur.execute(
-          "INSERT INTO job_output_chunks (job_id, size, text) SELECT id, %s, %s FROM jobs WHERE id = %s",
-          (size, text, job_id),
-        )
-        if cur.rowcount < 1:
+        # Lock the job row so concurrent appends for one job serialise: chunk ids
+        # commit in order and only one trim counts the dropped bytes.
+        cur.execute("SELECT id FROM jobs WHERE id = %s FOR UPDATE", (job_id,))
+        if cur.fetchone() is None:
           return
+        cur.execute("INSERT INTO job_output_chunks (job_id, size, text) VALUES (%s, %s, %s)", (job_id, size, text))
         cur.execute("SELECT COALESCE(SUM(size), 0) AS total FROM job_output_chunks WHERE job_id = %s", (job_id,))
         if int(cur.fetchone()["total"]) <= _JOB_OUTPUT_MAX_BYTES * _JOB_OUTPUT_TRIM_FACTOR:
           return

@@ -265,18 +265,21 @@ class TestPostgreSQL:
     db.append_job_output(4, "b")
     sqls = [c.args[0] for c in cur.execute.call_args_list]
     insert = next(c for c in cur.execute.call_args_list if c.args[0].startswith("INSERT INTO job_output_chunks"))
-    assert insert.args[1] == (1, "b", 4)
+    assert insert.args[1] == (4, 1, "b")
+    lock = sqls.index("SELECT id FROM jobs WHERE id = %s FOR UPDATE")
+    assert lock < sqls.index(insert.args[0])
     assert not any(q.startswith("UPDATE jobs SET output") for q in sqls)
     assert not any(q.startswith("DELETE FROM job_output_chunks") for q in sqls)
 
   def test_append_ignores_empty_and_missing_job(self):
     cur, modules = _pg()
     db = _pg_db(cur, modules)
-    cur.rowcount = 0
+    cur.fetchone.return_value = None
     before = cur.execute.call_count
     db.append_job_output(4, "")
     assert cur.execute.call_count == before
     db.append_job_output(4, "c")
+    assert not any("INSERT INTO job_output_chunks" in c.args[0] for c in cur.execute.call_args_list)
     assert not any("SUM(size)" in c.args[0] for c in cur.execute.call_args_list)
 
   def test_append_trims_oldest_chunks_over_twice_cap(self, monkeypatch):
