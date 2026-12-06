@@ -1360,6 +1360,24 @@ class MediaProcessor(FileOpsMixin):
       return inputfile
     return source_path
 
+  @staticmethod
+  def _first_free_numbered_path(base, ext="", exists=None):
+    """Return ``<base>.N<ext>`` for the lowest N >= 2 that *exists* reports free.
+
+    The single numbering scheme behind the restore-collision, replicate
+    (copy-to / move-to) and ``.failed`` quarantine paths. Callers decide
+    whether the unnumbered name is taken; *exists* keeps each caller's own
+    probe (``os.path.exists`` follows symlinks, the default ``os.path.lexists``
+    does not).
+    """
+    exists = exists or os.path.lexists
+    n = 2
+    candidate = "%s.%d%s" % (base, n, ext)
+    while exists(candidate):
+      n += 1
+      candidate = "%s.%d%s" % (base, n, ext)
+    return candidate
+
   def _quarantine_failed_output(self, outputfile):
     """Rename a bad output to ``<name>.failed`` (``.failed.2``, ... when taken).
 
@@ -1368,10 +1386,8 @@ class MediaProcessor(FileOpsMixin):
     rename failed.
     """
     target = outputfile + ".failed"
-    n = 2
-    while os.path.lexists(target):
-      target = "%s.failed.%d" % (outputfile, n)
-      n += 1
+    if os.path.lexists(target):
+      target = self._first_free_numbered_path(target)
     try:
       os.rename(outputfile, target)
     except OSError as e:
@@ -4237,11 +4253,7 @@ class MediaProcessor(FileOpsMixin):
       else:
         self.log.info("Not replacing existing %s: %s [output-collision-reason]." % (target, reason))
     base, ext = os.path.splitext(target)
-    i = 2
-    candidate = "%s.%d%s" % (base, i, ext)
-    while os.path.exists(candidate):
-      i += 1
-      candidate = "%s.%d%s" % (base, i, ext)
+    candidate = self._first_free_numbered_path(base, ext, exists=os.path.exists)
     self.log.warning(
       "%s already exists and %s; keeping it and restoring the output as %s [output-collision]." % (target, "delete is disabled" if is_input else "is not the input being replaced", candidate),
     )
@@ -5772,10 +5784,7 @@ class MediaProcessor(FileOpsMixin):
     if not os.path.lexists(dst) or os.path.abspath(dst) == os.path.abspath(src):
       return dst
     base, ext = os.path.splitext(dst)
-    n = 2
-    while os.path.lexists("%s.%d%s" % (base, n, ext)):
-      n += 1
-    return "%s.%d%s" % (base, n, ext)
+    return MediaProcessor._first_free_numbered_path(base, ext)
 
   # Makes additional copies of the input file in each directory specified in the copy_to option
   def replicate(self, inputfile, relativePath=None):
