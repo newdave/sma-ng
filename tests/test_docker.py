@@ -628,6 +628,10 @@ IMAGE_FILES = [
   "docker/Dockerfile",
   "docker/docker-entrypoint.sh",
   "scripts/detect-gpu.sh",
+  "scripts/probe-hw.py",
+  "scripts/local-config.py",
+  "setup/sma-host.sh",
+  "setup/custom.py.sample",
   "sma-webhook.sh",
   "pyproject.toml",
   "mise.toml",
@@ -645,6 +649,15 @@ NON_IMAGE_FILES = [
   ".claude/hooks/x.py",
   ".mise/tasks/test/cov",
   "renovate.json",
+  "scripts/plane.py",
+  "scripts/plane_event.py",
+  "scripts/wiki_sync.py",
+  "scripts/sync_agent_mirrors.py",
+  "scripts/_lib.py",
+  "scripts/ci-image-changed.sh",
+  "scripts/validate-config.py",
+  "setup/local.yml.sample",
+  "setup/requirements-dev.txt",
 ]
 
 
