@@ -476,3 +476,59 @@ class TestProcessAudioStream:
     with patch("resources.mediaprocessor.skipStream", None), patch("resources.mediaprocessor.blockAudioCopy", None):
       mp._process_audio_stream(a, "/fake/input.mkv", info, [], False, [], [], audio_settings, None, acodecs=["aac"], ua_codecs=[])
     assert audio_settings[0]["bitrate"] == 512
+
+
+class TestAudioStageHelpers:
+  def _stream(self, codec="aac", bitrate=640000):
+    a = MagicMock()
+    a.codec = codec
+    a.bitrate = bitrate
+    a.index = 1
+    return a
+
+  def test_bitrate_limits_clamps_same_codec_to_source(self):
+    mp = _make_mp()
+    mp.settings.abitrate = 128
+    mp.settings.amaxbitrate = 0
+    assert mp._audio_bitrate_limits(self._stream("aac", 256000), "aac", 512, 2, ["aac"]) == (256, "aac")
+
+  def test_bitrate_limits_max_bitrate_forces_first_codec(self):
+    mp = _make_mp()
+    mp.settings.abitrate = 128
+    mp.settings.amaxbitrate = 300
+    assert mp._audio_bitrate_limits(self._stream("ac3", 0), "copy", 500, 2, ["aac"]) == (300, "aac")
+
+  def test_atmos_policy_forces_copy(self):
+    mp = _make_mp()
+    mp.settings.audio_atmos_force_copy = True
+    mp.settings.output_format = "mkv"
+    mp.isAudioStreamAtmos = MagicMock(return_value=True)
+    assert mp._audio_atmos_policy(self._stream("eac3"), "aac") == ("copy", False)
+
+  def test_atmos_policy_mp4_truehd_keeps_conversion_plus_extra_copy(self):
+    mp = _make_mp()
+    mp.settings.audio_atmos_force_copy = True
+    mp.settings.output_format = "mp4"
+    mp.isAudioStreamAtmos = MagicMock(return_value=True)
+    assert mp._audio_atmos_policy(self._stream("truehd"), "aac") == ("aac", True)
+
+  def test_atmos_policy_off_is_a_noop(self):
+    mp = _make_mp()
+    mp.settings.audio_atmos_force_copy = False
+    assert mp._audio_atmos_policy(self._stream(), "aac") == ("aac", False)
+
+  def test_stream_allowed_rejects_filtered_language(self):
+    mp = _make_mp()
+    mp.settings.force_audio_defaults = False
+    mp.validLanguage = MagicMock(return_value=False)
+    a = self._stream()
+    a.disposition = {}
+    a.metadata = {"language": "fra"}
+    assert mp._audio_stream_allowed(a, "/in.mkv", MagicMock(), ["eng"], [], [], None) is False
+
+  def test_stream_allowed_accepts_forced_default(self):
+    mp = _make_mp()
+    mp.settings.force_audio_defaults = True
+    a = self._stream()
+    a.disposition = {"default": 1}
+    assert mp._audio_stream_allowed(a, "/in.mkv", MagicMock(), ["eng"], [], [], None) is True

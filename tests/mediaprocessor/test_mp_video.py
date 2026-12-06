@@ -1567,3 +1567,46 @@ class TestProfileFitsTargetFamily:
     mp.settings.vprofile = ["Main", "Main 10"]
     assert mp._reconcile_profile_to_bit_depth("h265qsv", "Main", 10) == "main10"
     assert mp._reconcile_profile_to_bit_depth("h265qsv", "Main 10", 10) == "main10"
+
+
+class TestForceReencodeHelper:
+  def test_swaps_to_first_pool_codec_and_tags(self):
+    from resources.mediaprocessor import MediaProcessor
+
+    assert MediaProcessor._force_reencode("copy", ["h264", "hevc"], "video", ".x") == ("h264", "video.x")
+    assert MediaProcessor._force_reencode("hevc", ["h264"], "video", ".x") == ("h264", "video.x")
+
+  def test_only_if_copy_keeps_an_existing_encoder_but_still_tags(self):
+    from resources.mediaprocessor import MediaProcessor
+
+    assert MediaProcessor._force_reencode("hevc", ["h264"], "video", ".x", only_if_copy=True) == ("hevc", "video.x")
+    assert MediaProcessor._force_reencode("copy", ["h264"], "video", ".x", only_if_copy=True) == ("h264", "video.x")
+
+
+class TestVideoStageHelpers:
+  def _info(self, codec="h264"):
+    info = MagicMock()
+    info.video.codec = codec
+    return info
+
+  def test_same_family_clamp_caps_bitrate_and_vbv(self):
+    mp = _make_mp()
+    out = mp._video_same_family_clamp(self._info("hevc"), "hevc_qsv", 9000, 4000, "20000k", "40000k")
+    assert out == (4000, "6000k", "12000k")
+
+  def test_same_family_clamp_ignores_other_families_and_copy(self):
+    mp = _make_mp()
+    assert mp._video_same_family_clamp(self._info("h264"), "hevc", 9000, 4000, "1k", "2k") == (9000, "1k", "2k")
+    assert mp._video_same_family_clamp(self._info("hevc"), "copy", 9000, 4000, "1k", "2k") == (9000, "1k", "2k")
+
+  def test_rate_control_raises_bitrate_to_floor(self):
+    mp = _make_mp()
+    mp.settings.vminbitrate = 1000
+    out = mp._video_rate_control(self._info(), "libx264", "video", 500, "400k", "800k", False, 0, None, None, 0, None, None)
+    assert out == (1000, "1000k", "2000k", "video.min-bitrate")
+
+  def test_rate_control_drops_bitrate_for_icq(self):
+    mp = _make_mp()
+    mp.settings.vminbitrate = 0
+    out = mp._video_rate_control(self._info(), "libx264", "video", 5000, "6k", "12k", False, 23, None, None, 0, None, None)
+    assert out == (None, None, None, "video.icq")
