@@ -118,6 +118,20 @@ class TestStreamParseFfprobe:
     s.parse_ffprobe("sample_aspect_ratio", "0:1")
     assert s.sample_aspect_ratio is None
 
+  def test_extradata_size_defaults_to_none(self):
+    assert MediaStreamInfo().extradata_size is None
+
+  def test_extradata_size_parsed(self):
+    # A bare 23-byte hvcC: HEVC parameter sets only in-band.
+    s = MediaStreamInfo()
+    s.parse_ffprobe("extradata_size", "23")
+    assert s.extradata_size == 23
+
+  def test_extradata_size_unparseable_is_none(self):
+    s = MediaStreamInfo()
+    s.parse_ffprobe("extradata_size", "N/A")
+    assert s.extradata_size is None
+
 
 class TestFormatParseFfprobe:
   def test_format_keys_and_tag_metadata(self):
