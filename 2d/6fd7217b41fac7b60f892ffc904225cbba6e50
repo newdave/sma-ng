@@ -1,0 +1,20 @@
+resources/mediaprocessor.py
+  s_bccd87ba23f524::t_a7d32af763789e 1364,1370-1371,1373
+  s_bccd87ba23f524::t_6870b706cb29c1 1363,1365-1369,1372,1374-1380,1389-1390,4256,5787
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2d6fd7217b41fac7b60f892ffc904225cbba6e50",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
