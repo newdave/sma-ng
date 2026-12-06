@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.63](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.62...sma-ng-v3.2.63) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** move latest to the release image ([#300](https://github.com/newdave/sma-ng/issues/300)) ([4d649ea](https://github.com/newdave/sma-ng/commit/4d649eaf3909a3de1afb1439f9349f0a189160ec))
+
 ## [3.2.62](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.61...sma-ng-v3.2.62) (2026-11-29)
 
 
