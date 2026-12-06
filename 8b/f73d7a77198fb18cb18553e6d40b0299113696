@@ -1,0 +1,23 @@
+.github/workflows/ci.yml
+  s_adf9cc542ad893::t_03e194a70c9581 14-16,215-218
+.github/workflows/codeql.yml
+  s_adf9cc542ad893::t_307149f9ff2eda 13-14
+tests/test_docker.py
+  s_adf9cc542ad893::t_e9a47f77b1ba66 614-619,625-645
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8bf73d7a77198fb18cb18553e6d40b0299113696",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
