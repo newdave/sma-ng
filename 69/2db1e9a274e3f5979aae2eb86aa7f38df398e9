@@ -1,0 +1,27 @@
+.claude/agents/ffmpeg-args-auditor.md
+  s_bccd87ba23f524::t_0fac4bc65f61f4 36
+.codex/agents/ffmpeg-args-auditor.toml
+  s_bccd87ba23f524::t_f00c18c2337356 31
+AGENTS.md
+  s_bccd87ba23f524::t_c2378d38b468fd 86
+CLAUDE.md
+  s_bccd87ba23f524::t_2ab843b56daf45 141
+CONTRIBUTING.md
+  s_bccd87ba23f524::t_081810f963e00a 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "692db1e9a274e3f5979aae2eb86aa7f38df398e9",
+  "prompts": {},
+  "sessions": {
+    "s_bccd87ba23f524": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "163a8df9-318e-444c-9615-634a92021721",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
