@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.66](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.65...sma-ng-v3.2.66) (2026-12-07)
+
+
+### Bug Fixes
+
+* put English audio and subtitles first ([#324](https://github.com/newdave/sma-ng/issues/324)) ([b4382b6](https://github.com/newdave/sma-ng/commit/b4382b6cee9fad7e48141f734e29b615bd9ebddc))
+
 ## [3.2.65](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.64...sma-ng-v3.2.65) (2026-12-06)
 
 
