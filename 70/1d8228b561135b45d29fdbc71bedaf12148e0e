@@ -1,0 +1,75 @@
+.github/workflows/codeql.yml
+  s_adf9cc542ad893::t_795e6b52a4258e 38,43
+docs/migration.md
+  s_adf9cc542ad893::t_795e6b52a4258e 135-151
+.claude/skills/plane-tasks/SKILL.md
+  s_adf9cc542ad893::t_795e6b52a4258e 19
+.plane/install.json
+  s_adf9cc542ad893::t_795e6b52a4258e 8-9,52-59
+.release-please-manifest.json
+  s_adf9cc542ad893::t_795e6b52a4258e 2
+.agents/skills/plane-tasks/SKILL.md
+  s_adf9cc542ad893::t_795e6b52a4258e 19
+tests/test_worker_reliability.py
+  s_adf9cc542ad893::t_795e6b52a4258e 106,144,149,155,162,168,174,180,242
+.agents/mcp_config.json
+  s_adf9cc542ad893::t_795e6b52a4258e 1-11
+setup/sma-ng.yml.sample
+  s_adf9cc542ad893::t_795e6b52a4258e 288,290,330-331,335-337
+tests/test_db_job_kinds.py
+  s_adf9cc542ad893::t_795e6b52a4258e 100-137,260,263-264,266-294,296-303,306-315
+.gitignore
+  s_adf9cc542ad893::t_795e6b52a4258e 110-112
+.github/actions/setup-python/action.yml
+  s_adf9cc542ad893::t_795e6b52a4258e 33
+tests/test_handler.py
+  s_adf9cc542ad893::t_795e6b52a4258e 1785,2786
+resources/config_schema.py
+  s_adf9cc542ad893::t_795e6b52a4258e 523-524,594,596
+resources/daemon/worker.py
+  s_adf9cc542ad893::t_795e6b52a4258e 384,546,558,674,737
+resources/daemon/db.py
+  s_adf9cc542ad893::t_795e6b52a4258e 180-183,200-246,748-749,951,954,956-963,965-970,978-979,1123-1128,1634-1635,1999,2002,2005-2012,2014-2020,2030-2032,2199-2203
+  s_adf9cc542ad893::t_bf73f243b5cc0f 2204-2206
+tests/test_worker.py
+  s_adf9cc542ad893::t_795e6b52a4258e 147,162,175,188,212-213,229,242,271,288,377,666,963,1001,1126,1153,1171,1195,1360
+resources/daemon/handler.py
+  s_adf9cc542ad893::t_795e6b52a4258e 1271-1272
+docs/configuration.md
+  s_adf9cc542ad893::t_795e6b52a4258e 499-500,503-506,543,581-582,585-589
+  s_adf9cc542ad893::t_25007e66ab58c1 590
+.grok/config.toml
+  s_adf9cc542ad893::t_795e6b52a4258e 1-5
+.github/workflows/release.yml
+  s_adf9cc542ad893::t_795e6b52a4258e 225
+pyproject.toml
+  s_adf9cc542ad893::t_795e6b52a4258e 7
+tests/test_interrupted_requeue.py
+  s_adf9cc542ad893::t_795e6b52a4258e 41,111
+CHANGELOG.md
+  s_adf9cc542ad893::t_795e6b52a4258e 3-16
+resources/mediaprocessor.py
+  s_adf9cc542ad893::t_795e6b52a4258e 2046-2048,2456-2457,2473,2492-2494,2497,2507,3666-3690,4163-4164,4199-4201
+tests/test_claim_token.py
+  s_adf9cc542ad893::t_795e6b52a4258e 164,171,278,285
+tests/test_worker_start_errors.py
+  s_adf9cc542ad893::t_795e6b52a4258e 72,81,90-91,98-99,108-109,125,133-134,247,251,253
+.github/workflows/docker.yml
+  s_adf9cc542ad893::t_795e6b52a4258e 273,311,468
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "701d8228b561135b45d29fdbc71bedaf12148e0e",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
