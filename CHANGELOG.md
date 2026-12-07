@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.67](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.66...sma-ng-v3.2.67) (2026-12-07)
+
+
+### Performance Improvements
+
+* cut daemon DB load from job output appends and status polling ([#321](https://github.com/newdave/sma-ng/issues/321)) ([90b2cbb](https://github.com/newdave/sma-ng/commit/90b2cbbce877b0752d7e35ab53b832cdefc941cd))
+
 ## [3.2.66](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.65...sma-ng-v3.2.66) (2026-12-07)
 
 
