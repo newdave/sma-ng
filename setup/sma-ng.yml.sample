@@ -284,13 +284,11 @@ base:
     sorting:
       sorting:
         - language
-        - channels.d
-        - map
         - d.comment
+        - map
       default-sorting:
-        - channels.d
-        - map
         - d.comment
+        - map
       codecs: []
     universal:
       enabled: false
@@ -329,15 +327,15 @@ base:
     sorting:
       sorting:
         - language
-        - d.comment
-        - d.default.d
         - d.forced.d
+        - d.default.d
+        - d.comment
       codecs: []
       burn-sorting:
-        - language
-        - d.comment
-        - d.default.d
         - d.forced.d
+        - d.default.d
+        - d.comment
+        - language
     cleanit:
       enabled: false
       config-path: ''

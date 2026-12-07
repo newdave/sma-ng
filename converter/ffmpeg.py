@@ -858,7 +858,7 @@ class FFMpeg:
     if preopts:
       cmds.extend(preopts)
 
-    cmds.extend(opts)
+    cmds.extend(FFMpeg._ensure_cuda_frames(preopts, opts))
     if postopts:
       cmds.extend(postopts)
 
@@ -869,6 +869,29 @@ class FFMpeg:
     else:
       cmds.extend(["-f", "null", "-"])
     return cmds
+
+  @staticmethod
+  def _ensure_cuda_frames(preopts, opts):
+    """Upload frames before ``scale_cuda`` when the input is not on the GPU.
+
+    ``scale_cuda`` only accepts CUDA frames. They exist only when the decoder
+    runs with ``-hwaccel_output_format cuda``; after a software-decode fallback,
+    or with no hwaccel configured, the filter would fail. Insert
+    ``hwupload_cuda`` in front of it in that case (repair, do not fail).
+    """
+    opts = list(opts)
+    pre = list(preopts or [])
+    cuda_frames = any(pre[i] == "-hwaccel_output_format" and pre[i + 1] == "cuda" for i in range(len(pre) - 1))
+    if cuda_frames:
+      return opts
+    for i, tok in enumerate(opts[:-1]):
+      if tok not in ("-vf", "-filter:v"):
+        continue
+      chain = opts[i + 1]
+      if "hwupload_cuda" in chain or not re.search(r"(^|,)scale_cuda(=|,|$)", chain):
+        continue
+      opts[i + 1] = re.sub(r"(^|,)scale_cuda(=|,|$)", lambda m: m.group(1) + "hwupload_cuda," + "scale_cuda" + m.group(2), chain, count=1)
+    return opts
 
   def minstrict(self, cmds):
     """

@@ -16,10 +16,63 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from autoprocess import autoscan, plex
 from autoprocess import emby as emby_refresh
 from autoprocess import jellyfin as jellyfin_refresh
+
+
+class _VideoPlan(NamedTuple):
+  """Video stream decisions threaded through the ``_select_video_codec`` stages.
+
+  Each stage returns a copy with its own fields filled in via ``_replace``;
+  fields a later stage owns stay ``None`` until then.
+  """
+
+  vcodec: str
+  vdebug: str
+  vbitrate_estimate: object
+  vbitrate_unknown: bool
+  vbitrate: object
+  analyzer_max_bitrate: object
+  effective_vmaxbitrate: object
+  vwidth: object
+  vheight: object
+  dims_override: object
+  vlevel: object
+  vprofile: object
+  vmaxrate: object = None
+  vbufsize: object = None
+  profile_match: object = None
+  vfilter: object = None
+  vpreset: object = None
+  vparams: object = None
+  vlook_ahead_depth: object = None
+  vglobal_quality: object = None
+  vb_frames: object = None
+  vref_frames: object = None
+  vpix_fmt: object = None
+  source_bit_depth: int = 0
+  bit_depth: int = 0
+  vfps: object = None
+  dv_p5_copy: bool = False
+
+
+class _AudioPlan(NamedTuple):
+  """Audio stream decisions threaded through the ``_process_audio_stream`` stages."""
+
+  acodec: str
+  audio_channels: int
+  abitrate: object
+  avbr: object
+  aprofile: object
+  adebug: str
+  afilter: object
+  asample: object
+  adisposition: object = None
+  absf: object = None
+  atmos_extra_copy: bool = False
 
 
 class InsufficientOutputSpace(Exception):
@@ -106,9 +159,52 @@ def _strip_qsv_input_pipeline_from_preopts(preopts):
   return out if changed else None
 
 
+# FFmpeg 9.1 fftools options that take NO argument: the OPT_TYPE_BOOL options
+# and the argument-less OPT_TYPE_FUNC options in fftools/ffmpeg_opt.c and
+# opt_common.h. Booleans also accept a ``no`` prefix (``-nostdin``). Every
+# other option, including codec/format AVOptions, takes exactly one value.
+# Limitation: an option added after 9.1 with no argument is treated as
+# value-taking, so a -vsync right after it is left alone (fails safe).
+_FFMPEG_NOARG_OPTIONS = frozenset(
+  {
+    "L", "accurate_seek", "an", "auto_conversion_filters", "autorotate", "autoscale", "benchmark", "benchmark_all",
+    "bitexact", "bsfs", "buildconf", "codecs", "colors", "copy_unknown", "copyinkf", "copyts", "debug_ts", "decoders",
+    "demuxers", "devices", "display_hflip", "display_vflip", "dispositions", "dn", "dump", "encoders", "filters",
+    "find_stream_info", "fix_sub_duration", "fix_sub_duration_heartbeat", "force_fps", "formats", "h", "help", "hex",
+    "hide_banner", "hwaccels", "ignore_unknown", "layouts", "license", "muxers", "n", "pix_fmts", "print_graphs",
+    "protocols", "psnr", "re", "recast_media", "report", "sample_fmts", "seek_timestamp", "shortest", "sinks", "sn", "sources", "start_at_zero",
+    "stats", "stdin", "version", "vn", "vstats", "xerror", "y",
+  }
+)  # fmt: skip
+
+
+def _fps_mode_flag_indices(tokens):
+  """Indices of real ``-vsync`` / ``-fps_mode[:spec]`` flags in *tokens* that have an operand.
+
+  Walks *tokens* in option position, so the operand of a value-taking option
+  (e.g. the filename after ``-dump_attachment:t``) is never read as a flag."""
+  found = []
+  i, n = 0, len(tokens)
+  while i < n:
+    tok = str(tokens[i])
+    if tok in ("-vsync", "-fps_mode") or tok.startswith("-fps_mode:"):
+      if i + 1 < n:
+        found.append(i)
+      i += 2
+    elif tok.startswith("-") and len(tok) > 1:
+      name = tok[1:].split(":", 1)[0]
+      noarg = name in _FFMPEG_NOARG_OPTIONS or (name.startswith("no") and name[2:] in _FFMPEG_NOARG_OPTIONS)
+      i += 1 if noarg else 2
+    else:
+      i += 1
+  return found
+
+
 # Hardware encoder (SMA codec name) -> software encoder of the same family,
 # used by the last-resort ``full_sw`` tier. Covers every hardware encoder
-# family SMA-NG can emit (QSV, VAAPI, NVENC, VideoToolbox, V4L2 M2M, OMX).
+# family SMA-NG can emit (QSV, VAAPI, NVENC, VideoToolbox, V4L2 M2M).
+# ``h264_omx`` is absent on purpose: FFmpeg 9 removed OpenMAX, so it is a
+# libx264 alias (``OMXH264Codec``) and already runs as a software encode.
 # AV1 maps to SVT-AV1: libaom (``av1``) is an order of magnitude slower and
 # would turn a rescued 4K job into a multi-day encode.
 _HW_CODEC_TO_SW = {
@@ -141,10 +237,9 @@ _HW_CODEC_TO_SW = {
   "h264_videotoolbox": "h264",
   "h265_videotoolbox": "h265",
   "hevc_videotoolbox": "h265",
-  # V4L2 M2M / OMX
+  # V4L2 M2M
   "h264_v4l2m2m": "h264",
   "hevc_v4l2m2m": "h265",
-  "h264_omx": "h264",
 }
 
 # Video option keys that only mean something to a hardware encoder. The
@@ -770,7 +865,7 @@ VBV_PEAK_RATIO = 1.5
 
 # Conservative H.264-class targets (kbps) by output height, used only when the
 # source bitrate is unknown and the encoder has no constant-quality mode
-# (V4L2 M2M, OMX); without a target FFmpeg would fall to its 200 kb/s default.
+# (V4L2 M2M, legacy encoders); without a target FFmpeg would fall to its 200 kb/s default.
 UNKNOWN_BITRATE_FALLBACK_KBPS = ((2160, 20000), (1440, 10000), (1080, 6000), (720, 3000), (0, 1500))
 
 # Exact rationals for the NTSC frame rates a max-fps setting names approximately.
@@ -1260,7 +1355,8 @@ class MediaProcessor(FileOpsMixin):
     copy_options["source"][0] = inputfile
     copy_options["video"] = copy_video
     # Encode preopts carry hwaccel decode and device setup; a copy needs only the operator's.
-    copy_preopts = list(self.settings.preopts)
+    # fps-mode pairs were already moved from preopts into ``postopts``.
+    copy_preopts, _moved = self._split_preopts_fps_mode(list(self.settings.preopts))
     copy_postopts = list(postopts)
     tag = self._copy_video_tag(info.video)
     if tag and not any(str(o).startswith("-tag:v") or o == "-vtag" for o in copy_postopts):
@@ -1309,10 +1405,8 @@ class MediaProcessor(FileOpsMixin):
   def _move_aside(self, path):
     """Rename path to a free <path>.larger[.N]; return the new path, or None on failure."""
     aside = path + ".larger"
-    n = 2
-    while os.path.exists(aside):
-      aside = "%s.larger.%d" % (path, n)
-      n += 1
+    if os.path.exists(aside):
+      aside = self._first_free_numbered_path(aside, exists=os.path.exists)
     try:
       os.rename(path, aside)
     except OSError:
@@ -1360,6 +1454,25 @@ class MediaProcessor(FileOpsMixin):
       return inputfile
     return source_path
 
+  @staticmethod
+  def _first_free_numbered_path(base, ext="", exists=None):
+    """Return ``<base>.N<ext>`` for the lowest N >= 2 that *exists* reports free.
+
+    The single numbering scheme behind the restore-collision, replicate
+    (copy-to / move-to), ``.failed`` quarantine, ``.larger`` move-aside and
+    recycle-bin paths. Numbering always starts at 2. Callers decide whether
+    the unnumbered name is taken; *exists* keeps each caller's own probe
+    (default ``os.path.lexists``, which treats a broken symlink as taken;
+    ``os.path.exists`` follows symlinks and does not).
+    """
+    exists = exists or os.path.lexists
+    n = 2
+    candidate = "%s.%d%s" % (base, n, ext)
+    while exists(candidate):
+      n += 1
+      candidate = "%s.%d%s" % (base, n, ext)
+    return candidate
+
   def _quarantine_failed_output(self, outputfile):
     """Rename a bad output to ``<name>.failed`` (``.failed.2``, ... when taken).
 
@@ -1368,10 +1481,8 @@ class MediaProcessor(FileOpsMixin):
     rename failed.
     """
     target = outputfile + ".failed"
-    n = 2
-    while os.path.lexists(target):
-      target = "%s.failed.%d" % (outputfile, n)
-      n += 1
+    if os.path.lexists(target):
+      target = self._first_free_numbered_path(target)
     try:
       os.rename(outputfile, target)
     except OSError as e:
@@ -1469,10 +1580,7 @@ class MediaProcessor(FileOpsMixin):
       recycle_dst = os.path.join(self.settings.recycle_bin, os.path.basename(inputfile))
       if os.path.exists(recycle_dst):
         base, ext = os.path.splitext(os.path.basename(inputfile))
-        i = 2
-        while os.path.exists(recycle_dst):
-          recycle_dst = os.path.join(self.settings.recycle_bin, "%s.%d%s" % (base, i, ext))
-          i += 1
+        recycle_dst = self._first_free_numbered_path(os.path.join(self.settings.recycle_bin, base), ext, exists=os.path.exists)
       self._atomic_copy(inputfile, recycle_dst)
       self.log.info("Original file recycled to %s." % recycle_dst)
       return True
@@ -1978,7 +2086,9 @@ class MediaProcessor(FileOpsMixin):
     for s in info.subtitle:
       s.metadata["language"] = getAlpha3TCode(s.metadata.get("language"), self.settings.sdl)
 
-    if len(swl) > 0 and not any(s.metadata.get("language") in swl and self.validDisposition(s, self.settings.ignored_subtitle_dispositions) for s in info.subtitle):
+    # An SDH-only track still means the language is present: it is kept when no
+    # plain track of that language exists, so it must not relax the whitelist.
+    if len(swl) > 0 and not any(s.metadata.get("language") in swl and self.validDisposition(s, self._ignored_subtitle_dispositions_except_hi()) for s in info.subtitle):
       self.log.debug("No valid subtitle tracks found, relaxing subtitle language restrictions.")
       swl = []
 
@@ -2386,6 +2496,8 @@ class MediaProcessor(FileOpsMixin):
     self.log.debug("Pool of subtitle image based codecs is %s." % (scodecs_image))
 
     prefer_non_hi_subs = "hearing_impaired" in [BaseCodec.DISPO_ALTS.get(x, x) for x in self.settings.ignored_subtitle_dispositions] and len(info.subtitle) > 1
+    # Drop an SDH track only when its own language has a plain track that will be kept.
+    non_hi_languages = self._non_hi_subtitle_languages(info) if prefer_non_hi_subs else set()
 
     if not self.settings.ignore_embedded_subs:
       for s in info.subtitle:
@@ -2401,7 +2513,7 @@ class MediaProcessor(FileOpsMixin):
           valid_external_subs,
           ripsubopts,
           tagdata,
-          prefer_non_hi_subs=prefer_non_hi_subs,
+          prefer_non_hi_subs=prefer_non_hi_subs and s.metadata.get("language") in non_hi_languages,
           scodecs=scodecs,
           scodecs_image=scodecs_image,
         )
@@ -2420,8 +2532,12 @@ class MediaProcessor(FileOpsMixin):
     prefer_non_hi_external_subs = prefer_non_hi_subs or (
       "hearing_impaired" in [BaseCodec.DISPO_ALTS.get(x, x) for x in self.settings.ignored_subtitle_dispositions] and (len(info.subtitle) + len(valid_external_subs)) > 1
     )
+    if prefer_non_hi_external_subs:
+      external_streams = [x.subtitle[0] for x in valid_external_subs if x.subtitle]
+      non_hi_languages = non_hi_languages | self._non_hi_subtitle_languages(info, extra_streams=external_streams)
 
     for external_sub in valid_external_subs:
+      external_language = external_sub.subtitle[0].metadata.get("language") if external_sub.subtitle else None
       self._process_external_sub(
         external_sub,
         inputfile,
@@ -2431,7 +2547,7 @@ class MediaProcessor(FileOpsMixin):
         subtitle_settings,
         sources,
         tagdata,
-        prefer_non_hi_subs=prefer_non_hi_external_subs,
+        prefer_non_hi_subs=prefer_non_hi_external_subs and external_language in non_hi_languages,
       )
 
     try:
@@ -2480,7 +2596,10 @@ class MediaProcessor(FileOpsMixin):
     if (self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int)) and not self.stripsDolbyVision(info.video):
       postopts.extend(["-strict", "unofficial"])
 
-    if vcodec != "copy":
+    skips_hw_input = vcodec != "copy" and getattr(Converter.encoder(vcodec), "skips_hw_input", False)
+    if skips_hw_input:
+      self.log.info("Skipping hardware input setup: %s is a software encoder alias [omx-removed]." % vcodec)
+    if vcodec != "copy" and not skips_hw_input:
       try:
         opts, device = self.setAcceleration(info.video.codec, info.video.pix_fmt, codecs, pix_fmts)
         preopts.extend(opts)
@@ -2561,8 +2680,9 @@ class MediaProcessor(FileOpsMixin):
         self.log.info("Source looks VFR; passing -fps_mode passthrough to preserve PTS/DTS [adaptive-vfr-passthrough].")
         postopts.extend(["-fps_mode", "passthrough"])
 
-    preopts.extend(self.settings.preopts)
-    postopts.extend(self.settings.postopts)
+    user_preopts, user_postopts = self._user_ffmpeg_opts()
+    preopts.extend(user_preopts)
+    postopts.extend(user_postopts)
     if options["video"].get("fps"):
       postopts = self._drop_non_cfr_fps_mode(postopts)
 
@@ -2600,6 +2720,18 @@ class MediaProcessor(FileOpsMixin):
       return bsf
     self.log.info("Copied HEVC stream has no parameter sets in its hvcC (extradata %d bytes); adding hevc_mp4toannexb so the MP4 hvcC is rebuilt [hevc-copy-empty-hvcc]." % size)
     return "hevc_mp4toannexb,%s" % bsf if bsf else "hevc_mp4toannexb"
+
+  @staticmethod
+  def _force_reencode(vcodec, fallback, vdebug, reason, only_if_copy=False):
+    """Mark the video stream for re-encoding: return ``(vcodec, vdebug)``.
+
+    *reason* is the ``.tag`` appended to the debug string. With *only_if_copy*
+    *fallback* (the first pool codec) replaces *vcodec* only while it is still ``copy``
+    (the tag is appended either way).
+    """
+    if not only_if_copy or vcodec == "copy":
+      vcodec = fallback
+    return vcodec, vdebug + reason
 
   def _video_codec_pool(self, hdr_input):
     """Allowed video codecs (video-codec, or hdr.codec for HDR input), with ffprobe names added."""
@@ -2696,14 +2828,148 @@ class MediaProcessor(FileOpsMixin):
     analyzer_recommendations = analyzer_recommendations or AnalyzerRecommendations()
     vcodecs = self._reorder_codec_pool(vcodecs, analyzer_recommendations.codec_order)
     self.log.debug("Pool of video codecs is %s." % (vcodecs))
+    plan = self._video_copy_gates(inputfile, info, hdrInput, vcodecs, analyzer_recommendations, vdebug)
+
+    vfieldorder = info.video.field_order
+
+    plan = self._video_rate_targets(info, vcodecs, plan)
+    plan = self._video_hdr_overlay(hdrInput, vcodecs, plan)
+    plan = self._video_pix_fmt(info, pix_fmts, hdrInput, vcodecs, plan)
+    plan = self._video_analyzer_fps_dv(info, vcodecs, analyzer_recommendations, plan)
+
+    vframedata = self.normalizeFramedata(info.video.framedata, hdrInput) if self.settings.dynamic_params else None
+    if plan.vpix_fmt and vframedata and "pix_fmt" in vframedata and vframedata["pix_fmt"] != plan.vpix_fmt:
+      self.log.debug("Pix_fmt is changing, will not preserve framedata")
+      vframedata = None
+      # range_filter = "scale=in_range=full:out_range=limited"
+      # vfilter = vfilter + "," + range_filter if vfilter else range_filter
+
+    # SDR-in -> SDR-out: hdrOutput resolution below already requires
+    # hdrInput, and _resolve_hdr_color_tags only emits HDR colour
+    # signalling when hdrOutput is True, so an SDR source can never be
+    # mislabelled as HDR regardless of bit-depth. Preserve the source
+    # bit-depth and Main10/High10 profile so 10-bit SDR releases
+    # (common for x265 SDR content) stay 10-bit through the encode
+    # and avoid the banding caused by an unnecessary 10->8 downsample.
+    hdrOutput = self.isHDROutput(plan.vpix_fmt, plan.bit_depth) and hdrInput
+    if plan.dv_p5_copy:
+      # The copied stream is the source's, not the abandoned re-encode's: keep
+      # its HDR SEI (mastering display / content light) and HDR stream title.
+      hdrOutput = hdrInput
+
+    vcolor_primaries, vcolor_transfer, vcolor_space = _resolve_hdr_color_tags(hdrInput, hdrOutput, self.settings.hdr)
+
+    # filter_units NAL types are codec-specific: SEI is type 6 in H.264 but
+    # 39/40 (prefix/suffix SEI) in HEVC, where type 6 is RADL_R — removing
+    # it would delete real pictures. Pick SEI types for the codec that
+    # actually lands in the output bitstream (source codec when copying).
+    vbsf = self._video_bsf(info.video, info.video.codec if plan.vcodec == "copy" else plan.vcodec, strip_hdr_sei=hdrInput and not hdrOutput)
+    if plan.vcodec == "copy":
+      vbsf = self._copy_video_bsf(info.video, self.settings.output_format, vbsf)
+
+    dv_strip_logged = self._log_dolby_vision_strip(info.video, info.video.codec if plan.vcodec == "copy" else plan.vcodec)
+    if not dv_strip_logged and plan.vcodec != "copy" and self.isDolbyVision(info.video.framedata):
+      self.log.warning(
+        "Source has Dolby Vision metadata but the video stream is being re-encoded with %s; the Dolby Vision RPU will be dropped and the output will play as the HDR10/SDR base layer [dolby-vision]."
+        % plan.vcodec
+      )
+
+    self.log.debug("Video codec: %s." % plan.vcodec)
+    self.log.debug("Video bitrate: %s." % plan.vbitrate)
+    self.log.debug("Video maxrate: %s." % plan.vmaxrate)
+    self.log.debug("Video bufsize: %s." % plan.vbufsize)
+    self.log.debug("Video level: %s." % plan.vlevel)
+    self.log.debug("Video profile: %s." % plan.vprofile)
+    self.log.debug("Video preset: %s." % plan.vpreset)
+    self.log.debug("Video pix_fmt: %s." % plan.vpix_fmt)
+    self.log.debug("Video field order: %s." % vfieldorder)
+    self.log.debug("Video width: %s." % plan.vwidth)
+    self.log.debug("Video debug %s." % plan.vdebug)
+    self.log.debug("Video framedata: %s." % vframedata)
+    self.log.debug("Video filter: %s." % plan.vfilter)
+    self.log.debug("Video bit depth: %d." % plan.bit_depth)
+    self.log.debug("Video bsf: %s." % vbsf)
+    self.log.debug("Video codec parameters %s." % plan.vparams)
+
+    # Reconcile the encoder profile with the final output bit-depth before
+    # capping frames (so the cap sees the corrected profile). The output
+    # depth follows the chosen pix_fmt, falling back to the source depth when
+    # pix_fmt is unset (the surface format then tracks the source). This
+    # repairs the main10-on-8-bit mismatch that otherwise aborts hevc_qsv /
+    # hevc_vaapi at init with encoder_init_failed.
+    final_output_bit_depth = pix_fmts.get(plan.vpix_fmt, 0) or plan.source_bit_depth
+    plan = plan._replace(vprofile=self._reconcile_profile_to_bit_depth(plan.vcodec, plan.vprofile, final_output_bit_depth))
+
+    # Cap b-frames / ref-frames to profile limits so HEVC main / H.264 baseline
+    # don't crash the encoder with "too many reference frames" or "B-frames not
+    # allowed". Adaptive pre-flight per the golden rule: degrade settings
+    # rather than fail.
+    vb_frames, vref_frames = self._cap_frames_to_profile(plan.vcodec, plan.vprofile, plan.vb_frames, plan.vref_frames)
+    plan = plan._replace(vb_frames=vb_frames, vref_frames=vref_frames)
+
+    plan = self._video_same_family_clamp(info, plan)
+
+    plan = self._video_rate_control(info, plan)
+
+    vmaxrate, vbufsize = self._clamp_vbv_to_level(plan.vcodec, plan.vlevel, plan.vbitrate, plan.vmaxrate, plan.vbufsize)
+    plan = plan._replace(vmaxrate=vmaxrate, vbufsize=vbufsize)
+
+    self.log.info("Creating %s video stream from source stream %d." % (plan.vcodec, info.video.index))
+
+    video_settings = {
+      "codec": plan.vcodec,
+      "map": info.video.index,
+      "bitrate": plan.vbitrate,
+      "maxrate": plan.vmaxrate,
+      "bufsize": plan.vbufsize,
+      "level": plan.vlevel,
+      "profile": plan.vprofile,
+      "preset": plan.vpreset,
+      "pix_fmt": plan.vpix_fmt,
+      "field_order": vfieldorder,
+      "width": plan.vwidth,
+      "height": plan.vheight,
+      "filter": plan.vfilter,
+      "params": plan.vparams,
+      "framedata": vframedata,
+      "bsf": vbsf,
+      "debug": plan.vdebug,
+      "look_ahead_depth": plan.vlook_ahead_depth,
+      "b_frames": plan.vb_frames,
+      "ref_frames": plan.vref_frames,
+      "color_primaries": vcolor_primaries,
+      "color_transfer": vcolor_transfer,
+      "color_space": vcolor_space,
+    }
+    if plan.vfps:
+      video_settings["fps"] = plan.vfps
+    if plan.dims_override:
+      # The override dims ARE the corrected geometry (e.g. undoing a hybrid
+      # 1920x1088 stretch): scale exactly to them. The default pad mode
+      # would emit pad=W:H smaller than the scaled picture and abort.
+      video_settings["mode"] = "stretch"
+    if plan.vglobal_quality and plan.vglobal_quality > 0:
+      if plan.vbitrate:
+        self.log.debug("global_quality=%d configured but bitrate target is set; ICQ will be ignored in favor of VBR." % plan.vglobal_quality)
+      else:
+        video_settings["global_quality"] = plan.vglobal_quality
+    video_settings["title"] = self.videoStreamTitle(info.video, video_settings, hdr=hdrOutput, tagdata=tagdata)
+
+    return video_settings, vcodecs, plan.vcodec, hdrOutput
+
+  def _video_copy_gates(self, inputfile, info, hdrInput, vcodecs, analyzer_recommendations, vdebug):
+    """Decide whether the source video stream can be copied.
+
+    Applies the custom/force-reencode/bitrate/width/dims/level/profile gates and
+    returns the resulting codec and debug tag plus the sizing inputs they set.
+    """
     vcodec = "copy" if info.video.codec in vcodecs else vcodecs[0]
 
     # Custom
     try:
       if blockVideoCopy and blockVideoCopy(self, info.video, inputfile):
         self.log.info("Custom video stream copy check is preventing copying the stream.")
-        vdebug = vdebug + ".custom"
-        vcodec = vcodecs[0]
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".custom")
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -2715,8 +2981,7 @@ class MediaProcessor(FileOpsMixin):
     # codec-parameters like -g, so honour the request by re-encoding.
     if self.settings.force_reencode and vcodec == "copy":
       self.log.info("Force-reencode is enabled; video stream will be re-encoded rather than copied [force-reencode].")
-      vdebug = vdebug + ".force-reencode"
-      vcodec = vcodecs[0]
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".force-reencode")
 
     vbitrate_estimate = self.estimateVideoBitrate(info)
     vbitrate_ratio = self.settings.vbitrateratio.get(info.video.codec, self.settings.vbitrateratio.get("*", 1.0))
@@ -2743,15 +3008,13 @@ class MediaProcessor(FileOpsMixin):
       self.log.debug("Using video bitrate ratio of %f, which results in %f changing to %f." % (vbitrate_ratio, vbitrate_estimate, vbitrate))
     if effective_vmaxbitrate and vbitrate and vbitrate > effective_vmaxbitrate:
       self.log.debug("Overriding video bitrate. Codec cannot be copied because video bitrate is too high [video-max-bitrate].")
-      vdebug = vdebug + ".max-bitrate"
-      vcodec = vcodecs[0]
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".max-bitrate")
       vbitrate = effective_vmaxbitrate
 
     vwidth = None
     if self.settings.vwidth and self.settings.vwidth < info.video.video_width:
       self.log.debug("Video width is over the max width, it will be downsampled. Video stream can no longer be copied [video-max-width].")
-      vdebug = vdebug + ".max-width"
-      vcodec = vcodecs[0]
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".max-width")
       vwidth = self.settings.vwidth
 
     # Runtime-only explicit output dimensions (manual.py --repair-hybrid
@@ -2762,16 +3025,13 @@ class MediaProcessor(FileOpsMixin):
     dims_override = getattr(self.settings, "video_dims_override", None)
     if dims_override:
       vwidth, vheight = int(dims_override[0]), int(dims_override[1])
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".dims-override"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".dims-override", only_if_copy=True)
       self.log.info("Explicit output dimensions %dx%d requested; video stream will be re-encoded with a corrective scale [video-dims-override]." % (vwidth, vheight))
 
     vlevel = self.settings.video_level
     if self.settings.video_level and info.video.video_level and (info.video.video_level > self.settings.video_level):
       self.log.debug("Video level %0.1f. Codec cannot be copied because video level is too high [video-max-level]." % (info.video.video_level))
-      vdebug = vdebug + ".max-level"
-      vcodec = vcodecs[0]
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".max-level")
 
     vprofile = None
     if hdrInput and len(self.settings.hdr.get("profile")) > 0:
@@ -2780,8 +3040,7 @@ class MediaProcessor(FileOpsMixin):
       else:
         vprofile = self.settings.hdr.get("profile")[0]
         self.log.debug("Overriding video profile. Codec cannot be copied because profile is not approved [hdr-profile].")
-        vdebug = vdebug + ".hdr-profile-fmt"
-        vcodec = vcodecs[0]
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".hdr-profile-fmt")
     else:
       if len(self.settings.vprofile) > 0:
         target_family = self._codec_family(info.video.codec if vcodec == "copy" else vcodec)
@@ -2794,12 +3053,34 @@ class MediaProcessor(FileOpsMixin):
           vprofile = self._first_listed_profile(target_family)
         else:
           self.log.debug("Video profile is not supported. Video stream can no longer be copied [video-profile].")
-          vdebug = vdebug + ".profile"
-          vcodec = vcodecs[0]
+          vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".profile")
           vprofile = self._first_listed_profile(self._codec_family(vcodec))
+    return _VideoPlan(
+      vcodec=vcodec,
+      vdebug=vdebug,
+      vbitrate_estimate=vbitrate_estimate,
+      vbitrate_unknown=vbitrate_unknown,
+      vbitrate=vbitrate,
+      analyzer_max_bitrate=analyzer_max_bitrate,
+      effective_vmaxbitrate=effective_vmaxbitrate,
+      vwidth=vwidth,
+      vheight=vheight,
+      dims_override=dims_override,
+      vlevel=vlevel,
+      vprofile=vprofile,
+    )
 
-    vfieldorder = info.video.field_order
-
+  def _video_rate_targets(self, info, vcodecs, plan):
+    """Pick bitrate/maxrate/bufsize from the CRF profile ladder, max-bitrate and analyzer ceiling."""
+    vcodec, vdebug, vbitrate, vbitrate_estimate, vbitrate_unknown, effective_vmaxbitrate, analyzer_max_bitrate = (
+      plan.vcodec,
+      plan.vdebug,
+      plan.vbitrate,
+      plan.vbitrate_estimate,
+      plan.vbitrate_unknown,
+      plan.effective_vmaxbitrate,
+      plan.analyzer_max_bitrate,
+    )
     vmaxrate = None
     vbufsize = None
     src_height = info.video.video_height
@@ -2813,8 +3094,7 @@ class MediaProcessor(FileOpsMixin):
       vbitrate = profile_match["target"]
       vmaxrate = "%dk" % profile_match["maxrate"]
       vbufsize = "%dk" % (profile_match["maxrate"] * 2)
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".crf-profile"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".crf-profile")
       self.log.debug("Bitrate profile matched at source %dkbps: target=%dkbps maxrate=%s bufsize=%s [crf-profiles]." % (vbitrate_estimate, vbitrate, vmaxrate, vbufsize))
     elif effective_vmaxbitrate > 0:
       # When the cap forced the re-encode, max-bitrate is the average target;
@@ -2834,7 +3114,11 @@ class MediaProcessor(FileOpsMixin):
       elif analyzer_max_bitrate > 0:
         vmaxrate = "%dk" % analyzer_max_bitrate
         vbufsize = "%dk" % (analyzer_max_bitrate * 2)
+    return plan._replace(vcodec=vcodec, vdebug=vdebug, vbitrate=vbitrate, vmaxrate=vmaxrate, vbufsize=vbufsize, profile_match=profile_match)
 
+  def _video_hdr_overlay(self, hdrInput, vcodecs, plan):
+    """Overlay HDR-specific filter/preset/params/scalars onto the video settings."""
+    vcodec, vdebug = plan.vcodec, plan.vdebug
     # HDR settings overlay onto video settings: for each scalar field the
     # `hdr.<field>` value wins only when the operator has explicitly set
     # it (i.e. it differs from the schema's "unset" sentinel). Otherwise
@@ -2846,13 +3130,11 @@ class MediaProcessor(FileOpsMixin):
       vfilter = self.settings.hdr.get("filter")
     if hdrInput and self.settings.hdr.get("filter") and self.settings.hdr.get("forcefilter"):
       self.log.debug("Video HDR force filter is enabled. Video stream can no longer be copied [hdr-force-filter].")
-      vdebug = vdebug + ".hdr-force-filter"
-      vcodec = vcodecs[0]
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".hdr-force-filter")
     elif not hdrInput and vfilter and self.settings.vforcefilter:
       self.log.debug("Video force filter is enabled. Video stream can no longer be copied [video-force-filter].")
       vfilter = self.settings.vfilter
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".force-filter"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".force-filter")
 
     vpreset = self.settings.preset or None
     if hdrInput and self.settings.hdr.get("preset"):
@@ -2876,7 +3158,21 @@ class MediaProcessor(FileOpsMixin):
     vb_frames = hdr_b_frames if (hdrInput and hdr_b_frames >= 0) else self.settings.b_frames
     hdr_ref_frames = self.settings.hdr.get("ref_frames", -1)
     vref_frames = hdr_ref_frames if (hdrInput and hdr_ref_frames >= 0) else self.settings.ref_frames
+    return plan._replace(
+      vcodec=vcodec,
+      vdebug=vdebug,
+      vfilter=vfilter,
+      vpreset=vpreset,
+      vparams=vparams,
+      vlook_ahead_depth=vlook_ahead_depth,
+      vglobal_quality=vglobal_quality,
+      vb_frames=vb_frames,
+      vref_frames=vref_frames,
+    )
 
+  def _video_pix_fmt(self, info, pix_fmts, hdrInput, vcodecs, plan):
+    """Resolve the output pix_fmt and keep it compatible with the encoder's bit depth."""
+    vcodec, vdebug = plan.vcodec, plan.vdebug
     vpix_fmt = None
     if hdrInput and len(self.settings.hdr.get("pix_fmt")) > 0:
       if info.video.pix_fmt in self.settings.hdr.get("pix_fmt"):
@@ -2884,16 +3180,14 @@ class MediaProcessor(FileOpsMixin):
       else:
         vpix_fmt = self.settings.hdr.get("pix_fmt")[0]
         self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [hdr-pix-fmt].")
-        vdebug = vdebug + ".hdr-pix_fmt"
-        vcodec = vcodecs[0]
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".hdr-pix_fmt")
     elif not hdrInput and len(self.settings.pix_fmt):
       if info.video.pix_fmt in self.settings.pix_fmt:
         vpix_fmt = info.video.pix_fmt if self.settings.keep_source_pix_fmt else self.settings.pix_fmt[0]
       else:
         vpix_fmt = self.settings.pix_fmt[0]
         self.log.debug("Overriding video pix_fmt. Codec cannot be copied because pix_fmt is not approved [pix-fmt].")
-        vdebug = vdebug + ".pix_fmt"
-        vcodec = vcodecs[0]
+        vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".pix_fmt")
 
     # Bit depth pix-fmt safety check
     source_bit_depth = pix_fmts.get(info.video.pix_fmt, 0)
@@ -2914,16 +3208,17 @@ class MediaProcessor(FileOpsMixin):
           self.log.info("Pix-fmt adjusted to %s in order to maintain compatible bit-depth <=%d." % (vpix_fmt, vencoder.max_depth))
         else:
           self.log.debug("No viable pix-fmt option found for bit-depth %d, leave as %s." % (vencoder.max_depth, vpix_fmt))
+    return plan._replace(vcodec=vcodec, vdebug=vdebug, vpix_fmt=vpix_fmt, source_bit_depth=source_bit_depth, bit_depth=bit_depth)
 
+  def _video_analyzer_fps_dv(self, info, vcodecs, analyzer_recommendations, plan):
+    """Apply analyzer recommendations, the frame-rate cap and the Dolby Vision profile 5 copy rule."""
+    vcodec, vdebug, vfilter, vpreset = plan.vcodec, plan.vdebug, plan.vfilter, plan.vpreset
     if analyzer_recommendations.force_reencode and vcodec == "copy":
-      vcodec = vcodecs[0]
-      vdebug = vdebug + ".analyzer-force-reencode"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".analyzer-force-reencode")
 
     if analyzer_recommendations.filters:
       vfilter = self._merge_video_filters(vfilter, analyzer_recommendations.filters)
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".analyzer-filter"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".analyzer-filter", only_if_copy=True)
 
     if analyzer_recommendations.preset and vcodec != "copy":
       vpreset = analyzer_recommendations.preset
@@ -2936,9 +3231,7 @@ class MediaProcessor(FileOpsMixin):
     max_fps = self.settings.video_max_fps
     if max_fps and info.video.fps and info.video.fps > max_fps * 1.002:
       vfps = self._capped_fps(info.video.fps, max_fps)
-      if vcodec == "copy":
-        vcodec = vcodecs[0]
-      vdebug = vdebug + ".max-fps"
+      vcodec, vdebug = self._force_reencode(vcodec, vcodecs[0], vdebug, ".max-fps", only_if_copy=True)
       self.log.info("Source frame rate %.3f fps exceeds max-fps %s; re-encoding at %.3f fps [video-max-fps]." % (info.video.fps, max_fps, vfps))
 
     # Dolby Vision profile 5 has no HDR10/SDR base layer: the picture is
@@ -2955,76 +3248,11 @@ class MediaProcessor(FileOpsMixin):
       vfilter = None
       vfps = None
       vdebug = vdebug + ".dv-p5-copy"
+    return plan._replace(vcodec=vcodec, vdebug=vdebug, vfilter=vfilter, vpreset=vpreset, vfps=vfps, dv_p5_copy=dv_p5_copy)
 
-    vframedata = self.normalizeFramedata(info.video.framedata, hdrInput) if self.settings.dynamic_params else None
-    if vpix_fmt and vframedata and "pix_fmt" in vframedata and vframedata["pix_fmt"] != vpix_fmt:
-      self.log.debug("Pix_fmt is changing, will not preserve framedata")
-      vframedata = None
-      # range_filter = "scale=in_range=full:out_range=limited"
-      # vfilter = vfilter + "," + range_filter if vfilter else range_filter
-
-    # SDR-in -> SDR-out: hdrOutput resolution below already requires
-    # hdrInput, and _resolve_hdr_color_tags only emits HDR colour
-    # signalling when hdrOutput is True, so an SDR source can never be
-    # mislabelled as HDR regardless of bit-depth. Preserve the source
-    # bit-depth and Main10/High10 profile so 10-bit SDR releases
-    # (common for x265 SDR content) stay 10-bit through the encode
-    # and avoid the banding caused by an unnecessary 10->8 downsample.
-    hdrOutput = self.isHDROutput(vpix_fmt, bit_depth) and hdrInput
-    if dv_p5_copy:
-      # The copied stream is the source's, not the abandoned re-encode's: keep
-      # its HDR SEI (mastering display / content light) and HDR stream title.
-      hdrOutput = hdrInput
-
-    vcolor_primaries, vcolor_transfer, vcolor_space = _resolve_hdr_color_tags(hdrInput, hdrOutput, self.settings.hdr)
-
-    # filter_units NAL types are codec-specific: SEI is type 6 in H.264 but
-    # 39/40 (prefix/suffix SEI) in HEVC, where type 6 is RADL_R — removing
-    # it would delete real pictures. Pick SEI types for the codec that
-    # actually lands in the output bitstream (source codec when copying).
-    vbsf = self._video_bsf(info.video, info.video.codec if vcodec == "copy" else vcodec, strip_hdr_sei=hdrInput and not hdrOutput)
-    if vcodec == "copy":
-      vbsf = self._copy_video_bsf(info.video, self.settings.output_format, vbsf)
-
-    dv_strip_logged = self._log_dolby_vision_strip(info.video, info.video.codec if vcodec == "copy" else vcodec)
-    if not dv_strip_logged and vcodec != "copy" and self.isDolbyVision(info.video.framedata):
-      self.log.warning(
-        "Source has Dolby Vision metadata but the video stream is being re-encoded with %s; the Dolby Vision RPU will be dropped and the output will play as the HDR10/SDR base layer [dolby-vision]."
-        % vcodec
-      )
-
-    self.log.debug("Video codec: %s." % vcodec)
-    self.log.debug("Video bitrate: %s." % vbitrate)
-    self.log.debug("Video maxrate: %s." % vmaxrate)
-    self.log.debug("Video bufsize: %s." % vbufsize)
-    self.log.debug("Video level: %s." % vlevel)
-    self.log.debug("Video profile: %s." % vprofile)
-    self.log.debug("Video preset: %s." % vpreset)
-    self.log.debug("Video pix_fmt: %s." % vpix_fmt)
-    self.log.debug("Video field order: %s." % vfieldorder)
-    self.log.debug("Video width: %s." % vwidth)
-    self.log.debug("Video debug %s." % vdebug)
-    self.log.debug("Video framedata: %s." % vframedata)
-    self.log.debug("Video filter: %s." % vfilter)
-    self.log.debug("Video bit depth: %d." % bit_depth)
-    self.log.debug("Video bsf: %s." % vbsf)
-    self.log.debug("Video codec parameters %s." % vparams)
-
-    # Reconcile the encoder profile with the final output bit-depth before
-    # capping frames (so the cap sees the corrected profile). The output
-    # depth follows the chosen pix_fmt, falling back to the source depth when
-    # pix_fmt is unset (the surface format then tracks the source). This
-    # repairs the main10-on-8-bit mismatch that otherwise aborts hevc_qsv /
-    # hevc_vaapi at init with encoder_init_failed.
-    final_output_bit_depth = pix_fmts.get(vpix_fmt, 0) or source_bit_depth
-    vprofile = self._reconcile_profile_to_bit_depth(vcodec, vprofile, final_output_bit_depth)
-
-    # Cap b-frames / ref-frames to profile limits so HEVC main / H.264 baseline
-    # don't crash the encoder with "too many reference frames" or "B-frames not
-    # allowed". Adaptive pre-flight per the golden rule: degrade settings
-    # rather than fail.
-    vb_frames, vref_frames = self._cap_frames_to_profile(vcodec, vprofile, vb_frames, vref_frames)
-
+  def _video_same_family_clamp(self, info, plan):
+    """Cap a same-family re-encode's bitrate at the source estimate."""
+    vcodec, vbitrate, vbitrate_estimate, vmaxrate, vbufsize = plan.vcodec, plan.vbitrate, plan.vbitrate_estimate, plan.vmaxrate, plan.vbufsize
     # Same-family re-encode (e.g. hevc -> hevc_qsv) at a bitrate above the
     # source's effective bitrate just bloats the output without quality gain
     # (hevc -> hevc_qsv outputs came out 9-14% larger), so cap the target at
@@ -3047,7 +3275,24 @@ class MediaProcessor(FileOpsMixin):
                 vbufsize = "%dk" % int(soft_cap * 3.0)
             except ValueError:
               pass
+    return plan._replace(vbitrate=vbitrate, vmaxrate=vmaxrate, vbufsize=vbufsize)
 
+  def _video_rate_control(self, info, plan):
+    """Choose ICQ vs VBR rate control, the unknown-bitrate fallback and the minimum-bitrate floor."""
+    vcodec, vdebug, vbitrate, vmaxrate, vbufsize, vbitrate_unknown, vglobal_quality, vwidth, vheight, effective_vmaxbitrate, profile_match, analyzer_max_bitrate = (
+      plan.vcodec,
+      plan.vdebug,
+      plan.vbitrate,
+      plan.vmaxrate,
+      plan.vbufsize,
+      plan.vbitrate_unknown,
+      plan.vglobal_quality,
+      plan.vwidth,
+      plan.vheight,
+      plan.effective_vmaxbitrate,
+      plan.profile_match,
+      plan.analyzer_max_bitrate,
+    )
     # Rate-control selection for forced re-encodes. When the re-encode was
     # not requested for bitrate reasons (profile/pix-fmt/filter/custom/
     # force-reencode), a ratio-derived VBR target just re-inflicts the
@@ -3101,51 +3346,7 @@ class MediaProcessor(FileOpsMixin):
             vbufsize = "%dk" % int(vbitrate * 2)
         except ValueError:
           pass
-
-    vmaxrate, vbufsize = self._clamp_vbv_to_level(vcodec, vlevel, vbitrate, vmaxrate, vbufsize)
-
-    self.log.info("Creating %s video stream from source stream %d." % (vcodec, info.video.index))
-
-    video_settings = {
-      "codec": vcodec,
-      "map": info.video.index,
-      "bitrate": vbitrate,
-      "maxrate": vmaxrate,
-      "bufsize": vbufsize,
-      "level": vlevel,
-      "profile": vprofile,
-      "preset": vpreset,
-      "pix_fmt": vpix_fmt,
-      "field_order": vfieldorder,
-      "width": vwidth,
-      "height": vheight,
-      "filter": vfilter,
-      "params": vparams,
-      "framedata": vframedata,
-      "bsf": vbsf,
-      "debug": vdebug,
-      "look_ahead_depth": vlook_ahead_depth,
-      "b_frames": vb_frames,
-      "ref_frames": vref_frames,
-      "color_primaries": vcolor_primaries,
-      "color_transfer": vcolor_transfer,
-      "color_space": vcolor_space,
-    }
-    if vfps:
-      video_settings["fps"] = vfps
-    if dims_override:
-      # The override dims ARE the corrected geometry (e.g. undoing a hybrid
-      # 1920x1088 stretch): scale exactly to them. The default pad mode
-      # would emit pad=W:H smaller than the scaled picture and abort.
-      video_settings["mode"] = "stretch"
-    if vglobal_quality and vglobal_quality > 0:
-      if vbitrate:
-        self.log.debug("global_quality=%d configured but bitrate target is set; ICQ will be ignored in favor of VBR." % vglobal_quality)
-      else:
-        video_settings["global_quality"] = vglobal_quality
-    video_settings["title"] = self.videoStreamTitle(info.video, video_settings, hdr=hdrOutput, tagdata=tagdata)
-
-    return video_settings, vcodecs, vcodec, hdrOutput
+    return plan._replace(vbitrate=vbitrate, vmaxrate=vmaxrate, vbufsize=vbufsize, vdebug=vdebug)
 
   def _process_audio_stream(self, a, inputfile, info, awl, allowua, blocked_audio_languages, blocked_audio_dispositions, audio_settings, tagdata, acodecs=None, ua_codecs=None):
     """
@@ -3163,11 +3364,52 @@ class MediaProcessor(FileOpsMixin):
       acodecs = self.settings.acodec
     if ua_codecs is None:
       ua_codecs = self.settings.ua
+    if not self._audio_stream_allowed(a, inputfile, info, awl, blocked_audio_languages, blocked_audio_dispositions, tagdata):
+      return allowua
+
+    ua, uadata = self._audio_universal_data(a, inputfile, info, allowua, ua_codecs, tagdata)
+
+    plan = self._audio_codec_selection(a, inputfile, ua, acodecs, ua_codecs)
+    plan = self._audio_bitrate_limits(a, plan, acodecs)
+    plan = self._audio_atmos_policy(a, plan)
+
+    self.log.debug("Audio codec: %s." % plan.acodec)
+    self.log.debug("Channels: %s." % plan.audio_channels)
+    self.log.debug("Bitrate: %s." % plan.abitrate)
+    self.log.debug("VBR: %s." % plan.avbr)
+    self.log.debug("Audio Profile: %s." % plan.aprofile)
+    self.log.debug("Language: %s." % a.metadata["language"])
+    self.log.debug("Filter: %s." % plan.afilter)
+    self.log.debug("Disposition: %s." % plan.adisposition)
+    self.log.debug("Debug: %s." % plan.adebug)
+
+    # If the ua_first_only option is enabled, disable the ua option after the first audio stream is processed
+    if ua and self.settings.ua_first_only:
+      self.log.debug("Not creating any additional universal audio streams [universal-audio-first-stream-only].")
+      allowua = False
+
+    # Downmix 7.1 → 5.1 when the target encoder can't handle >6 channels
+    # (native ac3/eac3/dca). A no-op for copy and higher-capacity encoders.
+    plan = plan._replace(audio_channels=self._cap_audio_channels(plan.acodec, plan.audio_channels))
+
+    absf = "aac_adtstoasc" if plan.acodec == "copy" and a.codec == "aac" and self.settings.aac_adtstoasc else None
+
+    # Auto-resample for encoders with a native max sample rate. libfdk_aac
+    # and the AAC encoders top out at 48 kHz; opus is 48 kHz native. If
+    # source is higher (96 kHz / 192 kHz studio captures) the encoder
+    # refuses to initialise. Force a downsample so the transcode succeeds.
+    plan = plan._replace(absf=absf, asample=self._cap_audio_samplerate(plan.acodec, a.audio_samplerate, plan.asample))
+    self._append_audio_settings(a, tagdata, audio_settings, blocked_audio_languages, uadata, plan)
+
+    return allowua
+
+  def _audio_stream_allowed(self, a, inputfile, info, awl, blocked_audio_languages, blocked_audio_dispositions, tagdata):
+    """Return False when the custom skip hook or the language/disposition filters reject stream *a*."""
     # Custom skip
     try:
       if skipStream and skipStream(self, a, info, inputfile, tagdata):
         self.log.info("Audio stream %s will be skipped, custom skipStream function returned True." % (a.index))
-        return allowua
+        return False
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -3177,10 +3419,13 @@ class MediaProcessor(FileOpsMixin):
       self.log.debug("Audio stream %s is flagged as default, forcing inclusion [Audio.force-default]." % (a.index))
     else:
       if not self.validLanguage(a.metadata["language"], awl, blocked_audio_languages):
-        return allowua
+        return False
       if not self.validDisposition(a, self.settings.ignored_audio_dispositions, self.settings.unique_audio_dispositions, a.metadata["language"], blocked_audio_dispositions):
-        return allowua
+        return False
+    return True
 
+  def _audio_universal_data(self, a, inputfile, info, allowua, ua_codecs, tagdata):
+    """Decide whether a universal-audio stream applies and build its settings (``None`` when not needed)."""
     try:
       ua = allowua and not (skipUA and skipUA(self, a, info, inputfile, tagdata))
     except KeyboardInterrupt:
@@ -3230,13 +3475,15 @@ class MediaProcessor(FileOpsMixin):
         "debug": "universal-audio",
       }
       uadata["title"] = self.audioStreamTitle(a, uadata, tagdata=tagdata)
+    return ua, uadata
 
+  def _audio_codec_selection(self, a, inputfile, ua, acodecs, ua_codecs):
+    """Pick codec, channels, bitrate, filter and sample rate for the main audio stream."""
     adebug = "audio"
     # If the universal audio option is enabled and the source audio channel is only stereo, the additional universal stream will be skipped and a single channel will be made regardless of codec preference to avoid multiple stereo channels
     afilter = None
     asample = None
     avbr = None
-    adisposition = a.dispostr
     aprofile = None
     if ua and a.audio_channels <= 2:
       self.log.debug("Overriding default channel settings because universal audio is enabled but the source is stereo [universal-audio].")
@@ -3321,7 +3568,11 @@ class MediaProcessor(FileOpsMixin):
         asample = self.settings.audio_samplerates[0]
         acodec = acodecs[0]
         adebug = adebug + ".audio-sample-rates"
+    return _AudioPlan(acodec=acodec, audio_channels=audio_channels, abitrate=abitrate, avbr=avbr, aprofile=aprofile, adebug=adebug, afilter=afilter, asample=asample, adisposition=a.dispostr)
 
+  def _audio_bitrate_limits(self, a, plan, acodecs):
+    """Apply the source-derived bitrate, max-bitrate override and same-codec clamp."""
+    acodec, abitrate, audio_channels = plan.acodec, plan.abitrate, plan.audio_channels
     # Bitrate calculations/overrides
     if self.settings.abitrate == 0:
       self.log.debug("Attempting to set bitrate based on source stream bitrate.")
@@ -3344,7 +3595,11 @@ class MediaProcessor(FileOpsMixin):
       if source_kbps > 0 and abitrate > source_kbps:
         self.log.warning("Output audio bitrate %dk exceeds source bitrate %dk for same-codec %s re-encode; clamping to source [audio-same-codec-bitrate-clamp]." % (abitrate, source_kbps, acodec))
         abitrate = source_kbps
+    return plan._replace(abitrate=abitrate, acodec=acodec)
 
+  def _audio_atmos_policy(self, a, plan):
+    """Force copy (or an extra copy for MP4) for Atmos streams."""
+    acodec = plan.acodec
     # Force copy if Atmos. TrueHD in MP4 is unplayable on most clients (Plex
     # transcodes it), so in MP4 output a TrueHD Atmos stream keeps its
     # converted stream first and the TrueHD Atmos is copied alongside it.
@@ -3356,34 +3611,23 @@ class MediaProcessor(FileOpsMixin):
       else:
         self.log.debug("Source audio stream contains Atmos data, forcing codec copy to preserve [audio-atmos-force-copy].")
         acodec = "copy"
+    return plan._replace(acodec=acodec, atmos_extra_copy=atmos_extra_copy)
 
-    self.log.debug("Audio codec: %s." % acodec)
-    self.log.debug("Channels: %s." % audio_channels)
-    self.log.debug("Bitrate: %s." % abitrate)
-    self.log.debug("VBR: %s." % avbr)
-    self.log.debug("Audio Profile: %s." % aprofile)
-    self.log.debug("Language: %s." % a.metadata["language"])
-    self.log.debug("Filter: %s." % afilter)
-    self.log.debug("Disposition: %s." % adisposition)
-    self.log.debug("Debug: %s." % adebug)
-
-    # If the ua_first_only option is enabled, disable the ua option after the first audio stream is processed
-    if ua and self.settings.ua_first_only:
-      self.log.debug("Not creating any additional universal audio streams [universal-audio-first-stream-only].")
-      allowua = False
-
-    # Downmix 7.1 → 5.1 when the target encoder can't handle >6 channels
-    # (native ac3/eac3/dca). A no-op for copy and higher-capacity encoders.
-    audio_channels = self._cap_audio_channels(acodec, audio_channels)
-
-    absf = "aac_adtstoasc" if acodec == "copy" and a.codec == "aac" and self.settings.aac_adtstoasc else None
-
-    # Auto-resample for encoders with a native max sample rate. libfdk_aac
-    # and the AAC encoders top out at 48 kHz; opus is 48 kHz native. If
-    # source is higher (96 kHz / 192 kHz studio captures) the encoder
-    # refuses to initialise. Force a downsample so the transcode succeeds.
-    asample = self._cap_audio_samplerate(acodec, a.audio_samplerate, asample)
-
+  def _append_audio_settings(self, a, tagdata, audio_settings, blocked_audio_languages, uadata, plan):
+    """Append the converted, universal-audio and copy-original entries for stream *a*."""
+    acodec, audio_channels, abitrate, aprofile, avbr, afilter, asample, adisposition, absf, adebug, atmos_extra_copy = (
+      plan.acodec,
+      plan.audio_channels,
+      plan.abitrate,
+      plan.aprofile,
+      plan.avbr,
+      plan.afilter,
+      plan.asample,
+      plan.adisposition,
+      plan.absf,
+      plan.adebug,
+      plan.atmos_extra_copy,
+    )
     self.log.info("Creating %s audio stream from source stream %d." % (acodec, a.index))
     audio_setting = {
       "map": a.index,
@@ -3432,8 +3676,6 @@ class MediaProcessor(FileOpsMixin):
     if self.settings.audio_first_language_stream and a.metadata["language"] != BaseCodec.UNDEFINED:
       blocked_audio_languages.append(a.metadata["language"])
       self.log.debug("Blocking further %s audio streams to prevent multiple streams of the same language [audio-first-stream-of-language]." % a.metadata["language"])
-
-    return allowua
 
   # Atmos carriers that MP4 can hold but most players cannot decode there
   # (EAC3 Atmos, i.e. JOC, plays fine and is copied as-is).
@@ -3515,6 +3757,31 @@ class MediaProcessor(FileOpsMixin):
       return "mov_text"
     self.log.warning("Skipping image-based subtitle (source codec %s): no mp4-compatible codec in the pool %s [adaptive-subtitle-container]." % (source_codec, pool))
     return None
+
+  # ffprobe names of bitmap subtitle codecs; these are only kept when embed-image-subs is on.
+  _IMAGE_SUBTITLE_CODECS = frozenset({"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub"})
+
+  def _ignored_subtitle_dispositions_except_hi(self):
+    """Return ignored subtitle dispositions without hearing_impaired."""
+    return [x for x in self.settings.ignored_subtitle_dispositions if BaseCodec.DISPO_ALTS.get(x, x) != "hearing_impaired"]
+
+  def _non_hi_subtitle_languages(self, info, extra_streams=()):
+    """Return languages that have a non-SDH subtitle track the output can keep.
+
+    An SDH track is dropped in favour of a plain one only when that plain
+    track exists in the same language; image tracks count only when
+    embed-image-subs keeps them. extra_streams adds external sidecar streams.
+    """
+    ignored = self._ignored_subtitle_dispositions_except_hi()
+    languages = set()
+    for s in list(info.subtitle) + list(extra_streams):
+      if any(BaseCodec.DISPO_ALTS.get(d, d) == "hearing_impaired" for d, on in s.disposition.items() if on):
+        continue
+      if s.codec in self._IMAGE_SUBTITLE_CODECS and not self.settings.embedimgsubs:
+        continue
+      if self.validDisposition(s, ignored):
+        languages.add(s.metadata.get("language"))
+    return languages
 
   def _subtitle_passes_filter(self, stream, swl, blocked_subtitle_languages, blocked_subtitle_dispositions, prefer_non_hi_subs=True):
     """Return True if a subtitle stream passes language and disposition filters.
@@ -3988,7 +4255,8 @@ class MediaProcessor(FileOpsMixin):
     """
     Sort a list of streams or option dicts by the given key sequence.
 
-    Keys are applied in order and may include codec, channels, language,
+    The first key has the highest precedence; later keys only break ties. Keys
+    may include codec, channels, language,
     original-language, bitrate, map, ua, original, and disposition prefixes
     (e.g. 'd.default'). Append '.a' or '.d' to a key to force ascending or
     descending order. Returns the sorted list without modifying the original.
@@ -4023,7 +4291,9 @@ class MediaProcessor(FileOpsMixin):
     }
 
     if len(streams) > 1:
-      for k in keys:
+      # Stable sorts applied last-to-first so the first key has the highest
+      # precedence and later keys only break ties.
+      for k in reversed(keys):
         sort = output[:]
         reverse = False
         if k.endswith(ASCENDING_SUFFIX):
@@ -4217,11 +4487,7 @@ class MediaProcessor(FileOpsMixin):
       else:
         self.log.info("Not replacing existing %s: %s [output-collision-reason]." % (target, reason))
     base, ext = os.path.splitext(target)
-    i = 2
-    candidate = "%s.%d%s" % (base, i, ext)
-    while os.path.exists(candidate):
-      i += 1
-      candidate = "%s.%d%s" % (base, i, ext)
+    candidate = self._first_free_numbered_path(base, ext, exists=os.path.exists)
     self.log.warning(
       "%s already exists and %s; keeping it and restoring the output as %s [output-collision]." % (target, "delete is disabled" if is_input else "is not the input being replaced", candidate),
     )
@@ -4489,20 +4755,74 @@ class MediaProcessor(FileOpsMixin):
     fitting = [r for r in STANDARD_FPS if r <= cap + 1e-6]
     return max(fitting) if fitting else cap
 
+  # FFmpeg 9 removed -vsync and accepts only these named -fps_mode values.
+  _FPS_MODE_VALID = frozenset({"passthrough", "cfr", "vfr", "auto"})
+  # Legacy values and their FFmpeg 9 names. ``drop`` (discard timestamps) has
+  # no equivalent; ``auto`` is the closest mode FFmpeg 9.1 accepts.
+  _FPS_MODE_NAMES = {"0": "passthrough", "1": "cfr", "2": "vfr", "-1": "auto", "drop": "auto"}
+
+  def _split_preopts_fps_mode(self, preopts):
+    """Split ``-vsync``/``-fps_mode`` pairs out of user *preopts*.
+
+    FFmpeg 9.1 has no global ``-vsync`` and ``-fps_mode`` is output-only, so
+    either in front of ``-i`` aborts the run. Returns ``(kept, moved)``; the
+    caller puts *moved* in the output options. Only flags in option position
+    move (see :func:`_fps_mode_flag_indices`)."""
+    pairs = set()
+    for i in _fps_mode_flag_indices(preopts):
+      pairs.update((i, i + 1))
+    kept = [t for i, t in enumerate(preopts) if i not in pairs]
+    moved = [t for i, t in enumerate(preopts) if i in pairs]
+    return kept, moved
+
+  def _user_ffmpeg_opts(self):
+    """Operator ``(preopts, postopts)`` made valid for FFmpeg 9.1.
+
+    fps-mode pairs from preopts move into the output options, ahead of the
+    explicit postopts so an explicit value still wins, then every pair is
+    normalised to a named ``-fps_mode``."""
+    preopts, moved = self._split_preopts_fps_mode(list(self.settings.preopts))
+    if moved:
+      self.log.warning("Moving fps-mode options from preopts to the output options: FFmpeg 9.1 rejects -vsync and -fps_mode before the input [fps-mode-legacy].")
+    return preopts, self._normalize_fps_mode(moved + list(self.settings.postopts))
+
+  def _normalize_fps_mode(self, postopts):
+    """Rewrite ``-vsync`` and invalid ``-fps_mode`` values to a named mode.
+
+    Numeric values map to their names (0 passthrough, 1 cfr, 2 vfr, -1 auto),
+    ``drop`` and unrecognised values become ``auto``, and ``-vsync`` becomes
+    ``-fps_mode``. Warnings name only the resulting mode, never operator text."""
+    out = list(postopts)
+    for i in _fps_mode_flag_indices(out):
+      flag, value = str(out[i]), str(out[i + 1]).strip().lower()
+      new_flag = "-fps_mode" if flag == "-vsync" else flag
+      if value in self._FPS_MODE_VALID:
+        new_value = value
+      elif value == "drop":
+        new_value = "auto"
+        self.log.warning("Rewriting fps mode drop to -fps_mode auto: FFmpeg 9.1 has no timestamp-discard equivalent [fps-mode-legacy].")
+      elif value in self._FPS_MODE_NAMES:
+        new_value = self._FPS_MODE_NAMES[value]
+        self.log.warning("Rewriting a numeric fps mode to -fps_mode %s: FFmpeg 9.1 rejects numeric values [fps-mode-legacy]." % new_value)
+      else:
+        new_value = "auto"
+        self.log.warning("Replacing an unrecognised fps mode with -fps_mode auto: FFmpeg 9.1 accepts only passthrough, cfr, vfr and auto [fps-mode-legacy].")
+      if new_flag != flag and value in self._FPS_MODE_VALID:
+        self.log.warning("Rewriting -vsync %s to -fps_mode %s: FFmpeg 9.1 removed -vsync [fps-mode-legacy]." % (new_value, new_value))
+      if new_flag != flag or value not in self._FPS_MODE_VALID:
+        out[i], out[i + 1] = new_flag, new_value
+    return out
+
   def _drop_non_cfr_fps_mode(self, postopts):
     """Remove ``-fps_mode``/``-vsync`` pairs other than ``cfr`` when a max-fps
     cap emits ``-r:v``: ffmpeg aborts on -r with a non-CFR fps mode."""
-    kept = []
-    i = 0
-    while i < len(postopts):
-      flag = postopts[i]
-      if (flag in ("-vsync", "-fps_mode") or flag.startswith("-fps_mode:")) and i + 1 < len(postopts) and str(postopts[i + 1]).lower() not in ("cfr", "1"):
-        self.log.warning("Dropping %s %s: it contradicts the max-fps cap (-r:v) and ffmpeg would refuse the command [video-max-fps]." % (flag, postopts[i + 1]))
-        i += 2
-        continue
-      kept.append(flag)
-      i += 1
-    return kept
+    drop = set()
+    for i in _fps_mode_flag_indices(postopts):
+      if str(postopts[i + 1]).strip().lower() not in ("cfr", "1"):
+        drop.update((i, i + 1))
+    if drop:
+      self.log.warning("Dropping %d non-cfr fps-mode option(s): they contradict the max-fps cap (-r:v) and ffmpeg would refuse the command [video-max-fps]." % (len(drop) // 2))
+    return [t for i, t in enumerate(postopts) if i not in drop]
 
   @staticmethod
   def isDolbyVisionProfile5(video):
@@ -5090,6 +5410,31 @@ class MediaProcessor(FileOpsMixin):
       blob = getattr(err, "output", "") or ""
       return ladder_stop_reason(rc, blob[-TAIL_BYTES:] if isinstance(blob, str) else blob, outfile=outfile)
 
+    def _attempt(tier: str, run_preopts, run_options, *, clean: bool, stop_check: bool) -> tuple[FFMpegConvertError | None, FfmpegFailureClass | None]:
+      """Run one tier. Returns ``(None, None)`` on success (the ``ok`` event is emitted).
+
+      On failure the attempt is recorded and ``(error, failure_class)`` returned; with
+      *stop_check* a stop reason (signal exit, output-side filesystem error)
+      emits the ``failed`` event and re-raises. *clean* removes a partial
+      output left by the previous tier before running.
+      """
+      if clean and outputfile is not None and os.path.isfile(outputfile):
+        self.removeFile(outputfile)
+      t_start = time.monotonic()
+      try:
+        _run(run_preopts, run_options)
+        records.append(AttemptRecord(tier=tier, failure_class=None, duration_ms=_ms(t_start)))
+        self._emit_attempt_log(records, "ok")
+        return None, None
+      except FFMpegConvertError as err:
+        cls = _classify(err)
+        records.append(AttemptRecord(tier=tier, failure_class=cls, duration_ms=_ms(t_start)))
+        if stop_check and (stop := _stop_reason(err)) is not None:
+          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
+          self._emit_attempt_log(records, "failed")
+          raise
+        return err, cls
+
     hw_err: FFMpegConvertError | None = None
     hw_alt_err: FFMpegConvertError | None = None
     sw_decode_err: FFMpegConvertError | None = None
@@ -5123,49 +5468,29 @@ class MediaProcessor(FileOpsMixin):
         "Decode-side hardware failure (cause=%s); retrying with software decode + hardware encode (drop -hwaccel, keep %s encoder + QSV device) [decode-side-rescue]."
         % (cls.value, (rescue_options.get("video") or {}).get("codec")),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t_rescue = time.monotonic()
-      try:
-        _run(rescue_preopts, rescue_options)
-        records.append(AttemptRecord(tier="sw_decode_hw_encode", failure_class=None, duration_ms=_ms(t_rescue)))
-        self._emit_attempt_log(records, "ok")
-        return True
-      except FFMpegConvertError as err:
-        records.append(AttemptRecord(tier="sw_decode_hw_encode", failure_class=_classify(err), duration_ms=_ms(t_rescue)))
-        return False
+      return _attempt("sw_decode_hw_encode", rescue_preopts, rescue_options, clean=True, stop_check=False)[0] is None
 
     # Tier 1: labelled copy / sw / hw from the options it runs
     first_tier = _first_attempt_tier(preopts, options)
-    t0 = time.monotonic()
-    try:
-      _run(preopts, options)
-      records.append(AttemptRecord(tier=first_tier, failure_class=None, duration_ms=_ms(t0)))
-      self._emit_attempt_log(records, "ok")
+    err, cls = _attempt(first_tier, preopts, options, clean=False, stop_check=True)
+    if err is None:
       return
-    except FFMpegConvertError as err:
-      hw_err = err
-      cls = _classify(err)
-      records.append(AttemptRecord(tier=first_tier, failure_class=cls, duration_ms=_ms(t0)))
-      if (stop := _stop_reason(err)) is not None:
-        self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-        self._emit_attempt_log(records, "failed")
-        raise
-      if policy == FallbackPolicy.HW_ONLY:
-        # Carve-out: a decode-side failure can still be rescued with software
-        # decode + hardware encode without violating "no software encode".
-        if _try_decode_side_rescue(first_tier, cls):
-          return
-        self.log.warning(
-          "Conversion failed with hardware decoder and fallback-policy=hw_only; surfacing original error (cause=%s)." % cls.value,
-        )
-        self._emit_attempt_log(records, "failed")
-        raise
+    hw_err = err
+    if policy == FallbackPolicy.HW_ONLY:
+      # Carve-out: a decode-side failure can still be rescued with software
+      # decode + hardware encode without violating "no software encode".
+      if _try_decode_side_rescue(first_tier, cls):
+        return
+      self.log.warning(
+        "Conversion failed with hardware decoder and fallback-policy=hw_only; surfacing original error (cause=%s)." % cls.value,
+      )
+      self._emit_attempt_log(records, "failed")
+      raise hw_err
 
     # Tier 2 (NEW): hw_alt — VAAPI encoder, QSV decoder preserved (hybrid).
     # Skipped silently when source isn't QSV-encoded, when the helper can't
     # swap, or when the deep-copied options would otherwise be wasted work.
-    cls_hw = records[-1].failure_class
+    cls_hw = cls
     vaapi_overlay = self._resolve_vaapi_overlay(options)
     retry_preopts_alt = _rewrite_qsv_preopts_for_vaapi_encode(preopts)
     retry_options_alt = copy.deepcopy(options)
@@ -5176,33 +5501,21 @@ class MediaProcessor(FileOpsMixin):
         "Conversion failed with hw QSV (cause=%s); retrying with hw_alt (swap encoder %s -> %s, preserve QSV decoder via hwmap bridge). Original error: %s"
         % (cls_hw.value if cls_hw else "unknown", original_codec_alt, retry_options_alt["video"]["codec"], str(hw_err)[:300]),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t_alt = time.monotonic()
-      try:
-        _run(retry_preopts_alt, retry_options_alt)
-        records.append(AttemptRecord(tier="hw_alt", failure_class=None, duration_ms=_ms(t_alt)))
-        self._emit_attempt_log(records, "ok")
+      err, cls = _attempt("hw_alt", retry_preopts_alt, retry_options_alt, clean=True, stop_check=True)
+      if err is None:
         return
-      except FFMpegConvertError as err:
-        hw_alt_err = err
-        cls = _classify(err)
-        records.append(AttemptRecord(tier="hw_alt", failure_class=cls, duration_ms=_ms(t_alt)))
-        if (stop := _stop_reason(err)) is not None:
-          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-          self._emit_attempt_log(records, "failed")
-          raise
-        if policy == FallbackPolicy.HW_ALT:
-          # The VAAPI encoder swap re-used the broken QSV decoder; a decode-side
-          # failure here means software decode (keeping the QSV encoder) is the
-          # only HW-encode path left before surfacing.
-          if _try_decode_side_rescue("hw_alt", cls):
-            return
-          self.log.warning(
-            "hw_alt also failed and fallback-policy=hw_alt; surfacing error (cause=%s)." % cls.value,
-          )
-          self._emit_attempt_log(records, "failed")
-          raise
+      hw_alt_err = err
+      if policy == FallbackPolicy.HW_ALT:
+        # The VAAPI encoder swap re-used the broken QSV decoder; a decode-side
+        # failure here means software decode (keeping the QSV encoder) is the
+        # only HW-encode path left before surfacing.
+        if _try_decode_side_rescue("hw_alt", cls):
+          return
+        self.log.warning(
+          "hw_alt also failed and fallback-policy=hw_alt; surfacing error (cause=%s)." % cls.value,
+        )
+        self._emit_attempt_log(records, "failed")
+        raise hw_alt_err
     else:
       if policy == FallbackPolicy.HW_ALT:
         # No VAAPI tier possible (source wasn't QSV-encoded). Try a decode-side
@@ -5231,28 +5544,16 @@ class MediaProcessor(FileOpsMixin):
       self.log.warning(
         "Conversion failed (cause=%s); retrying with software decode (stripping `-vcodec` from preopts). Last error: %s" % (cls_prev.value if cls_prev else "unknown", str(hw_alt_err or hw_err)[:300]),
       )
-      if outputfile is not None and os.path.isfile(outputfile):
-        self.removeFile(outputfile)
-      t1 = time.monotonic()
-      try:
-        _run(retry_preopts, options)
-        records.append(AttemptRecord(tier="sw_decode", failure_class=None, duration_ms=_ms(t1)))
-        self._emit_attempt_log(records, "ok")
+      err, cls = _attempt("sw_decode", retry_preopts, options, clean=True, stop_check=True)
+      if err is None:
         return
-      except FFMpegConvertError as err:
-        sw_decode_err = err
-        cls = _classify(err)
-        records.append(AttemptRecord(tier="sw_decode", failure_class=cls, duration_ms=_ms(t1)))
-        if (stop := _stop_reason(err)) is not None:
-          self.log.warning("[attempt-ladder] stop: %s; no further tiers" % stop)
-          self._emit_attempt_log(records, "failed")
-          raise
-        if policy == FallbackPolicy.SW_DECODE_ONLY:
-          self.log.warning(
-            "Conversion failed with sw decode and fallback-policy=sw_decode_only; surfacing error (cause=%s)." % cls.value,
-          )
-          self._emit_attempt_log(records, "failed")
-          raise
+      sw_decode_err = err
+      if policy == FallbackPolicy.SW_DECODE_ONLY:
+        self.log.warning(
+          "Conversion failed with sw decode and fallback-policy=sw_decode_only; surfacing error (cause=%s)." % cls.value,
+        )
+        self._emit_attempt_log(records, "failed")
+        raise sw_decode_err
       from_tier = "sw_decode"
 
     # Tier 4: full software (encoder swap + every hw filter/preopt stripped)
@@ -5276,19 +5577,11 @@ class MediaProcessor(FileOpsMixin):
         str(sw_decode_err)[:300],
       ),
     )
-    if outputfile is not None and os.path.isfile(outputfile):
-      self.removeFile(outputfile)
-    t2 = time.monotonic()
-    try:
-      _run(sw_preopts, options)
-      records.append(AttemptRecord(tier="full_sw", failure_class=None, duration_ms=_ms(t2)))
-      self._emit_attempt_log(records, "ok")
+    err, _cls = _attempt("full_sw", sw_preopts, options, clean=True, stop_check=False)
+    if err is None:
       return
-    except FFMpegConvertError as third_err:
-      cls = _classify(third_err)
-      records.append(AttemptRecord(tier="full_sw", failure_class=cls, duration_ms=_ms(t2)))
-      self._emit_attempt_log(records, "failed")
-      raise
+    self._emit_attempt_log(records, "failed")
+    raise err
 
   def _resolve_vaapi_overlay(self, options):
     """Return the VAAPI overlay dict applicable to *options*.
@@ -5777,10 +6070,7 @@ class MediaProcessor(FileOpsMixin):
     if not os.path.lexists(dst) or os.path.abspath(dst) == os.path.abspath(src):
       return dst
     base, ext = os.path.splitext(dst)
-    n = 2
-    while os.path.lexists("%s.%d%s" % (base, n, ext)):
-      n += 1
-    return "%s.%d%s" % (base, n, ext)
+    return MediaProcessor._first_free_numbered_path(base, ext)
 
   # Makes additional copies of the input file in each directory specified in the copy_to option
   def replicate(self, inputfile, relativePath=None):

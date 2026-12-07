@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.2.68](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.67...sma-ng-v3.2.68) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ffmpeg:** adapt NVENC presets, fps-mode, h264_omx and numeric opts for FFmpeg 9.1 ([#328](https://github.com/newdave/sma-ng/issues/328)) ([8dcca15](https://github.com/newdave/sma-ng/commit/8dcca156f17d22722999852f27fd01ace0e043ef))
+
+## [3.2.67](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.66...sma-ng-v3.2.67) (2026-12-07)
+
+
+### Performance Improvements
+
+* cut daemon DB load from job output appends and status polling ([#321](https://github.com/newdave/sma-ng/issues/321)) ([90b2cbb](https://github.com/newdave/sma-ng/commit/90b2cbbce877b0752d7e35ab53b832cdefc941cd))
+
+## [3.2.66](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.65...sma-ng-v3.2.66) (2026-12-07)
+
+
+### Bug Fixes
+
+* put English audio and subtitles first ([#324](https://github.com/newdave/sma-ng/issues/324)) ([b4382b6](https://github.com/newdave/sma-ng/commit/b4382b6cee9fad7e48141f734e29b615bd9ebddc))
+
 ## [3.2.65](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.64...sma-ng-v3.2.65) (2026-12-06)
 
 

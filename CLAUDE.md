@@ -138,7 +138,7 @@ On a Docker host, operators use the `sma` command (`sma convert|repair|audit ...
 Run the smallest meaningful check for the files touched.
 
 - Daemon: `venv/bin/python -m pytest tests/test_daemon.py tests/test_handler.py tests/test_worker.py -q`
-- Media/FFmpeg: `venv/bin/python -m pytest tests/test_mediaprocessor.py tests/test_metadata.py -q`
+- Media/FFmpeg: `venv/bin/python -m pytest tests/mediaprocessor/ tests/test_metadata.py -q`
 - Rename/log helpers: `venv/bin/python -m pytest tests/test_rename.py tests/test_log.py -q`
 - Repair/audit: `venv/bin/python -m pytest tests/test_media_repair.py tests/test_repair.py tests/test_library_audit_engine.py -q`
 - Docker/compose and host CLI: `venv/bin/python -m pytest tests/test_docker.py tests/test_sma_host.py -q`

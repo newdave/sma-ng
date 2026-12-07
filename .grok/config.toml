@@ -1,0 +1,5 @@
+# plane-toolchain:begin
+[mcp_servers.plane]
+command = "bash"
+args = [".plane/plane.sh", "mcp"]
+# plane-toolchain:end

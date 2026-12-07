@@ -5,7 +5,8 @@
     ".claude/skills/plane-tasks",
     ".agents/skills/plane-tasks",
     ".claude/skills/plane-tasks-selfhosted",
-    ".agents/skills/plane-tasks-selfhosted"
+    ".agents/skills/plane-tasks-selfhosted",
+    ".grok"
   ],
   "entries": {
     ".plane/plane.sh": {
@@ -47,6 +48,14 @@
     },
     ".agents/skills/plane-tasks/SKILL.md": {
       "kind": "skill",
+      "created": true
+    },
+    ".grok/config.toml": {
+      "kind": "grok-toml",
+      "created": true
+    },
+    ".agents/mcp_config.json": {
+      "kind": "mcp-json",
       "created": true
     }
   }

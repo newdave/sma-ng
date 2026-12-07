@@ -38,7 +38,7 @@ class TestWorkerClassification:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(db)
     if stopping:
       worker.stop()
@@ -108,7 +108,7 @@ class TestWorkerClassification:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     db.requeue_interrupted_job.side_effect = RuntimeError("db down")
     worker = _make_worker(db)
 
@@ -294,7 +294,7 @@ class TestFfmpegInterrupt:
 
 class TestMediaprocessorInterruptCleanup:
   def test_interrupt_removes_partial_output_and_writes_sidecar(self, tmp_path):
-    from tests.test_mediaprocessor import TestConvert
+    from tests.mediaprocessor.test_mp_convert import TestConvert
 
     mp = TestConvert()._make_mp(tmp_path)
     src = tmp_path / "input.mkv"

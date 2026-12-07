@@ -161,14 +161,14 @@ class TestWorkerClaimToken:
     db = mock.MagicMock()
     worker = _make_worker(db)
     worker._claim_token = "old"
-    db.get_job.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "new"}
+    db.get_job_status.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "new"}
     assert worker._check_job_ownership(1) == ABORT_REASSIGNED
 
   def test_watchdog_keeps_run_with_matching_token(self):
     db = mock.MagicMock()
     worker = _make_worker(db)
     worker._claim_token = "same"
-    db.get_job.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "same"}
+    db.get_job_status.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "same"}
     assert worker._check_job_ownership(1) is None
 
   def test_owner_kwargs_carry_the_held_token(self):
@@ -275,14 +275,14 @@ class TestNoTokenRun:
     db = mock.MagicMock()
     worker = _make_worker(db)
     worker._claim_token = None
-    db.get_job.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "new"}
+    db.get_job_status.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": "new"}
     assert worker._check_job_ownership(1) == ABORT_REASSIGNED
 
   def test_watchdog_keeps_no_token_run_on_null_token_row(self):
     db = mock.MagicMock()
     worker = _make_worker(db)
     worker._claim_token = None
-    db.get_job.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": None}
+    db.get_job_status.return_value = {"status": "running", "node_id": worker.node_id, "claim_token": None}
     assert worker._check_job_ownership(1) is None
 
 

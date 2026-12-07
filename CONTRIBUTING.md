@@ -50,7 +50,7 @@ Run the smallest meaningful check for the area you changed, and the broad suite 
 venv/bin/python -m pytest tests/test_daemon.py tests/test_handler.py tests/test_worker.py -q
 
 # Media processor and metadata changes
-venv/bin/python -m pytest tests/test_mediaprocessor.py tests/test_metadata.py -q
+venv/bin/python -m pytest tests/mediaprocessor/ tests/test_metadata.py -q
 
 # Docker, compose and host CLI changes
 venv/bin/python -m pytest tests/test_docker.py tests/test_sma_host.py -q

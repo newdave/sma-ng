@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 from converter.ffmpeg import MediaStreamInfo
 from manual import emit_job_summary, media_facts, processFile
 from resources.naming import HDR_DISPLAY, classify_hdr
+from tests.mediaprocessor.test_mp_process import TestProcess
 from tests.test_manual import TestJobSummaryEvent, TestProcessFile
-from tests.test_mediaprocessor import TestProcess
 from tests.test_worker import _SUMMARY_SOURCE, _make_worker
 
 _HDR10PLUS = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"
