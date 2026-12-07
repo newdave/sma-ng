@@ -98,13 +98,18 @@ class TestNVEncPresetCompatibility:
       ("10", "p4", "lossless"),
       ("losslesshp", "p1", "lossless"),
       ("11", "p1", "lossless"),
-      # Boundaries: 1-3 are the slow/medium/fast names FFmpeg 9 still accepts; 12-18 are p1-p7.
-      ("1", "slow", None),
-      ("3", "fast", None),
+      # FFmpeg 9 removed slow/medium/fast: they map to p7/p4/p1; 12-18 are p1-p7.
+      ("1", "p7", None),
+      ("2", "p4", None),
+      ("3", "p1", None),
+      ("slow", "p7", None),
+      ("medium", "p4", None),
+      ("fast", "p1", None),
       ("12", "p1", None),
       ("18", "p7", None),
-      ("medium", "medium", None),
       ("p5", "p5", None),
+      # Unknown names are repaired to p4 instead of reaching FFmpeg 9.
+      ("bogus", "p4", None),
     ],
   )
   def test_legacy_preset_name_and_number_keep_ffmpeg8_mapping(self, cls, preset, expected_preset, expected_tune):
@@ -142,6 +147,52 @@ def test_nvenc_av1_legacy_numeric_preset_mapping(preset, expected_preset, expect
     assert "-tune" not in opts
   else:
     assert opts[opts.index("-tune") + 1] == expected_tune
+
+
+@pytest.mark.parametrize("preset,tune,expected_preset,expected_tune", [("hq", None, "p7", None), ("p5", None, "p5", None), ("p5", "ll", "p5", "ll"), ("llhq", None, "p7", "ll")])
+def test_nvenc_av1_string_preset_and_tune_survive(preset, tune, expected_preset, expected_tune):
+  src = {"codec": "av1nvenc", "preset": preset}
+  if tune:
+    src["tune"] = tune
+  opts = NVEncAV1Codec().parse_options(src)
+
+  assert opts[opts.index("-preset") + 1] == expected_preset
+  if expected_tune is None:
+    assert "-tune" not in opts
+  else:
+    assert opts[opts.index("-tune") + 1] == expected_tune
+
+
+def test_svtav1_keeps_integer_preset():
+  from converter.avcodecs import SVTAV1Codec
+
+  opts = SVTAV1Codec().parse_options({"codec": "svtav1", "preset": 6})
+  assert opts[opts.index("-preset") + 1] == "6"
+
+
+class TestScaleCudaNeedsCudaFrames:
+  def _cmd(self, preopts):
+    from converter.ffmpeg import FFMpeg
+
+    class M:
+      ffmpeg_path = "ffmpeg"
+      minstrict = FFMpeg.minstrict
+      generateCommands = FFMpeg.generateCommands
+
+    opts = NVEncH264Codec().parse_options({"codec": "h264_nvenc", "pix_fmt": "yuv420p"})
+    return M().generateCommands("out.mp4", ["-i", "in.mkv", *opts], preopts=preopts)
+
+  def test_software_decode_uploads_frames_first(self):
+    cmd = self._cmd(["-hwaccel", "cuda"])
+    assert cmd[cmd.index("-vf") + 1] == "hwupload_cuda,scale_cuda=format=yuv420p"
+
+  def test_no_hwaccel_uploads_frames_first(self):
+    cmd = self._cmd([])
+    assert cmd[cmd.index("-vf") + 1].startswith("hwupload_cuda,scale_cuda")
+
+  def test_cuda_frames_left_untouched(self):
+    cmd = self._cmd(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"])
+    assert cmd[cmd.index("-vf") + 1] == "scale_cuda=format=yuv420p"
 
 
 class TestQSVSingleScaleFilter:

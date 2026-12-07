@@ -886,6 +886,9 @@ class TestMaxFpsPostopts:
       (["-vsync", "2"], ["-fps_mode", "vfr"]),
       (["-vsync", "-1"], ["-fps_mode", "auto"]),
       (["-vsync", "vfr"], ["-fps_mode", "vfr"]),
+      # no-argument options before -vsync must not swallow it
+      (["-psnr", "-vsync", "0"], ["-fps_mode", "passthrough"]),
+      (["-seek_timestamp", "-vsync", "0"], ["-fps_mode", "passthrough"]),
       (["-fps_mode", "0"], ["-fps_mode", "passthrough"]),
       (["-fps_mode:v", "2"], ["-fps_mode:v", "vfr"]),
       (["-vsync", 1], ["-fps_mode", "cfr"]),

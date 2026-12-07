@@ -96,6 +96,10 @@ class TestLoadErrors:
     assert cfg.base.converter.preopts == ["-vsync", "-1"]
     assert cfg.base.converter.postopts == ["-vsync", "0", "-r", "23.976", "-fps_mode", "cfr"]
 
+  def test_unquoted_negative_vsync_postopts_become_strings(self, loader, write_yaml):
+    cfg = loader.load(write_yaml("base:\n  converter:\n    postopts: [-vsync, -1]\n"))
+    assert cfg.base.converter.postopts == ["-vsync", "-1"]
+
   def test_unquoted_numeric_postopts_in_profile_overlay(self, loader, write_yaml):
     p = write_yaml("base:\n  converter:\n    postopts: [-movflags, +faststart]\nprofiles:\n  rq:\n    converter:\n      postopts: [-vsync, 2]\n")
     resolved = loader.apply_profile(loader.load(p), "rq")

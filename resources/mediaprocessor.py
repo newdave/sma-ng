@@ -172,7 +172,7 @@ _FFMPEG_NOARG_OPTIONS = frozenset(
     "demuxers", "devices", "display_hflip", "display_vflip", "dispositions", "dn", "dump", "encoders", "filters",
     "find_stream_info", "fix_sub_duration", "fix_sub_duration_heartbeat", "force_fps", "formats", "h", "help", "hex",
     "hide_banner", "hwaccels", "ignore_unknown", "layouts", "license", "muxers", "n", "pix_fmts", "print_graphs",
-    "protocols", "re", "recast_media", "report", "sample_fmts", "shortest", "sinks", "sn", "sources", "start_at_zero",
+    "protocols", "psnr", "re", "recast_media", "report", "sample_fmts", "seek_timestamp", "shortest", "sinks", "sn", "sources", "start_at_zero",
     "stats", "stdin", "version", "vn", "vstats", "xerror", "y",
   }
 )  # fmt: skip

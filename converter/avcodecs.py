@@ -1565,9 +1565,13 @@ _NVENC_8_PRESETS = (
   "p6",
   "p7",
 )
+_NVENC_9_PRESETS = ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
 _NVENC_NUMERIC_PRESETS = {str(i): name for i, name in enumerate(_NVENC_8_PRESETS)}
 _NVENC_PRESET_ALIASES = {
   "default": ("p4", None),
+  "slow": ("p7", None),
+  "medium": ("p4", None),
+  "fast": ("p1", None),
   "hp": ("p1", None),
   "hq": ("p7", None),
   "bd": ("p5", None),
@@ -1585,6 +1589,10 @@ def _normalize_nvenc_preset(safe):
   preset = str(safe["preset"])
   preset = _NVENC_NUMERIC_PRESETS.get(preset, preset)
   preset, tune = _NVENC_PRESET_ALIASES.get(preset, (preset, None))
+  if preset not in _NVENC_9_PRESETS:
+    # Repair rather than fail: FFmpeg 9 rejects any other preset name.
+    _logging.getLogger(__name__).warning("Unknown NVENC preset %r is not valid in FFmpeg 9; using p4 [nvenc-preset-repaired].", preset)
+    preset = "p4"
   safe["preset"] = preset
   # FFmpeg 8 gave explicit lossless tuning precedence over low-latency presets.
   if tune and safe.get("tune") not in ("lossless", "4"):
@@ -2591,9 +2599,12 @@ class NVEncAV1Codec(HWAccelVideoCodec, AV1Codec):
   # av1_nvenc's built-in 2 Mb/s VBR.
   hw_quality_range = (0, 255)
   hw_quality_default = 110
+  # av1_nvenc takes NVENC preset names (hq, p5) and a tune, unlike the integer
+  # SVT-AV1/libaom preset, so override the inherited int type.
+  encoder_options = AV1Codec.encoder_options.copy()
+  encoder_options.update({"preset": str, "tune": str})
 
   def _codec_specific_parse_options(self, safe, stream=0):
-    safe = super()._codec_specific_parse_options(safe, stream)
     self._hw_parse_quality(safe)
     _normalize_nvenc_preset(safe)
     return safe
