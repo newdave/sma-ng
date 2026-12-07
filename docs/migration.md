@@ -132,6 +132,23 @@ Rewrite these in the current form when convenient. Two kinds of file are rejecte
 the old flat YAML layout (top-level `converter:`, `video:` and so on). Wrap the old sections in the four buckets
 (`daemon`, `base`, `profiles`, `services`) instead.
 
+### Sort lists: first key now wins
+
+Before 3.2.66, the **last** key in a sort list had the highest priority, so the default lists left audio and
+subtitles in source order and `language` had no effect. Now the **first** key wins and later keys only break ties.
+
+The shipped defaults were reordered to keep the old behaviour within a language while putting `languages` first:
+
+| Setting | Old default | New default |
+| ------------------------------- | -------------------------------------------- | -------------------------------------------- |
+| `base.audio.sorting.sorting` | `[language, channels.d, map, d.comment]` | `[language, d.comment, map]` |
+| `base.audio.sorting.default-sorting` | `[channels.d, map, d.comment]` | `[d.comment, map]` |
+| `base.subtitle.sorting.sorting` | `[language, d.comment, d.default.d, d.forced.d]` | `[language, d.forced.d, d.default.d, d.comment]` |
+| `base.subtitle.sorting.burn-sorting` | `[language, d.comment, d.default.d, d.forced.d]` | `[d.forced.d, d.default.d, d.comment, language]` |
+
+If your `sma-ng.yml` sets any of these lists, reverse a custom list to keep its old meaning, or replace an old
+default with the new one.
+
 ## Further reading
 
 - [Getting Started](getting-started.md): installation and first-run walkthrough

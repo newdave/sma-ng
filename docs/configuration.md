@@ -496,9 +496,13 @@ base:
 
 | Option | Type | Description |
 | ----------------- | ---- | -------------------------------------------------- |
-| `sorting` | list | Sort order. Default: `[language, channels.d, map, d.comment]` |
-| `default-sorting` | list | Sort order for default stream selection. Default: `[channels.d, map, d.comment]` |
+| `sorting` | list | Sort order. Default: `[language, d.comment, map]` |
+| `default-sorting` | list | Sort order for default stream selection. Default: `[d.comment, map]` |
 | `codecs` | list | Codec priority for sorting. Default: empty |
+
+Sort keys are listed in priority order: the first key decides the order and later keys only break ties.
+With the default `[language, d.comment, map]`, streams in `languages` come first, in list order; within a language,
+commentary goes last and the rest keep source order.
 
 ### base.audio.universal
 
@@ -574,9 +578,11 @@ Look for `[adaptive-subtitle-container]` in the log.
 
 | Option | Type | Default | Description |
 | -------------- | ---- | ------- | -------------------------------------------------------------- |
-| `sorting` | list | `[language, d.comment, d.default.d, d.forced.d]` | Sort order for selecting subtitle streams |
-| `burn-sorting` | list | `[language, d.comment, d.default.d, d.forced.d]` | Sort order used to pick the stream to burn in |
+| `sorting` | list | `[language, d.forced.d, d.default.d, d.comment]` | Sort order for selecting subtitle streams |
+| `burn-sorting` | list | `[d.forced.d, d.default.d, d.comment, language]` | Sort order used to pick the stream to burn in |
 | `codecs` | list | `[]` | Codec priority for sorting |
+
+As for audio, the first sort key has the highest priority and later keys only break ties.
 
 ### base.subtitle.cleanit
 

@@ -2723,6 +2723,79 @@ class TestSortStreamsLegacy:
     result = mp.sortStreams(streams, ["d.default.d"], ["eng"], ["aac"], info)
     assert result[0]["disposition"] == "+default"
 
+  def test_first_key_has_highest_precedence(self, make_stream):
+    # The default audio sorting ends in map/d.comment; language must still win.
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 6, "codec": "aac", "language": "deu", "disposition": ""},
+      {"map": 1, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+      {"map": 2, "channels": 6, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, ["language", "channels.d", "map", "d.comment"], ["eng", "deu"], ["aac"], info)
+    assert [(s["language"], s["map"]) for s in result] == [("eng", 2), ("eng", 1), ("deu", 0)]
+
+  def test_default_audio_sorting_puts_whitelist_first_and_commentary_last(self, make_stream):
+    from resources.config_schema import AudioSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 6, "codec": "aac", "language": "deu", "disposition": ""},
+      {"map": 1, "channels": 6, "codec": "aac", "language": "eng", "disposition": "+comment"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, AudioSorting().sorting, ["eng", "deu"], ["aac"], info)
+    assert [s["map"] for s in result] == [2, 1, 0]
+
+  def test_default_audio_default_sorting_never_picks_commentary(self, make_stream):
+    from resources.config_schema import AudioSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 1, "channels": 6, "codec": "aac", "language": "eng", "disposition": "+comment"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, AudioSorting().default_sorting, ["eng"], ["aac"], info)
+    assert result[0]["map"] == 2
+
+  def test_default_subtitle_sorting_language_then_forced(self, make_stream):
+    from resources.config_schema import SubtitleSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "codec": "mov_text", "language": "fra", "disposition": "+forced"},
+      {"map": 1, "codec": "mov_text", "language": "eng", "disposition": "+default"},
+      {"map": 2, "codec": "mov_text", "language": "eng", "disposition": "+forced"},
+    ]
+    result = mp.sortStreams(streams, SubtitleSorting().sorting, ["eng", "fra"], [], info)
+    assert [s["map"] for s in result] == [2, 1, 0]
+
+  def test_default_burn_sorting_keeps_forced_first(self, make_stream):
+    from resources.config_schema import SubtitleSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "codec": "mov_text", "language": "eng", "disposition": "+default"},
+      {"map": 1, "codec": "mov_text", "language": "fra", "disposition": "+forced"},
+    ]
+    result = mp.sortStreams(streams, SubtitleSorting().burn_sorting, ["eng", "fra"], [], info)
+    assert result[0]["map"] == 1
+
+  def test_later_keys_break_ties_only(self, make_stream):
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 2, "codec": "aac", "language": "eng", "disposition": "+forced"},
+      {"map": 1, "channels": 2, "codec": "aac", "language": "fra", "disposition": "+forced"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": "-forced"},
+    ]
+    result = mp.sortStreams(streams, ["language", "d.forced.d"], ["eng", "fra"], ["aac"], info)
+    assert [s["map"] for s in result] == [0, 2, 1]
+
   def test_single_stream_unchanged(self, make_stream):
     mp = _make_mp()
     info = self._make_info(make_stream)

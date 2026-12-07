@@ -3940,7 +3940,8 @@ class MediaProcessor(FileOpsMixin):
     """
     Sort a list of streams or option dicts by the given key sequence.
 
-    Keys are applied in order and may include codec, channels, language,
+    The first key has the highest precedence; later keys only break ties. Keys
+    may include codec, channels, language,
     original-language, bitrate, map, ua, original, and disposition prefixes
     (e.g. 'd.default'). Append '.a' or '.d' to a key to force ascending or
     descending order. Returns the sorted list without modifying the original.
@@ -3975,7 +3976,9 @@ class MediaProcessor(FileOpsMixin):
     }
 
     if len(streams) > 1:
-      for k in keys:
+      # Stable sorts applied last-to-first so the first key has the highest
+      # precedence and later keys only break ties.
+      for k in reversed(keys):
         sort = output[:]
         reverse = False
         if k.endswith(ASCENDING_SUFFIX):
