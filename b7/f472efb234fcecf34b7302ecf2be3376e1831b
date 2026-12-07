@@ -1,0 +1,45 @@
+tests/test_ffmpeg_extended.py
+  s_ccde8c983d80b9::t_9394c1a0f053f6 69-77
+resources/readsettings.py
+  s_ccde8c983d80b9::t_a8073a711cefda 527
+setup/sma-ng.yml.sample
+  s_ccde8c983d80b9::t_03a748c2ccaa96 153
+resources/config_schema.py
+  s_ccde8c983d80b9::t_8120a715796b87 425-428
+docs/troubleshooting.md
+  s_ccde8c983d80b9::t_3762dd9b417679 441-442
+  s_ccde8c983d80b9::t_0bce7e92e26754 448-451
+  s_ccde8c983d80b9::t_be3fe8652fec0b 436-440,443-447
+docs/configuration.md
+  s_ccde8c983d80b9::t_cfd5931ef01738 227
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_ccde8c983d80b9::t_db1bba229f7698 324-337,341-343,347-350,376-399,409-414
+  s_ccde8c983d80b9::t_5887d1f26f4d3f 400-408
+  s_ccde8c983d80b9::t_9df242a251eaf0 338-340
+  s_ccde8c983d80b9::t_f517ee5165cecb 177
+  s_ccde8c983d80b9::t_6675131049a412 344-346,351-375
+resources/mediaprocessor.py
+  s_ccde8c983d80b9::t_ae746cefc7ea13 2804-2806
+  s_ccde8c983d80b9::t_e1e247eae66537 2775-2803,2807-2809
+  s_ccde8c983d80b9::t_287bba3771dc34 2595-2596
+  s_ccde8c983d80b9::t_4b45fce65005e1 2761-2768,2770-2774
+converter/ffmpeg.py
+  s_ccde8c983d80b9::t_d010469900798e 662-667
+  s_ccde8c983d80b9::t_ccfda47cd22348 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b7f472efb234fcecf34b7302ecf2be3376e1831b",
+  "prompts": {},
+  "sessions": {
+    "s_ccde8c983d80b9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f28b3be-9d97-4bdf-9a8d-1ed8e8ab76f6",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
