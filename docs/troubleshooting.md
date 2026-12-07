@@ -445,10 +445,11 @@ instead of being overwritten.
   tagged `hvc1` and is not muxed with `-strict unofficial`.
 - H.264 output never carries Dolby Vision, so no filter is added there. Set the option to `false` (the default)
   to keep Dolby Vision whenever the video stream is copied.
-- Dolby Vision is kept, with a `[strip-dolby-vision]` warning, in two cases. First, the FFmpeg build has no
+- Dolby Vision is kept, with a `[strip-dolby-vision]` warning, in three cases. First, the FFmpeg build has no
   `dovi_rpu` bitstream filter (it needs FFmpeg 7.1 or newer; the Docker image ships a newer one). Second, the
   source has Dolby Vision frame metadata but no DOVI configuration record. The profile is then unknown, and it
-  could be profile 5. The job is not failed in either case.
+  could be profile 5. Third, the video is copied and is neither HEVC nor AV1 (for example H.264 Dolby Vision
+  profile 9), which `dovi_rpu` cannot strip. The job is not failed in any of these cases.
 
 ### "QT FastStart failed" warning
 
