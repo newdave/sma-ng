@@ -2788,8 +2788,11 @@ class MediaProcessor(FileOpsMixin):
     except Exception:
       return False
 
-  def _log_dolby_vision_strip(self, video, output_codec):
-    """One log line saying what strip-dolby-vision did for this job, or why it kept Dolby Vision."""
+  def _log_dolby_vision_strip(self, video, output_codec, copying=False):
+    """One log line saying what strip-dolby-vision did for this job, or why it kept Dolby Vision.
+
+    Returns False when nothing was logged, leaving a re-encode to the generic
+    ``[dolby-vision]`` warning (the encoder drops Dolby Vision anyway)."""
     if not getattr(self.settings, "strip_dolby_vision", False) or video is None:
       return False
     has_dv = isinstance(getattr(video, "dv_profile", None), int) or self.isDolbyVision(video.framedata)
@@ -2800,7 +2803,12 @@ class MediaProcessor(FileOpsMixin):
       if family in ("h265", "av1"):
         self.log.info("Stripping Dolby Vision (profile %s) from the video stream; the output keeps the HDR10/HLG/SDR base layer [strip-dolby-vision]." % video.dv_profile)
         return True
-      return False
+      if not copying:
+        return False
+      self.log.warning(
+        "strip-dolby-vision is on but the copied video is %s, which dovi_rpu cannot strip (HEVC and AV1 only); leaving Dolby Vision in place [strip-dolby-vision]." % (family or output_codec)
+      )
+      return True
     if self.isDolbyVisionProfile5(video):
       self.log.warning("strip-dolby-vision is on but the source is Dolby Vision profile 5, which has no base layer to keep; leaving Dolby Vision in place [dolby-vision-p5].")
     elif not isinstance(getattr(video, "dv_profile", None), int):
@@ -2870,7 +2878,7 @@ class MediaProcessor(FileOpsMixin):
     if plan.vcodec == "copy":
       vbsf = self._copy_video_bsf(info.video, self.settings.output_format, vbsf)
 
-    dv_strip_logged = self._log_dolby_vision_strip(info.video, info.video.codec if plan.vcodec == "copy" else plan.vcodec)
+    dv_strip_logged = self._log_dolby_vision_strip(info.video, info.video.codec if plan.vcodec == "copy" else plan.vcodec, copying=plan.vcodec == "copy")
     if not dv_strip_logged and plan.vcodec != "copy" and self.isDolbyVision(info.video.framedata):
       self.log.warning(
         "Source has Dolby Vision metadata but the video stream is being re-encoded with %s; the Dolby Vision RPU will be dropped and the output will play as the HDR10/SDR base layer [dolby-vision]."

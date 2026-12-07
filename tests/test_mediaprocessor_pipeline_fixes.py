@@ -415,6 +415,20 @@ class TestStripDolbyVision:
     assert options["video"]["codec"] == "copy"
     assert "dovi_rpu" not in (options["video"].get("bsf") or "")
     assert postopts[postopts.index("-strict") + 1] == "unofficial"
+    assert any("copied video is h264, which dovi_rpu cannot strip" in w and "[strip-dolby-vision]" in w for w in _warnings(mp))
+
+  def test_reencode_to_h264_uses_generic_dolby_vision_warning(self, tmp_yaml, make_media_info):
+    # The H.264 encoder drops Dolby Vision anyway, so the strip skip is not reported;
+    # the generic [dolby-vision] re-encode warning explains the loss instead.
+    mp = _gen_mp(tmp_yaml, force_reencode=True)
+    mp.settings.strip_dolby_vision = True
+    info = _dv_info(make_media_info, 8)
+    info.video.framedata = {"side_data_list": [{"side_data_type": "Dolby Vision Metadata"}]}
+    options, _postopts = self._run(mp, info, vcodecs=("h264",))
+    assert options["video"]["codec"] != "copy"
+    warnings = _warnings(mp)
+    assert not any("cannot strip" in w for w in warnings)
+    assert any("[dolby-vision]" in w for w in warnings)
 
   def test_h264_output_has_no_dovi_filter(self, tmp_yaml, make_media_info):
     mp = _gen_mp(tmp_yaml)
