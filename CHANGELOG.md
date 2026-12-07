@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.71](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.70...sma-ng-v3.2.71) (2026-12-07)
+
+
+### Bug Fixes
+
+* **video:** keep -strict unofficial when strip-dolby-vision cannot strip non-HEVC/AV1 output ([#332](https://github.com/newdave/sma-ng/issues/332)) ([6837cf8](https://github.com/newdave/sma-ng/commit/6837cf8424e8a09569515daafd64e9576b3c8f68))
+
 ## [3.2.70](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.69...sma-ng-v3.2.70) (2026-12-07)
 
 
