@@ -1,0 +1,26 @@
+docs/deployment.md
+  s_edfa057753183b::t_7bd35228a1beeb 466-467
+scripts/ci-image-changed.sh
+  s_edfa057753183b::t_86eee4402befca 16-20,23-31
+  s_edfa057753183b::t_bda6eb0830c0c7 32
+tests/test_docker.py
+  s_edfa057753183b::t_45a31e475c2494 727-758
+.github/workflows/ci.yml
+  s_edfa057753183b::t_31bfd3bbfd5a5c 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "87e953b7b926434271736053e7b11c7e1de10fa2",
+  "prompts": {},
+  "sessions": {
+    "s_edfa057753183b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ba126fe-c2a5-4a4d-af7a-7f7fa736b80a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
