@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.68](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.67...sma-ng-v3.2.68) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ffmpeg:** adapt NVENC presets, fps-mode, h264_omx and numeric opts for FFmpeg 9.1 ([#328](https://github.com/newdave/sma-ng/issues/328)) ([8dcca15](https://github.com/newdave/sma-ng/commit/8dcca156f17d22722999852f27fd01ace0e043ef))
+
 ## [3.2.67](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.66...sma-ng-v3.2.67) (2026-12-07)
 
 
