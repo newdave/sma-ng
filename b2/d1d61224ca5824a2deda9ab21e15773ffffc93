@@ -1,0 +1,19 @@
+.gitignore
+  s_edfa057753183b::t_5612d1a34e4170 110-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b2d1d61224ca5824a2deda9ab21e15773ffffc93",
+  "prompts": {},
+  "sessions": {
+    "s_edfa057753183b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ba126fe-c2a5-4a4d-af7a-7f7fa736b80a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
