@@ -1,0 +1,32 @@
+converter/avcodecs.py
+  s_adf9cc542ad893::t_bf25ce5186bbd5 1568,1572-1574,1592-1595,2602-2605
+tests/test_avcodecs_hwaccel_argv.py
+  s_adf9cc542ad893::t_56269588d5ff71 101-107,111-112,152-195
+  s_adf9cc542ad893::t_aac0a16a2ca03e 196-197
+tests/test_config_loader.py
+  s_adf9cc542ad893::t_56269588d5ff71 99-102
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_adf9cc542ad893::t_56269588d5ff71 889-891
+converter/ffmpeg.py
+  s_adf9cc542ad893::t_56269588d5ff71 854
+  s_adf9cc542ad893::t_e7b56b4db7eee5 866-887
+  s_adf9cc542ad893::t_c5e487dd7df93a 888
+resources/mediaprocessor.py
+  s_adf9cc542ad893::t_e72938b23b06bc 175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "415fbf56a9131fb5ea1ee53b210153a2bec5fedc",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
