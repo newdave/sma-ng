@@ -207,6 +207,8 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
   req = throwaway.Request(command=command, args=tuple(args), first_index=idx + 1, extra_mounts=tuple(extra))
   plan = throwaway.build_plan(req, facts, config_dirs=mounts.config_paths(env.get("SMA_CONFIG_DIR")))
   write_plan(plan, env.get("SMA_PLAN_DIR") or hostfacts.DEFAULT_PLAN_DIR)
+  if command in DAEMON_COMMANDS and not opts["local"] and not opts["quiet"]:
+    err.write("sma: no daemon answers at %s; running in a throwaway container, not the job queue (sma daemon up starts one)\n" % resolved.target.url)
   return 0
 
 

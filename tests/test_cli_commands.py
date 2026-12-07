@@ -68,6 +68,15 @@ def test_path_commands_dispatch(env, command):
   assert "arg /m/a.mkv" in _plan(env)
 
 
+def test_convert_without_daemon_says_it_skips_the_queue(env, capsys):
+  _argstat(env, "0\t-\t/x", "1\tf\t/m/a.mkv")
+  assert commands.main(["convert", "/m/a.mkv"], env=env) == 0
+  assert "throwaway container, not the job queue" in capsys.readouterr().err
+  _argstat(env, "0\t-\t/x", "1\t-\t/y", "2\tf\t/m/a.mkv")
+  assert commands.main(["-q", "convert", "/m/a.mkv"], env=env) == 0
+  assert capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize("command", ["codecs", "shell"])
 def test_pathless_commands_dispatch(env, command):
   _argstat(env, "0\t-\t/x")

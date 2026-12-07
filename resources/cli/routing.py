@@ -12,6 +12,8 @@ from resources.cli.errors import Unreachable, UsageError
 from resources.cli.http import DaemonClient
 
 DOCKER_DESKTOP_HOST = "host.docker.internal"
+# How long to wait for /health from a daemon container known to be running on this host.
+RUNNING_DAEMON_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -88,8 +90,20 @@ def under_roots(path, roots):
   return False
 
 
+def _container_running(facts):
+  """True when `docker inspect` of this host's daemon container reports it running."""
+  state = ((facts.daemon_container or {}).get("State")) or {}
+  return bool(state.get("Running")) or state.get("Status") == "running"
+
+
 def decide(resolved, facts, local=False, warn=None, client=None):
-  """Return a DaemonClient to submit to, or None to run in a throwaway container."""
+  """Return a DaemonClient to submit to, or None to run in a throwaway container.
+
+  A daemon container running on this host owns the queue: when its /health is
+  slow (busy workers) sma waits longer for it, and if it still does not answer
+  the command fails rather than running beside the queue in a throwaway
+  container. Only --local, or no daemon at all, runs a throwaway container.
+  """
   client = client or client_for(resolved.target, facts)
   if local:
     if warn is not None and client.healthy():
@@ -99,4 +113,10 @@ def decide(resolved, facts, local=False, warn=None, client=None):
     return client
   if resolved.explicit:
     raise Unreachable("sma: target %s (%s) is not reachable" % (resolved.target.name, resolved.target.url))
+  if _container_running(facts):
+    if client.healthy(timeout=RUNNING_DAEMON_TIMEOUT):
+      return client
+    raise Unreachable(
+      "sma: the daemon container is running but does not answer at %s, so nothing was queued; check sma daemon status, or pass --local to run in a throwaway container" % resolved.target.url
+    )
   return None

@@ -305,6 +305,24 @@ class TestRouting:
     with pytest.raises(Unreachable, match="target nas"):
       routing.decide(routing.Resolved(Target("nas", "http://nas"), explicit=True), _facts(), client=down)
 
+  def test_decide_waits_for_a_busy_running_daemon(self):
+    class Slow(FakeDaemon):
+      def healthy(self, timeout=1.0):
+        return timeout >= routing.RUNNING_DAEMON_TIMEOUT
+
+    resolved = routing.Resolved(Target("local", "http://127.0.0.1:8585"), explicit=False)
+    facts = dataclasses.replace(_facts(), daemon_container={"State": {"Status": "running", "Running": True}})
+    slow = Slow()
+    assert routing.decide(resolved, facts, client=slow) is slow
+
+  def test_decide_never_bypasses_a_running_daemon(self):
+    resolved = routing.Resolved(Target("local", "http://127.0.0.1:8585"), explicit=False)
+    facts = dataclasses.replace(_facts(), daemon_container={"State": {"Status": "running"}})
+    with pytest.raises(Unreachable, match="nothing was queued"):
+      routing.decide(resolved, facts, client=FakeDaemon(healthy=False))
+    stopped = dataclasses.replace(_facts(), daemon_container={"State": {"Status": "exited", "Running": False}})
+    assert routing.decide(resolved, stopped, client=FakeDaemon(healthy=False)) is None
+
   def test_client_for_rewrites_darwin_loopback(self):
     c = routing.client_for(Target("local", "http://127.0.0.1:8585", "k"), _facts(os_name="Darwin"))
     assert c.url == "http://host.docker.internal:8585"
