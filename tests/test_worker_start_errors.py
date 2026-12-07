@@ -69,7 +69,7 @@ class TestSQLite:
 
   def test_db_error_after_lock_acquire_requeues_and_frees_state(self, tmp_path):
     db, worker, job = self._setup(tmp_path)
-    real = db.get_job
+    real = db.get_job_status
     calls = {"n": 0}
 
     def flaky(job_id):
@@ -78,7 +78,7 @@ class TestSQLite:
         raise RuntimeError("db down")
       return real(job_id)
 
-    db.get_job = flaky
+    db.get_job_status = flaky
     worker._run_conversion = mock.MagicMock()
     worker.process_job(job)
     worker._run_conversion.assert_not_called()
@@ -87,16 +87,16 @@ class TestSQLite:
 
   def test_db_error_before_lock_requeues(self, tmp_path):
     db, worker, job = self._setup(tmp_path)
-    real = db.get_job
-    db.get_job = _fail_n(real, 1)
+    real = db.get_job_status
+    db.get_job_status = _fail_n(real, 1)
     worker.process_job(job)
     assert real(job["id"])["status"] == STATUS_PENDING
     _assert_clean(worker)
 
   def test_release_retries_through_transient_outage(self, tmp_path):
     db, worker, job = self._setup(tmp_path)
-    real_get, real_requeue = db.get_job, db.requeue_interrupted_job
-    db.get_job = _fail_n(real_get, 1)
+    real_get, real_requeue = db.get_job_status, db.requeue_interrupted_job
+    db.get_job_status = _fail_n(real_get, 1)
     db.requeue_interrupted_job = _fail_n(real_requeue, 2)
     worker.process_job(job)
     assert real_get(job["id"])["status"] == STATUS_PENDING
@@ -105,8 +105,8 @@ class TestSQLite:
 
   def test_release_parked_when_db_keeps_failing_then_flushed(self, tmp_path, caplog):
     db, worker, job = self._setup(tmp_path)
-    real_get, real_requeue = db.get_job, db.requeue_interrupted_job
-    db.get_job = _fail_n(real_get, 1)
+    real_get, real_requeue = db.get_job_status, db.requeue_interrupted_job
+    db.get_job_status = _fail_n(real_get, 1)
     db.requeue_interrupted_job = _fail_n(real_requeue, 100)
     with caplog.at_level(logging.INFO, logger="test.worker.starterr"):
       worker.process_job(job)
@@ -122,7 +122,7 @@ class TestSQLite:
 
   def test_flush_keeps_pending_while_db_still_failing(self, tmp_path):
     db, worker, job = self._setup(tmp_path)
-    db.get_job = _fail_n(db.get_job, 1)
+    db.get_job_status = _fail_n(db.get_job_status, 1)
     db.requeue_interrupted_job = _fail_n(db.requeue_interrupted_job, 100)
     worker.process_job(job)
     worker._flush_pending_release()
@@ -130,8 +130,8 @@ class TestSQLite:
 
   def test_stale_owner_release_is_discarded(self, tmp_path):
     db, worker, job = self._setup(tmp_path)
-    real_get = db.get_job
-    db.get_job = _fail_n(real_get, 1)
+    real_get = db.get_job_status
+    db.get_job_status = _fail_n(real_get, 1)
     # Another claim took the row before the release landed: the owner guard must skip it.
     with db._conn() as conn:
       conn.execute("UPDATE jobs SET claim_token = 'someone-else' WHERE id = ?", (job["id"],))
@@ -244,13 +244,13 @@ class TestParkedWrites:
       media = tmp_path / name
       media.write_bytes(b"")
       ids.append(db.add_job(str(media), "/cfg.yml"))
-    real_get, real_requeue = db.get_job, db.requeue_interrupted_job
+    real_get, real_requeue = db.get_job_status, db.requeue_interrupted_job
     db.requeue_interrupted_job = _fail_n(real_requeue, 1000)
     for _ in ids:
       job = db.claim_next_job(worker.worker_id, worker.node_id)
-      db.get_job = _fail_n(real_get, 1)
+      db.get_job_status = _fail_n(real_get, 1)
       worker.process_job(job)
-      db.get_job = real_get
+      db.get_job_status = real_get
     assert set(worker._pending_releases) == set(ids)
     assert worker.held_job_ids() == set(ids)
     db.requeue_interrupted_job = real_requeue

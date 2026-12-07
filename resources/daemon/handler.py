@@ -1268,7 +1268,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
       # Cancel any running subprocesses first so we don't orphan ffmpeg
       # children when their job rows disappear.
       for jid in ids:
-        if self.server.job_db.get_job(jid) and self.server.job_db.get_job(jid).get("status") == "running":
+        current = self.server.job_db.get_job_status(jid)
+        if current and current.get("status") == "running":
           try:
             self.server.cancel_job(jid)
           except Exception:

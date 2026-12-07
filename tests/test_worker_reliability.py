@@ -103,7 +103,7 @@ class TestCrossNodeCancel:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "cancelled", "node_id": None}
+    db.get_job_status.return_value = {"status": "cancelled", "node_id": None}
     worker = _make_worker(job_db=db)
     worker.job_timeout_seconds = 0
     worker.script_path = _write_script(tmp_path, _HUNG_PARENT)
@@ -141,43 +141,43 @@ class TestCheckJobOwnership:
   def test_running_on_this_node_is_fine(self):
     db = mock.MagicMock()
     worker = _make_worker(job_db=db)
-    db.get_job.return_value = {"status": "running", "node_id": worker.node_id}
+    db.get_job_status.return_value = {"status": "running", "node_id": worker.node_id}
     assert worker._check_job_ownership(1) is None
 
   def test_cancelled(self):
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "cancelled"}
+    db.get_job_status.return_value = {"status": "cancelled"}
     worker = _make_worker(job_db=db)
     assert worker._check_job_ownership(1) == ABORT_CANCELLED
 
   def test_deleted_row_counts_as_cancelled(self):
     db = mock.MagicMock()
-    db.get_job.return_value = None
+    db.get_job_status.return_value = None
     worker = _make_worker(job_db=db)
     assert worker._check_job_ownership(1) == ABORT_CANCELLED
 
   @pytest.mark.parametrize("status", ["pending", "completed", "failed"])
   def test_requeued_or_finished_elsewhere(self, status):
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": status}
+    db.get_job_status.return_value = {"status": status}
     worker = _make_worker(job_db=db)
     assert worker._check_job_ownership(1) == ABORT_REASSIGNED
 
   def test_claimed_by_other_node(self):
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running", "node_id": "someone-else"}
+    db.get_job_status.return_value = {"status": "running", "node_id": "someone-else"}
     worker = _make_worker(job_db=db)
     assert worker._check_job_ownership(1) == ABORT_REASSIGNED
 
   def test_db_error_is_ignored(self):
     db = mock.MagicMock()
-    db.get_job.side_effect = RuntimeError("db down")
+    db.get_job_status.side_effect = RuntimeError("db down")
     worker = _make_worker(job_db=db)
     assert worker._check_job_ownership(1) is None
     assert worker._abort_reason is None
 
   def test_non_dict_row_is_ignored(self):
-    worker = _make_worker()  # MagicMock get_job returns a MagicMock
+    worker = _make_worker()  # MagicMock get_job_status returns a MagicMock
     assert worker._check_job_ownership(1) is None
 
   def test_first_reason_wins(self):
@@ -239,7 +239,7 @@ class TestProcessJobAbortOutcomes:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = db or mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker.job_timeout_seconds = 42
 

@@ -97,6 +97,44 @@ class TestOutputTail:
     db.append_job_output(job, "abcd")
     assert db.get_job_output(job) == ("456789abcd", 4)
 
+  def test_many_appends_keep_cap_and_tail(self, tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "_JOB_OUTPUT_MAX_BYTES", 10)
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    stream = ""
+    for n in range(40):
+      chunk = "%02d,\n" % n
+      stream += chunk
+      db.append_job_output(job, chunk)
+    out, dropped = db.get_job_output(job)
+    assert out == stream[-10:]
+    assert dropped == len(stream) - 10
+    with db._conn() as conn:
+      rows = conn.execute("SELECT COUNT(*) FROM job_output_chunks WHERE job_id = ?", (job,)).fetchone()[0]
+    assert rows < 40
+
+  def test_blob_not_rewritten_on_append(self, tmp_path):
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    db.append_job_output(job, "x")
+    with db._conn() as conn:
+      assert conn.execute("SELECT output FROM jobs WHERE id = ?", (job,)).fetchone()["output"] is None
+
+  def test_legacy_blob_is_prefix_of_chunks(self, tmp_path):
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    with db._conn() as conn:
+      conn.execute("UPDATE jobs SET output = 'old\n', output_dropped = 3 WHERE id = ?", (job,))
+    db.append_job_output(job, "new\n")
+    assert db.get_job_output(job) == ("old\nnew\n", 3)
+
+  def test_get_job_status_narrow(self, tmp_path):
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    assert set(db.get_job_status(job)) == {"id", "status", "node_id", "claim_token"}
+    assert db.get_job_status(job)["status"] == STATUS_PENDING
+    assert db.get_job_status(9999) is None
+
   def test_tail_cut_on_character_boundary(self, monkeypatch):
     monkeypatch.setattr(dbmod, "_JOB_OUTPUT_MAX_BYTES", 5)
     kept, dropped = dbmod._append_output_tail("", "aé€b", 0)  # 1 + 2 + 3 + 1 bytes
@@ -219,18 +257,62 @@ class TestPostgreSQL:
     assert "COALESCE(kind, 'convert') = ANY(%s)" in select.args[0]
     assert ["convert", "repair"] in list(select.args[1])
 
-  def test_append_and_get_output(self):
+  def test_append_inserts_chunk_without_rewriting_blob(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.rowcount = 1
+    cur.fetchone.return_value = {"total": 10}
+    db.append_job_output(4, "b")
+    sqls = [c.args[0] for c in cur.execute.call_args_list]
+    insert = next(c for c in cur.execute.call_args_list if c.args[0].startswith("INSERT INTO job_output_chunks"))
+    assert insert.args[1] == (4, 1, "b")
+    lock = sqls.index("SELECT id FROM jobs WHERE id = %s FOR UPDATE")
+    assert lock < sqls.index(insert.args[0])
+    assert not any(q.startswith("UPDATE jobs SET output") for q in sqls)
+    assert not any(q.startswith("DELETE FROM job_output_chunks") for q in sqls)
+
+  def test_append_ignores_empty_and_missing_job(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.fetchone.return_value = None
+    before = cur.execute.call_count
+    db.append_job_output(4, "")
+    assert cur.execute.call_count == before
+    db.append_job_output(4, "c")
+    assert not any("INSERT INTO job_output_chunks" in c.args[0] for c in cur.execute.call_args_list)
+    assert not any("SUM(size)" in c.args[0] for c in cur.execute.call_args_list)
+
+  def test_append_trims_oldest_chunks_over_twice_cap(self, monkeypatch):
+    monkeypatch.setattr(dbmod, "_JOB_OUTPUT_MAX_BYTES", 10)
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.rowcount = 1
+    cur.fetchone.return_value = {"total": 25}
+    cur.fetchall.return_value = [{"id": 1, "size": 8}, {"id": 2, "size": 8}, {"id": 3, "size": 9}]
+    db.append_job_output(4, "x")
+    delete = next(c for c in cur.execute.call_args_list if c.args[0].startswith("DELETE FROM job_output_chunks"))
+    assert delete.args[1] == (4, 1)
+    update = cur.execute.call_args_list[-1]
+    assert update.args[0].startswith("UPDATE jobs SET output_dropped") and update.args[1] == (8, 4)
+
+  def test_get_output_joins_legacy_and_chunks(self):
     cur, modules = _pg()
     db = _pg_db(cur, modules)
     cur.fetchone.return_value = {"output": "a", "output_dropped": 2}
-    db.append_job_output(4, "b")
-    update = cur.execute.call_args_list[-1]
-    assert update.args[0].startswith("UPDATE jobs SET output") and update.args[1] == ("ab", 2, 4)
-    assert db.get_job_output(4) == ("a", 2)
+    cur.fetchall.return_value = [{"text": "b"}, {"text": "c"}]
+    assert db.get_job_output(4) == ("abc", 2)
     cur.fetchone.return_value = None
     assert db.get_job_output(4) is None
-    db.append_job_output(4, "c")
-    db.append_job_output(4, "")
+
+  def test_get_job_status_selects_narrow_columns(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.fetchone.return_value = {"id": 4, "status": "running", "node_id": "n", "claim_token": "t"}
+    assert db.get_job_status(4)["status"] == "running"
+    sql = cur.execute.call_args_list[-1].args[0]
+    assert "SELECT id, status, node_id, claim_token FROM jobs" in sql and "*" not in sql
+    cur.fetchone.return_value = None
+    assert db.get_job_status(4) is None
 
   def test_nodes_missing_capability(self):
     cur, modules = _pg(fetchall=[{"name": "sma-slave0"}])

@@ -1782,7 +1782,7 @@ class TestBulkJobsAction:
     """Running subprocesses must be cancelled before their rows disappear
     so we don't orphan the ffmpeg child process."""
     h = self._make({"action": "delete", "ids": [7]})
-    h.server.job_db.get_job.return_value = {"id": 7, "status": "running"}
+    h.server.job_db.get_job_status.return_value = {"id": 7, "status": "running"}
     h.server.job_db.delete_jobs.return_value = [7]
     h._post_jobs_bulk()
     h.server.cancel_job.assert_called_with(7)
@@ -2783,10 +2783,8 @@ class TestBulkJobActions:
   def test_delete_cancels_running_first(self):
     body = json.dumps({"action": "delete", "ids": [1, 2]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job.side_effect = [
+    h.server.job_db.get_job_status.side_effect = [
       {"id": 1, "status": "running"},
-      {"id": 1, "status": "running"},  # called twice in nested check
-      {"id": 2, "status": "failed"},
       {"id": 2, "status": "failed"},
     ]
     h.server.job_db.delete_jobs.return_value = [1, 2]
