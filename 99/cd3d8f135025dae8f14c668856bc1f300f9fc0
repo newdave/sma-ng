@@ -1,0 +1,32 @@
+resources/cli/commands.py
+  s_0220a4523949e6::t_1d88377c511619 210-211
+resources/cli/routing.py
+  s_0220a4523949e6::t_fd32f9fd481fab 120
+  s_0220a4523949e6::t_0254fec4836256 15-16
+  s_0220a4523949e6::t_7364b709423ade 93-98,100-106,116-119,121
+tests/test_cli_commands.py
+  s_0220a4523949e6::t_4520c97af52299 71-74,76-79
+  s_0220a4523949e6::t_f7e75c50880e5f 75
+docs/troubleshooting.md
+  s_0220a4523949e6::t_db8dc33674c2b2 638-647
+tests/test_cli_daemon.py
+  s_0220a4523949e6::t_5ff8e440913076 308-325
+docs/docker-quickstart.md
+  s_0220a4523949e6::t_289f51fe5b0924 199-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "99cd3d8f135025dae8f14c668856bc1f300f9fc0",
+  "prompts": {},
+  "sessions": {
+    "s_0220a4523949e6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "36dd6906-e307-438a-9651-a5729f95e0ce",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
