@@ -1873,7 +1873,7 @@ class TestUnknownSourceBitrateEncoderFamilies:
       assert "-maxrate:v" not in args
       assert "-bufsize" not in args
 
-  @pytest.mark.parametrize("vcodec", ["h264_v4l2m2m", "h264_omx", "hevc_v4l2m2m"])
+  @pytest.mark.parametrize("vcodec", ["h264_v4l2m2m", "hevc_v4l2m2m"])
   @pytest.mark.parametrize("height, expected_kbps", [(2160, 20000), (1080, 6000), (720, 3000)])
   def test_no_quality_mode_encoder_uses_resolution_fallback(self, tmp_yaml, make_media_info, vcodec, height, expected_kbps):
     mp = self._make_mp(tmp_yaml, vcodec, global_quality=0, vmaxbitrate=0)
@@ -10391,6 +10391,15 @@ class TestOutputLargerThanInput:
     warnings = self._warnings(mp)
     assert any("[output-larger-than-input]" in w for w in warnings)
     assert all("\n" not in w for w in warnings)
+
+  def test_copy_fallback_strips_legacy_vsync_from_preopts(self, tmp_path):
+    # FFmpeg 9.1 aborts on -vsync before -i; the encode moved it into postopts already.
+    mp = self._mp()
+    mp.settings.preopts = ["-fflags", "+genpts", "-vsync", "0"]
+    src, big = self._files(tmp_path)
+    _result, calls = self._run(mp, src, big, self._info(), self._options(str(src)), postopts=("-fps_mode", "passthrough"))
+    assert calls[1][2] == ["-fflags", "+genpts"]
+    assert calls[1][3][:2] == ["-fps_mode", "passthrough"]
 
   def test_in_place_mp4_copy_keeps_first_output_name(self, tmp_path):
     # x.mp4 -> x.mp4: convert() renamed the input to x.mp4.original, so a plain

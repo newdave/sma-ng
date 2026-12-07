@@ -20,7 +20,10 @@ SMA-NG supports Intel QSV, VAAPI, NVIDIA NVENC and Apple VideoToolbox. AMD AMF i
 VAAPI.
 
 The Docker image builds FFmpeg 9.1 (`FFMPEG_VERSION` in `docker/Dockerfile`) with VAAPI and NVENC support, and
-with Intel QSV (oneVPL) on amd64.
+with Intel QSV (oneVPL) on amd64. FFmpeg 9 removed OpenMAX: a configured `h264_omx` now encodes with software
+`h264` (libx264) and logs an `[omx-removed]` warning. SMA-NG adds no automatic hardware decode for it, so a GPU
+profile does not hand GPU frames to libx264. Select `h264_v4l2m2m` if the hardware and driver support it, or replace
+`h264_omx` with `h264`.
 
 When a hardware encode fails, the default `fallback-policy: aggressive` retries along a ladder that ends in a
 software encode, so the job still finishes. See [Full-software fallback](configuration.md#full-software-fallback)
@@ -87,7 +90,7 @@ bitrate target and lets constant quality drive the encode:
 
 - Software x264 and x265, and VideoToolbox on Apple Silicon, keep a `max-bitrate` ceiling as a capped CRF.
 - Other encoders drop the VBV `maxrate` and `bufsize` values, because they reject or ignore VBV without a bitrate.
-- Encoders that have no constant-quality mode (for example VideoToolbox on Intel Macs, V4L2 M2M, OMX, and the
+- Encoders that have no constant-quality mode (for example VideoToolbox on Intel Macs, V4L2 M2M, and the
   software `mpeg4`/`divx`, `theora`, `h263` and `flv` encoders) get a conservative target by output height: 20000 kbps for 2160p, 10000 for 1440p, 6000 for 1080p, 3000 for 720p and 1500 below
   that, never above `max-bitrate`.
 
@@ -270,7 +273,18 @@ base:
 
 Supported NVENC encoders: `h264_nvenc`, `h265_nvenc`, `av1nvenc`. With `gpu: nvenc`, SMA-NG uses the `cuda`
 hwaccel and the `cuvid` decoders (`hevc_cuvid`, `h264_cuvid`, `vp9_cuvid`, `av1_cuvid`, `vc1_cuvid`).
-`h264_nvenc_cuda` and `h265_nvenc_cuda` are variants that scale with `scale_cuda` instead of `scale_npp`.
+H.264 and HEVC NVENC use `scale_cuda`, including the `h264_nvenc_cuda` and `h265_nvenc_cuda` aliases.
+FFmpeg 9 removed `scale_npp`. Update custom NVIDIA scaling filters to `scale_cuda`.
+The Docker build uses Video Codec SDK 13.0 headers (`nv-codec-headers` `n13.0.19.1`) and requires NVIDIA driver
+570.0 or newer on the host for NVENC. An older driver fails with `Driver does not support the required nvenc API
+version`; see
+[Troubleshooting](troubleshooting.md#nvenc-fails-with-driver-does-not-support-the-required-nvenc-api-version).
+Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings. FFmpeg 9.1 NVENC takes 10-bit 4:2:0 only as
+`p010le`, so `pix-fmt: [yuv420p10le]` is sent to `scale_cuda` as `format=p010le`.
+
+**H.264 NVENC profile default changed.** With no `profile` set, FFmpeg 9.1 encodes `h264_nvenc` at the High profile.
+FFmpeg 8.1.2 used Main. SMA-NG does not pin a profile, so the image now writes High. Set `profile: [main]` for
+playback devices that only accept Main.
 NVENC takes constant quality through `-qp`. It has no `qsv:` or `vaapi:` subblock. The NVENC encoders never emit
 `codec-parameters`, so raw FFmpeg flags that you put there are silently dropped for NVENC.
 

@@ -23,7 +23,11 @@ ARG FFMPEG_VERSION=9.1
 # upstream changes the NVENC struct layout ahead of an FFmpeg release
 # (e.g. post-n13.0.19.0 split NV_ENC_CLOCK_TIMESTAMP_SET.countingType into
 # countingTypeLSB/countingTypeMSB). Bump in lockstep with FFMPEG_VERSION.
-ARG NV_CODEC_HEADERS_VERSION=n13.0.19.0
+# n13.0.19.1 is Video Codec SDK 13.0.19: NVENC needs NVIDIA driver 570.0 or
+# newer (13.1 headers would raise that to 610.0). It still defines
+# CUDA_ARRAY3D_VIDEO_ENCODE_DECODE and cuMemHostAlloc, which FFmpeg 9.1's
+# configure probes for the CUDA-array decode path.
+ARG NV_CODEC_HEADERS_VERSION=n13.0.19.1
 # Injected automatically by Docker Buildx for multi-arch builds
 ARG TARGETARCH
 
@@ -48,6 +52,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     # Build tools
     build-essential \
     ccache \
+    clang \
     cmake \
     git \
     nasm \
@@ -143,6 +148,7 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
     --enable-libdrm \
     ${VPL_FLAG} \
     --enable-ffnvcodec \
+    --enable-cuda-llvm \
     --enable-libx264 \
     --enable-libx265 \
     --enable-libmp3lame \
