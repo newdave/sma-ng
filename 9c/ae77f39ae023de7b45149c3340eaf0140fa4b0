@@ -1,0 +1,19 @@
+.plane/plane.sh
+  s_edfa057753183b::t_beca6140b62969 6-7,11-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9cae77f39ae023de7b45149c3340eaf0140fa4b0",
+  "prompts": {},
+  "sessions": {
+    "s_edfa057753183b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ba126fe-c2a5-4a4d-af7a-7f7fa736b80a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
