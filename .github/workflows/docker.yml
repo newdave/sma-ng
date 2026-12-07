@@ -8,10 +8,11 @@ name: Docker
 #                  were skipped for an already tested tree): reuse the platforms
 #                  of :tree-<hash> and build only the missing ones, then push
 #                  ghcr.io/<repo>:latest, :main, :sha-<short> and :tree-<hash>
-#                  (linux/amd64 + linux/arm64).
-#   from release.yml (with ref + version) when a release is created: reuse the
-#                  platforms of :tree-<hash> of the release commit, build the
-#                  rest, then push X.Y.Z, X.Y, X and latest (linux/amd64 +
+#                  (linux/amd64 only: arm64 builds only for releases, to save
+#                  arm64 runner minutes).
+#   from release.yml (with ref + version) when a release is created: build in
+#                  full (SBOM, provenance, Trivy; never a reused tree image),
+#                  then push X.Y.Z, X.Y, X and latest (linux/amd64 +
 #                  linux/arm64).
 # The tree hash identifies the content, so an image is built once and retagged.
 # A missing or unreadable tree tag means a normal full build (scripts/ci-tree-image.sh).
@@ -91,13 +92,13 @@ jobs:
           ref="${CALL_REF:-${PR_HEAD:-$GITHUB_SHA}}"
           amd64='{"arch":"amd64","platform":"linux/amd64","runner":"ubuntu-latest","cache":"main","regcache":"buildcache"}'
           arm64='{"arch":"arm64","platform":"linux/arm64","runner":"ubuntu-24.04-arm","cache":"main-arm64","regcache":"buildcache-arm64"}'
+          # Only releases build arm64; main, PR and dispatch images are amd64 only.
           matrix="{\"include\":[$amd64]}"
           if [ -n "$VERSION" ]; then
             release=true; push=true; channel=release
             matrix="{\"include\":[$amd64,$arm64]}"
           elif [ "$EVENT" = "push" ]; then
             push=true; channel=main
-            matrix="{\"include\":[$amd64,$arm64]}"
           elif [ "$EVENT" = "pull_request" ] && [ "$PR_REPO" = "$GITHUB_REPOSITORY" ] && [ "$ACTOR" != "dependabot[bot]" ]; then
             # Same-repository PRs push only :tree-<hash>; fork and Dependabot
             # tokens cannot write packages.
@@ -322,7 +323,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Pushed untagged; the merge job tags the multi-arch manifest.
+      # Pushed untagged; the merge job tags the multi-arch manifest. The test
+      # build above already exported the GHA cache, so this step refreshes only
+      # the registry cache (the fallback when GHA evicts a scope, as arm64's
+      # can between releases).
       - name: Push image
         id: push
         if: needs.plan.outputs.push == 'true' && github.event_name != 'pull_request'
@@ -340,9 +344,7 @@ jobs:
           cache-from: |
             type=gha,scope=${{ matrix.cache }}
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ matrix.regcache }}
-          cache-to: |
-            type=gha,mode=max,scope=${{ matrix.cache }}
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ matrix.regcache }},mode=max
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ matrix.regcache }},mode=max
           build-args: |
             SMA_GIT_SHA=${{ needs.plan.outputs.sha }}
 
