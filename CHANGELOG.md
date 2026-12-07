@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.72](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.71...sma-ng-v3.2.72) (2026-12-07)
+
+
+### Bug Fixes
+
+* **video:** warn when strip-dolby-vision cannot strip a copied stream ([#335](https://github.com/newdave/sma-ng/issues/335)) ([5403883](https://github.com/newdave/sma-ng/commit/54038836074e9dcb8c39d6c1f8239d866b5be239))
+
+
+### Documentation
+
+* troubleshooting.md and configuration.md list the new case. ([5403883](https://github.com/newdave/sma-ng/commit/54038836074e9dcb8c39d6c1f8239d866b5be239))
+
 ## [3.2.71](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.70...sma-ng-v3.2.71) (2026-12-07)
 
 
