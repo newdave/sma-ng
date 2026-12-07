@@ -174,6 +174,7 @@ def _gen_mp(tmp_yaml, **settings_overrides):
   conv = MagicMock()
   conv.ffmpeg.codecs = {"h264": {"encoders": ["libx264"]}, "hevc": {"encoders": ["libx265"]}, "aac": {"encoders": ["aac"]}}
   conv.ffmpeg.pix_fmts = {"yuv420p": 8}
+  conv.ffmpeg.bsfs = {"dovi_rpu", "filter_units", "hevc_mp4toannexb"}
   mp = MediaProcessor.__new__(MediaProcessor)
   mp.settings = settings
   mp.converter = conv
@@ -318,6 +319,97 @@ class TestDolbyVisionProfile5:
     with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
       _options, _preopts, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=_dv_info(make_media_info, 8))
     assert postopts[postopts.index("-strict") + 1] == "unofficial"
+
+
+class TestStripDolbyVision:
+  @staticmethod
+  def _run(mp, info, vcodecs=("hevc", "h264")):
+    mp.settings.vcodec = list(vcodecs)
+    mp.settings.output_format = "mp4"
+    with patch("resources.mediaprocessor.Converter.encoder", return_value=None), patch("resources.mediaprocessor.Converter.codec_name_to_ffprobe_codec_name", side_effect=lambda c: c):
+      options, _preopts, postopts, *_ = mp.generateOptions("/fake/input.mkv", info=info)
+    return options, postopts
+
+  def test_profile_8_copy_strips_rpu_record_and_el(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    options, postopts = self._run(mp, _dv_info(make_media_info, 8))
+    assert options["video"]["codec"] == "copy"
+    bsf = options["video"]["bsf"]
+    assert bsf.startswith("dovi_rpu=strip=1,filter_units=remove_types=")
+    assert "63" in bsf.rsplit("=", 1)[1].split("|")
+    assert "unofficial" not in postopts
+    assert postopts[postopts.index("-tag:v") + 1] == "hvc1"
+
+  def test_side_data_only_source_keeps_dolby_vision(self, tmp_yaml, make_media_info):
+    # Frame side data alone does not name the profile; it could be profile 5,
+    # which has no base layer, so Dolby Vision is kept.
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    info = make_media_info(video_codec="hevc")
+    info.video.framedata = {"side_data_list": [{"side_data_type": "Dolby Vision Metadata"}]}
+    options, postopts = self._run(mp, info)
+    assert "dovi_rpu" not in (options["video"].get("bsf") or "")
+    assert postopts[postopts.index("-strict") + 1] == "unofficial"
+    assert any("profile is unknown" in w for w in _warnings(mp))
+
+  def test_ffmpeg_without_dovi_rpu_keeps_dolby_vision(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    mp.converter.ffmpeg.bsfs = {"filter_units"}
+    options, postopts = self._run(mp, _dv_info(make_media_info, 8))
+    assert "dovi_rpu" not in (options["video"].get("bsf") or "")
+    assert postopts[postopts.index("-strict") + 1] == "unofficial"
+    assert any("no dovi_rpu bitstream filter" in w for w in _warnings(mp))
+
+  def test_av1_output_strips_without_filter_units(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    assert mp._video_bsf(_dv_info(make_media_info, 10, codec="av1").video, "av1") == "dovi_rpu=strip=1"
+
+  def test_copy_fallback_strips(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    mp.settings.output_format = "mkv"
+    video = _dv_info(make_media_info, 8).video
+    assert mp._copy_video_bsf(video, "mkv", mp._video_bsf(video, video.codec)).startswith("dovi_rpu=strip=1")
+
+  def test_reencode_to_hevc_strips_output(self, tmp_yaml, make_media_info):
+    # libx265 re-emits the RPU from frame side data, so the encoded stream is filtered too.
+    mp = _gen_mp(tmp_yaml, force_reencode=True)
+    mp.settings.strip_dolby_vision = True
+    options, _postopts = self._run(mp, _dv_info(make_media_info, 8), vcodecs=("h265",))
+    assert options["video"]["codec"] != "copy"
+    assert options["video"]["bsf"].startswith("dovi_rpu=strip=1")
+
+  def test_profile_5_keeps_dolby_vision_and_warns(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    options, postopts = self._run(mp, _dv_info(make_media_info, 5))
+    assert "dovi_rpu" not in (options["video"].get("bsf") or "")
+    assert postopts[postopts.index("-strict") + 1] == "unofficial"
+    assert any("strip-dolby-vision is on" in w and "[dolby-vision-p5]" in w for w in _warnings(mp))
+
+  def test_off_by_default(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    assert mp.settings.strip_dolby_vision is False
+    options, postopts = self._run(mp, _dv_info(make_media_info, 8))
+    assert "dovi_rpu" not in (options["video"].get("bsf") or "")
+    assert postopts[postopts.index("-strict") + 1] == "unofficial"
+
+  def test_config_key_default_and_profile_overlay(self, tmp_yaml):
+    with patch("resources.readsettings.ReadSettings._validate_binaries"):
+      from resources.readsettings import ReadSettings
+
+      overrides = {"base": {"video": {"strip-dolby-vision": True}}, "profiles": {"keep-dv": {"video": {"strip-dolby-vision": False}}}}
+      assert ReadSettings(tmp_yaml({})).strip_dolby_vision is False
+      assert ReadSettings(tmp_yaml(overrides)).strip_dolby_vision is True
+      assert ReadSettings(tmp_yaml(overrides), profile="keep-dv").strip_dolby_vision is False
+
+  def test_h264_output_has_no_dovi_filter(self, tmp_yaml, make_media_info):
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    assert mp._video_bsf(_dv_info(make_media_info, 8).video, "h264") is None
 
 
 class TestPerJobIsolation:

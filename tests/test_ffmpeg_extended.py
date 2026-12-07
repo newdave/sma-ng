@@ -66,6 +66,15 @@ class TestFFMpegCodecsProperty:
     assert result == {}
 
 
+class TestFFMpegBsfsProperty:
+  def test_parses_names_and_probes_once(self):
+    ff = _make_ffmpeg()
+    with patch.object(ff, "_get_stdout", return_value="Bitstream filters:\naac_adtstoasc\ndovi_rpu\nfilter_units\n\n") as probe:
+      assert ff.bsfs == {"aac_adtstoasc", "dovi_rpu", "filter_units"}
+      assert "dovi_rpu" in ff.bsfs
+    probe.assert_called_once()
+
+
 # ---------------------------------------------------------------------------
 # hwaccels property
 # ---------------------------------------------------------------------------
