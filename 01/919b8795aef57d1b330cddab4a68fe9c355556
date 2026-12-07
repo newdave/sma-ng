@@ -1,0 +1,19 @@
+docs/hardware-acceleration.md
+  s_adf9cc542ad893::t_d7e1b3c6bb069a 282-284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "01919b8795aef57d1b330cddab4a68fe9c355556",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
