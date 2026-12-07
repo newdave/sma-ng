@@ -1,0 +1,42 @@
+tests/test_naming.py
+  s_f3845c961a5979::t_3d6a633c3d538a 170,182,742,747,774,1477-1479,1573-1574,1678,1686,1690
+  s_f3845c961a5979::t_61ea1c3e7a5830 332,351,404,1009,1017,1022,1028,1256,1327
+  s_f3845c961a5979::t_35a63a9c4a3f8b 899-981
+docs/configuration.md
+  s_f3845c961a5979::t_650d83a707bb56 668-683,687-691
+resources/config_schema.py
+  s_f3845c961a5979::t_bb6b2a88812c62 522,524-528,530,534-538
+tests/test_job_telemetry.py
+  s_f3845c961a5979::t_3d6a633c3d538a 45-46
+setup/sma-ng.yml.sample
+  s_f3845c961a5979::t_db1eaea4c94008 256-264
+resources/naming.py
+  s_f3845c961a5979::t_d0120f2c181112 79,81-82
+  s_f3845c961a5979::t_a5f124335013b1 507
+  s_f3845c961a5979::t_bb6b2a88812c62 150-153
+  s_f3845c961a5979::t_cd15130871349e 224
+  s_f3845c961a5979::t_24002c7222df47 114,116-119,121-122
+  s_f3845c961a5979::t_df3b24e78cb042 88,90-97
+  s_f3845c961a5979::t_2e2f52fd744d3b 424-442
+  s_f3845c961a5979::t_65c58da7be6675 308-309,311-313
+  s_f3845c961a5979::t_0f912abc170a95 571-575
+  s_f3845c961a5979::t_d2c7534497e895 518
+  s_f3845c961a5979::t_2d9f21439c509c 310
+  s_f3845c961a5979::t_e394775f22e100 21-24,27-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5eb804d097c879a89df714c7e758a4633ea1c36c",
+  "prompts": {},
+  "sessions": {
+    "s_f3845c961a5979": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "282d88b5-b195-4bda-9950-a7604094faac",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
