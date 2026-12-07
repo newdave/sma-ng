@@ -2220,6 +2220,78 @@ def _make_mp():
       return mp
 
 
+class TestHearingImpairedSubtitleLanguages:
+  """An SDH-only language must neither relax the whitelist nor be dropped."""
+
+  def _mp(self, embed_image_subs=False):
+    mp = _make_mp()
+    mp.settings.awl = []
+    mp.settings.swl = ["eng"]
+    mp.settings.adl = None
+    mp.settings.sdl = None
+    mp.settings.audio_original_language = False
+    mp.settings.subtitle_original_language = False
+    mp.settings.ignored_subtitle_dispositions = ["comment", "hearing_impaired"]
+    mp.settings.embedimgsubs = embed_image_subs
+    return mp
+
+  def _sub(self, make_stream, index, lang, codec="subrip", hi=False):
+    return make_stream(type="subtitle", codec=codec, index=index, metadata={"language": lang}, disposition={"default": False, "forced": False, "hearing_impaired": hi})
+
+  def _info(self, *subs):
+    info = MediaInfo()
+    info.streams = list(subs)
+    return info
+
+  def test_sdh_only_english_keeps_whitelist(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "kor"))
+    _, swl = mp.safeLanguage(info)
+    assert swl == ["eng"]
+
+  def test_no_english_at_all_still_relaxes(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "kor"), self._sub(make_stream, 3, "fra"))
+    _, swl = mp.safeLanguage(info)
+    assert swl == []
+
+  def test_sdh_only_language_has_no_non_hi_alternative(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "kor"))
+    assert mp._non_hi_subtitle_languages(info) == {"kor"}
+
+  def test_language_with_plain_track_prefers_it(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng"))
+    assert mp._non_hi_subtitle_languages(info) == {"eng"}
+
+  def test_dropped_image_track_is_not_an_alternative(self, make_stream):
+    mp = self._mp(embed_image_subs=False)
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng", codec="hdmv_pgs_subtitle"))
+    assert mp._non_hi_subtitle_languages(info) == set()
+
+  def test_embeddable_image_track_is_an_alternative(self, make_stream):
+    mp = self._mp(embed_image_subs=True)
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng", codec="hdmv_pgs_subtitle"))
+    assert mp._non_hi_subtitle_languages(info) == {"eng"}
+
+  def test_external_plain_track_is_an_alternative(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True))
+    external = self._sub(make_stream, 0, "eng", codec="srt")
+    assert mp._non_hi_subtitle_languages(info) == set()
+    assert mp._non_hi_subtitle_languages(info, extra_streams=[external]) == {"eng"}
+
+  def test_sdh_only_english_survives_filter(self, make_stream):
+    mp = self._mp()
+    mp.settings.force_subtitle_defaults = False
+    mp.settings.unique_subtitle_dispositions = False
+    sdh = self._sub(make_stream, 2, "eng", hi=True)
+    info = self._info(sdh, self._sub(make_stream, 3, "kor"))
+    prefer = "eng" in mp._non_hi_subtitle_languages(info)
+    assert mp._subtitle_passes_filter(sdh, ["eng"], [], [], prefer_non_hi_subs=prefer) is True
+
+
 class TestValidLanguage:
   def test_empty_whitelist_allows_any(self):
     mp = _make_mp()

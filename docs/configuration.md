@@ -540,7 +540,7 @@ Generates an additional stereo stream for device compatibility. Disabled unless 
 | `ignore-embedded-subs` | bool | `false` | Ignore subtitle streams already in the source: they are not copied and external-subtitle downloads treat the file as having none |
 | `force-default` | bool | `false` | Override the source default subtitle stream |
 | `unique-dispositions` | bool | `false` | One subtitle stream per disposition per language |
-| `ignored-dispositions` | list | | Skip subs with these dispositions |
+| `ignored-dispositions` | list | | Skip subs with these dispositions. `hearing_impaired` drops an SDH track only when the same language has a plain track that is kept (see below) |
 | `encoding` | string | | Manual character-set override passed to FFmpeg as `-sub_charenc` for every subtitle source. Rarely needed: external sidecar files have their encoding auto-detected per file (see below), and the detected value wins over this global setting for that file. |
 | `remove-bitstream-subs` | bool | `false` | Remove bitstream subtitle formats |
 | `include-original-language` | bool | `false` | Include original language subs |
@@ -583,6 +583,10 @@ Look for `[adaptive-subtitle-container]` in the log.
 | `codecs` | list | `[]` | Codec priority for sorting |
 
 As for audio, the first sort key has the highest priority and later keys only break ties.
+
+With `hearing_impaired` in `ignored-dispositions`, an SDH (hearing-impaired) track is kept when it is the only
+subtitle in its language. It also counts as that language being present, so it does not relax `languages` to
+"all languages". A plain image track counts as an alternative only when `embed-image-subs` keeps it.
 
 ### base.subtitle.cleanit
 
