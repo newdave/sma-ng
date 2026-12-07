@@ -279,7 +279,9 @@ The Docker build uses Video Codec SDK 13.0 headers (`nv-codec-headers` `n13.0.19
 570.0 or newer on the host for NVENC. An older driver fails with `Driver does not support the required nvenc API
 version`; see
 [Troubleshooting](troubleshooting.md#nvenc-fails-with-driver-does-not-support-the-required-nvenc-api-version).
-Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings. FFmpeg 9.1 NVENC takes 10-bit 4:2:0 only as
+Existing SMA-NG NVENC preset settings keep their FFmpeg 8 meanings: FFmpeg 9 removed the `slow`, `medium` and `fast`
+names, so they (and numeric 1-3) map to `p7`, `p4` and `p1`, and any other unknown name is repaired to `p4` with a
+warning. When the input is not on the GPU, SMA-NG inserts `hwupload_cuda` before `scale_cuda`. FFmpeg 9.1 NVENC takes 10-bit 4:2:0 only as
 `p010le`, so `pix-fmt: [yuv420p10le]` is sent to `scale_cuda` as `format=p010le`.
 
 **H.264 NVENC profile default changed.** With no `profile` set, FFmpeg 9.1 encodes `h264_nvenc` at the High profile.
