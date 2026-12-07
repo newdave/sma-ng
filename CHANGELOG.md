@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.74](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.73...sma-ng-v3.2.74) (2026-12-07)
+
+
+### Bug Fixes
+
+* **cli:** never run sma convert beside a running daemon's queue ([#342](https://github.com/newdave/sma-ng/issues/342)) ([3190e6c](https://github.com/newdave/sma-ng/commit/3190e6c7e2eb35df6b4c40e23e5fee69bfb14310))
+
 ## [3.2.73](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.72...sma-ng-v3.2.73) (2026-12-07)
 
 
