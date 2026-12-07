@@ -1,0 +1,138 @@
+tests/test_worker_reliability.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 106,144,149,155,162,168,174,180,242
+resources/processor/failures.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 312
+tests/mediaprocessor/helpers.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-48
+tests/mediaprocessor/test_mp_streams.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-1451
+resources/daemon/handler.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1271-1272
+tests/mediaprocessor/test_mp_video.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-1740
+.github/workflows/codeql.yml
+  s_ccde8c983d80b9::t_43898e222a4dbf 38,43
+tests/test_avcodecs_hwaccel_argv.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 11,45,50,57-195
+  s_ccde8c983d80b9::t_6d206db4ca3bf4 196-197
+tests/test_docker.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 116,128-135
+  s_ccde8c983d80b9::t_3d89f98415c22b 136
+.agents/mcp_config.json
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-11
+.codex/agents/ffmpeg-args-auditor.toml
+  s_ccde8c983d80b9::t_43898e222a4dbf 31
+resources/daemon/db.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 180-183,200-246,748-749,951,954,956-963,965-970,978-979,1123-1128,1634-1635,1999,2002,2005-2012,2014-2020,2030-2032,2199-2203
+  s_ccde8c983d80b9::t_80f12c6c74ad72 2204-2206
+tests/test_attempt_ladder.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 660-692
+tests/mediaprocessor/test_mp_subtitles.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-632
+.plane/install.json
+  s_ccde8c983d80b9::t_43898e222a4dbf 8-9,52-59
+tests/test_db_job_kinds.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 100-137,260,263-264,266-294,296-303,306-315
+.claude/skills/plane-tasks/SKILL.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 19
+tests/mediaprocessor/test_mp_process.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-1416
+.release-please-manifest.json
+  s_ccde8c983d80b9::t_43898e222a4dbf 2
+resources/daemon/worker.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 384,546,558,674,737
+tests/test_avcodecs.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 24,655,662-663,1698,1704,1710,2419-2437
+tests/test_config_loader.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 92-112
+.agents/skills/plane-tasks/SKILL.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 19
+.gitignore
+  s_ccde8c983d80b9::t_43898e222a4dbf 110-112
+docs/docker-quickstart.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 479-481
+CONTRIBUTING.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 53
+docs/troubleshooting.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 340-348
+docs/hardware-acceleration.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 23-26,93,276-289
+tests/test_job_telemetry.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 10
+tests/mediaprocessor/test_mp_convert.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-1009
+tests/test_handler.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1785,2786
+docker/Dockerfile
+  s_ccde8c983d80b9::t_43898e222a4dbf 26-30,55,151
+tests/mediaprocessor/test_mp_hwaccel.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-1133
+.claude/agents/ffmpeg-args-auditor.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 36
+pyproject.toml
+  s_ccde8c983d80b9::t_43898e222a4dbf 7
+CLAUDE.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 141
+.github/workflows/release.yml
+  s_ccde8c983d80b9::t_43898e222a4dbf 225
+tests/mediaprocessor/test_mp_audio.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-631
+setup/sma-ng.yml.sample
+  s_ccde8c983d80b9::t_43898e222a4dbf 289,291,331-332,336-338
+tests/test_claim_token.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 164,171,278,285
+resources/config_schema.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 159-169,538-539,609,611
+AGENTS.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 86
+resources/mediaprocessor.py
+  s_ccde8c983d80b9::t_2b9767d3d97022 2870-2871
+  s_ccde8c983d80b9::t_43898e222a4dbf 19,26-77,162-202,205-207,240,868,1358-1359,1408-1409,1457-1475,1484-1485,1583,2089-2091,2499-2500,2516,2535-2537,2540,2550,2599-2602,2683-2685,2724-2735,2831-2869,2872-2965,2972,2984,3011,3017,3028,3034,3043,3056,3058-3071,3073-3083,3097,3117,3119-3121,3133,3137,3161-3171,3173-3175,3183,3190,3211,3213-3215,3217,3221,3234,3251,3253-3255,3278-3295,3349,3367-3407,3412,3422,3424-3425,3427-3428,3478,3480-3481,3571,3573-3575,3598,3600-3602,3614-3630,3761-3785,4258-4259,4294-4296,4490,4758-4815,4819-4825,5413-5437,5471,5475-5476,5478-5488,5493,5504-5505,5507-5518,5547-5548,5550-5556,5580-5581,5583-5584,6073
+.github/workflows/docker.yml
+  s_ccde8c983d80b9::t_43898e222a4dbf 273,311,468
+tests/test_worker_start_errors.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 72,81,90-91,98-99,108-109,125,133-134,247,251,253
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 973-1102,1108-1182
+docs/configuration.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 161-171,511-512,515-518,555,593-594,597-602,1066-1067
+docs/migration.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 135-151
+.grok/config.toml
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-5
+tests/mediaprocessor/test_mp_files.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-742
+converter/avcodecs.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 456,1217-1223,1447-1448,1454-1455,1545-1601,1609,1626,1695-1698,1702-1708,2216,2233,2602-2605,2609,2615-2616
+tests/mediaprocessor/test_mp_probe.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-368
+converter/ffmpeg.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 861,873-894
+  s_ccde8c983d80b9::t_c8949859a242ef 895
+tests/mediaprocessor/test_mp_analyzer.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 1-173
+.github/actions/setup-python/action.yml
+  s_ccde8c983d80b9::t_43898e222a4dbf 33
+CHANGELOG.md
+  s_ccde8c983d80b9::t_43898e222a4dbf 3-23
+tests/test_worker.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 147,162,175,188,212-213,229,242,271,288,377,666,963,1001,1126,1153,1171,1195,1360
+tests/test_interrupted_requeue.py
+  s_ccde8c983d80b9::t_43898e222a4dbf 41,111,297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e4b5e83bf7f7526411a2bc8b7b3c90afd0234cf0",
+  "prompts": {},
+  "sessions": {
+    "s_ccde8c983d80b9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f28b3be-9d97-4bdf-9a8d-1ed8e8ab76f6",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
