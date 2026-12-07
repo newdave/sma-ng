@@ -381,7 +381,7 @@ class ConversionWorker(threading.Thread):
     outage must not kill a healthy conversion.
     """
     try:
-      row = self.job_db.get_job(job_id)
+      row = self.job_db.get_job_status(job_id)
     except Exception:
       self.log.debug("Job %d status poll failed; will retry" % job_id, exc_info=True)
       return None
@@ -543,7 +543,7 @@ class ConversionWorker(threading.Thread):
       # Job is already marked running by claim_next_job()
 
       # Check if job was cancelled before we even start (e.g. cancelled while pending)
-      current = self.job_db.get_job(job_id)
+      current = self.job_db.get_job_status(job_id)
       if current and current.get("status") == "cancelled":
         self.log.info("Job %d was cancelled before processing started" % job_id)
         metrics_prom.record_job_terminal("cancelled", time.monotonic() - job_started_at)
@@ -555,7 +555,7 @@ class ConversionWorker(threading.Thread):
       lock_held = True
 
       # Check again after acquiring lock (may have been cancelled while waiting)
-      current = self.job_db.get_job(job_id)
+      current = self.job_db.get_job_status(job_id)
       if current and current.get("status") == "cancelled":
         self.log.info("Job %d was cancelled while waiting for lock" % job_id)
         metrics_prom.record_job_terminal("cancelled", time.monotonic() - job_started_at)
@@ -671,7 +671,7 @@ class ConversionWorker(threading.Thread):
         )
       else:
         # Don't overwrite a cancelled status set during conversion
-        current = self.job_db.get_job(job_id)
+        current = self.job_db.get_job_status(job_id)
         if current and current.get("status") == "cancelled":
           metrics_prom.record_job_terminal("cancelled", elapsed)
         else:
@@ -734,7 +734,7 @@ class ConversionWorker(threading.Thread):
     elapsed = time.monotonic() - job_started_at
     owner = self._owner_kwargs()
     try:
-      current = self._retry_terminal("status read", lambda: self.job_db.get_job(job_id), job_id)
+      current = self._retry_terminal("status read", lambda: self.job_db.get_job_status(job_id), job_id)
     except Exception:
       current = None
     if current and current.get("status") == "cancelled":

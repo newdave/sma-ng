@@ -144,7 +144,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "cancelled"}
+    db.get_job_status.return_value = {"status": "cancelled"}
     lock_mgr = mock.MagicMock()
     worker = _make_worker(job_db=db, lock_mgr=lock_mgr)
     job = {"id": 2, "path": str(media), "config": "/cfg.ini", "args": None}
@@ -159,7 +159,7 @@ class TestConversionWorkerProcessJob:
     media.write_bytes(b"")
     db = mock.MagicMock()
     # First get_job (before lock): running; second (after lock): cancelled
-    db.get_job.side_effect = [{"status": "running"}, {"status": "cancelled"}]
+    db.get_job_status.side_effect = [{"status": "running"}, {"status": "cancelled"}]
     lock_mgr = mock.MagicMock()
     worker = _make_worker(job_db=db, lock_mgr=lock_mgr)
     job = {"id": 3, "path": str(media), "config": "/cfg.ini", "args": None}
@@ -172,7 +172,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     job = {"id": 4, "path": str(media), "config": "/cfg.ini", "args": None}
@@ -185,7 +185,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(False, None, None))
     media.write_bytes(b"x" * 1234)
@@ -209,8 +209,8 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    # pre-lock and post-lock get_job: running; post-conversion: cancelled
-    db.get_job.side_effect = [
+    # pre-lock and post-lock get_job_status: running; post-conversion: cancelled
+    db.get_job_status.side_effect = [
       {"status": "running"},
       {"status": "running"},
       {"status": "cancelled"},
@@ -226,7 +226,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     lock_mgr = mock.MagicMock()
     worker = _make_worker(job_db=db, lock_mgr=lock_mgr)
     worker._run_conversion = mock.MagicMock(side_effect=RuntimeError("boom"))
@@ -239,7 +239,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     captured = {}
 
@@ -268,7 +268,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     captured = {}
 
@@ -285,7 +285,7 @@ class TestConversionWorkerProcessJob:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     job = {"id": 10, "path": str(media), "config": "/cfg.ini", "args": None}
@@ -374,7 +374,7 @@ class TestIngestFfmpegStderrSidecars:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(False, None, None))
     worker.process_job({"id": 8, "path": str(media), "config": "/cfg.ini", "args": None})
@@ -663,7 +663,7 @@ class TestConversionWorkerRun:
       return None
 
     db.claim_next_job.side_effect = claim_side_effect
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db, lock_mgr=lock_mgr)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     worker.job_event.set()
@@ -960,7 +960,7 @@ class TestOutputVerifyEvent:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker.job_timeout_seconds = 0
     line = '{"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"}'
@@ -998,7 +998,7 @@ class TestRealFormatterEventLines:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker.job_timeout_seconds = 0
     line = _manual_formatted_line({"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"})
@@ -1123,7 +1123,7 @@ class TestPreflightDiskPressureIntegration:
       lambda _p: type("U", (), {"free": 10_000, "total": 100_000, "used": 90_000})(),
     )
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     worker.process_job({"id": 100, "path": str(media), "config": "/cfg.ini", "args": None})
@@ -1150,7 +1150,7 @@ class TestPreflightDiskPressureIntegration:
     monkeypatch.setattr(_mp, "record_failure", lambda c, x: metric_calls.append((c, x)))
 
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     with caplog.at_level(logging.INFO, logger="test.worker"):
@@ -1168,7 +1168,7 @@ class TestPreflightDiskPressureIntegration:
     media.write_bytes(b"x" * 100)
     self._patch_settings(monkeypatch, "/this/path/does/not/exist", 2.0)
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     worker.process_job({"id": 102, "path": str(media), "config": "/cfg.ini", "args": None})
@@ -1192,7 +1192,7 @@ class TestPreflightDiskPressureIntegration:
 
     monkeypatch.setattr(_mp, "record_failure", lambda *a, **kw: None)
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
     worker.process_job({"id": 103, "path": str(media), "config": "/cfg.ini", "args": None})
@@ -1357,7 +1357,7 @@ class TestJobSummaryTelemetry:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
 
     def fake_run(*_a, **_k):

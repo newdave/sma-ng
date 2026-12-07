@@ -38,7 +38,7 @@ class TestWorkerClassification:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(db)
     if stopping:
       worker.stop()
@@ -108,7 +108,7 @@ class TestWorkerClassification:
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     db = mock.MagicMock()
-    db.get_job.return_value = {"status": "running"}
+    db.get_job_status.return_value = {"status": "running"}
     db.requeue_interrupted_job.side_effect = RuntimeError("db down")
     worker = _make_worker(db)
 
