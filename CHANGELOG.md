@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.69](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.68...sma-ng-v3.2.69) (2026-12-07)
+
+
+### Features
+
+* **video:** add strip-dolby-vision to drop DV and keep the base layer ([828e706](https://github.com/newdave/sma-ng/commit/828e70646a286c5c4414554d0527ace1a78f7b0e))
+* **video:** add strip-dolby-vision to drop DV and keep the base layer ([#323](https://github.com/newdave/sma-ng/issues/323)) ([828e706](https://github.com/newdave/sma-ng/commit/828e70646a286c5c4414554d0527ace1a78f7b0e))
+
 ## [3.2.68](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.67...sma-ng-v3.2.68) (2026-12-07)
 
 
