@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.70](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.69...sma-ng-v3.2.70) (2026-12-07)
+
+
+### Documentation
+
+* deployment.md (tags, CI flow, build caching) and README image tags. ([95f3eda](https://github.com/newdave/sma-ng/commit/95f3edade106ea60d7b040a6f00b178ff42d8db1))
+
 ## [3.2.69](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.68...sma-ng-v3.2.69) (2026-12-07)
 
 
