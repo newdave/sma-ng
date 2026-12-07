@@ -520,8 +520,8 @@ class NamingSettings(_Base):
 
 
 class AudioSorting(_Base):
-  sorting: list[str] = Field(default_factory=lambda: ["language", "channels.d", "map", "d.comment"])
-  default_sorting: list[str] = Field(default_factory=lambda: ["channels.d", "map", "d.comment"])
+  sorting: list[str] = Field(default_factory=lambda: ["language", "d.comment", "map"])
+  default_sorting: list[str] = Field(default_factory=lambda: ["d.comment", "map"])
   codecs: list[str] = Field(default_factory=list)
 
 
@@ -591,9 +591,9 @@ class AudioSettings(_Base):
 
 
 class SubtitleSorting(_Base):
-  sorting: list[str] = Field(default_factory=lambda: ["language", "d.comment", "d.default.d", "d.forced.d"])
+  sorting: list[str] = Field(default_factory=lambda: ["language", "d.forced.d", "d.default.d", "d.comment"])
   codecs: list[str] = Field(default_factory=list)
-  burn_sorting: list[str] = Field(default_factory=lambda: ["language", "d.comment", "d.default.d", "d.forced.d"])
+  burn_sorting: list[str] = Field(default_factory=lambda: ["d.forced.d", "d.default.d", "d.comment", "language"])
 
 
 class CleanitSettings(_Base):

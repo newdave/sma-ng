@@ -2220,6 +2220,78 @@ def _make_mp():
       return mp
 
 
+class TestHearingImpairedSubtitleLanguages:
+  """An SDH-only language must neither relax the whitelist nor be dropped."""
+
+  def _mp(self, embed_image_subs=False):
+    mp = _make_mp()
+    mp.settings.awl = []
+    mp.settings.swl = ["eng"]
+    mp.settings.adl = None
+    mp.settings.sdl = None
+    mp.settings.audio_original_language = False
+    mp.settings.subtitle_original_language = False
+    mp.settings.ignored_subtitle_dispositions = ["comment", "hearing_impaired"]
+    mp.settings.embedimgsubs = embed_image_subs
+    return mp
+
+  def _sub(self, make_stream, index, lang, codec="subrip", hi=False):
+    return make_stream(type="subtitle", codec=codec, index=index, metadata={"language": lang}, disposition={"default": False, "forced": False, "hearing_impaired": hi})
+
+  def _info(self, *subs):
+    info = MediaInfo()
+    info.streams = list(subs)
+    return info
+
+  def test_sdh_only_english_keeps_whitelist(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "kor"))
+    _, swl = mp.safeLanguage(info)
+    assert swl == ["eng"]
+
+  def test_no_english_at_all_still_relaxes(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "kor"), self._sub(make_stream, 3, "fra"))
+    _, swl = mp.safeLanguage(info)
+    assert swl == []
+
+  def test_sdh_only_language_has_no_non_hi_alternative(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "kor"))
+    assert mp._non_hi_subtitle_languages(info) == {"kor"}
+
+  def test_language_with_plain_track_prefers_it(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng"))
+    assert mp._non_hi_subtitle_languages(info) == {"eng"}
+
+  def test_dropped_image_track_is_not_an_alternative(self, make_stream):
+    mp = self._mp(embed_image_subs=False)
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng", codec="hdmv_pgs_subtitle"))
+    assert mp._non_hi_subtitle_languages(info) == set()
+
+  def test_embeddable_image_track_is_an_alternative(self, make_stream):
+    mp = self._mp(embed_image_subs=True)
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "eng", codec="hdmv_pgs_subtitle"))
+    assert mp._non_hi_subtitle_languages(info) == {"eng"}
+
+  def test_external_plain_track_is_an_alternative(self, make_stream):
+    mp = self._mp()
+    info = self._info(self._sub(make_stream, 2, "eng", hi=True))
+    external = self._sub(make_stream, 0, "eng", codec="srt")
+    assert mp._non_hi_subtitle_languages(info) == set()
+    assert mp._non_hi_subtitle_languages(info, extra_streams=[external]) == {"eng"}
+
+  def test_sdh_only_english_survives_filter(self, make_stream):
+    mp = self._mp()
+    mp.settings.force_subtitle_defaults = False
+    mp.settings.unique_subtitle_dispositions = False
+    sdh = self._sub(make_stream, 2, "eng", hi=True)
+    info = self._info(sdh, self._sub(make_stream, 3, "kor"))
+    prefer = "eng" in mp._non_hi_subtitle_languages(info)
+    assert mp._subtitle_passes_filter(sdh, ["eng"], [], [], prefer_non_hi_subs=prefer) is True
+
+
 class TestValidLanguage:
   def test_empty_whitelist_allows_any(self):
     mp = _make_mp()
@@ -2722,6 +2794,79 @@ class TestSortStreamsLegacy:
     ]
     result = mp.sortStreams(streams, ["d.default.d"], ["eng"], ["aac"], info)
     assert result[0]["disposition"] == "+default"
+
+  def test_first_key_has_highest_precedence(self, make_stream):
+    # The default audio sorting ends in map/d.comment; language must still win.
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 6, "codec": "aac", "language": "deu", "disposition": ""},
+      {"map": 1, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+      {"map": 2, "channels": 6, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, ["language", "channels.d", "map", "d.comment"], ["eng", "deu"], ["aac"], info)
+    assert [(s["language"], s["map"]) for s in result] == [("eng", 2), ("eng", 1), ("deu", 0)]
+
+  def test_default_audio_sorting_puts_whitelist_first_and_commentary_last(self, make_stream):
+    from resources.config_schema import AudioSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 6, "codec": "aac", "language": "deu", "disposition": ""},
+      {"map": 1, "channels": 6, "codec": "aac", "language": "eng", "disposition": "+comment"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, AudioSorting().sorting, ["eng", "deu"], ["aac"], info)
+    assert [s["map"] for s in result] == [2, 1, 0]
+
+  def test_default_audio_default_sorting_never_picks_commentary(self, make_stream):
+    from resources.config_schema import AudioSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 1, "channels": 6, "codec": "aac", "language": "eng", "disposition": "+comment"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": ""},
+    ]
+    result = mp.sortStreams(streams, AudioSorting().default_sorting, ["eng"], ["aac"], info)
+    assert result[0]["map"] == 2
+
+  def test_default_subtitle_sorting_language_then_forced(self, make_stream):
+    from resources.config_schema import SubtitleSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "codec": "mov_text", "language": "fra", "disposition": "+forced"},
+      {"map": 1, "codec": "mov_text", "language": "eng", "disposition": "+default"},
+      {"map": 2, "codec": "mov_text", "language": "eng", "disposition": "+forced"},
+    ]
+    result = mp.sortStreams(streams, SubtitleSorting().sorting, ["eng", "fra"], [], info)
+    assert [s["map"] for s in result] == [2, 1, 0]
+
+  def test_default_burn_sorting_keeps_forced_first(self, make_stream):
+    from resources.config_schema import SubtitleSorting
+
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "codec": "mov_text", "language": "eng", "disposition": "+default"},
+      {"map": 1, "codec": "mov_text", "language": "fra", "disposition": "+forced"},
+    ]
+    result = mp.sortStreams(streams, SubtitleSorting().burn_sorting, ["eng", "fra"], [], info)
+    assert result[0]["map"] == 1
+
+  def test_later_keys_break_ties_only(self, make_stream):
+    mp = _make_mp()
+    info = self._make_info(make_stream)
+    streams = [
+      {"map": 0, "channels": 2, "codec": "aac", "language": "eng", "disposition": "+forced"},
+      {"map": 1, "channels": 2, "codec": "aac", "language": "fra", "disposition": "+forced"},
+      {"map": 2, "channels": 2, "codec": "aac", "language": "eng", "disposition": "-forced"},
+    ]
+    result = mp.sortStreams(streams, ["language", "d.forced.d"], ["eng", "fra"], ["aac"], info)
+    assert [s["map"] for s in result] == [0, 2, 1]
 
   def test_single_stream_unchanged(self, make_stream):
     mp = _make_mp()

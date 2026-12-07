@@ -1978,7 +1978,9 @@ class MediaProcessor(FileOpsMixin):
     for s in info.subtitle:
       s.metadata["language"] = getAlpha3TCode(s.metadata.get("language"), self.settings.sdl)
 
-    if len(swl) > 0 and not any(s.metadata.get("language") in swl and self.validDisposition(s, self.settings.ignored_subtitle_dispositions) for s in info.subtitle):
+    # An SDH-only track still means the language is present: it is kept when no
+    # plain track of that language exists, so it must not relax the whitelist.
+    if len(swl) > 0 and not any(s.metadata.get("language") in swl and self.validDisposition(s, self._ignored_subtitle_dispositions_except_hi()) for s in info.subtitle):
       self.log.debug("No valid subtitle tracks found, relaxing subtitle language restrictions.")
       swl = []
 
@@ -2386,6 +2388,8 @@ class MediaProcessor(FileOpsMixin):
     self.log.debug("Pool of subtitle image based codecs is %s." % (scodecs_image))
 
     prefer_non_hi_subs = "hearing_impaired" in [BaseCodec.DISPO_ALTS.get(x, x) for x in self.settings.ignored_subtitle_dispositions] and len(info.subtitle) > 1
+    # Drop an SDH track only when its own language has a plain track that will be kept.
+    non_hi_languages = self._non_hi_subtitle_languages(info) if prefer_non_hi_subs else set()
 
     if not self.settings.ignore_embedded_subs:
       for s in info.subtitle:
@@ -2401,7 +2405,7 @@ class MediaProcessor(FileOpsMixin):
           valid_external_subs,
           ripsubopts,
           tagdata,
-          prefer_non_hi_subs=prefer_non_hi_subs,
+          prefer_non_hi_subs=prefer_non_hi_subs and s.metadata.get("language") in non_hi_languages,
           scodecs=scodecs,
           scodecs_image=scodecs_image,
         )
@@ -2420,8 +2424,12 @@ class MediaProcessor(FileOpsMixin):
     prefer_non_hi_external_subs = prefer_non_hi_subs or (
       "hearing_impaired" in [BaseCodec.DISPO_ALTS.get(x, x) for x in self.settings.ignored_subtitle_dispositions] and (len(info.subtitle) + len(valid_external_subs)) > 1
     )
+    if prefer_non_hi_external_subs:
+      external_streams = [x.subtitle[0] for x in valid_external_subs if x.subtitle]
+      non_hi_languages = non_hi_languages | self._non_hi_subtitle_languages(info, extra_streams=external_streams)
 
     for external_sub in valid_external_subs:
+      external_language = external_sub.subtitle[0].metadata.get("language") if external_sub.subtitle else None
       self._process_external_sub(
         external_sub,
         inputfile,
@@ -2431,7 +2439,7 @@ class MediaProcessor(FileOpsMixin):
         subtitle_settings,
         sources,
         tagdata,
-        prefer_non_hi_subs=prefer_non_hi_external_subs,
+        prefer_non_hi_subs=prefer_non_hi_external_subs and external_language in non_hi_languages,
       )
 
     try:
@@ -3468,6 +3476,31 @@ class MediaProcessor(FileOpsMixin):
     self.log.warning("Skipping image-based subtitle (source codec %s): no mp4-compatible codec in the pool %s [adaptive-subtitle-container]." % (source_codec, pool))
     return None
 
+  # ffprobe names of bitmap subtitle codecs; these are only kept when embed-image-subs is on.
+  _IMAGE_SUBTITLE_CODECS = frozenset({"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub"})
+
+  def _ignored_subtitle_dispositions_except_hi(self):
+    """Return ignored subtitle dispositions without hearing_impaired."""
+    return [x for x in self.settings.ignored_subtitle_dispositions if BaseCodec.DISPO_ALTS.get(x, x) != "hearing_impaired"]
+
+  def _non_hi_subtitle_languages(self, info, extra_streams=()):
+    """Return languages that have a non-SDH subtitle track the output can keep.
+
+    An SDH track is dropped in favour of a plain one only when that plain
+    track exists in the same language; image tracks count only when
+    embed-image-subs keeps them. extra_streams adds external sidecar streams.
+    """
+    ignored = self._ignored_subtitle_dispositions_except_hi()
+    languages = set()
+    for s in list(info.subtitle) + list(extra_streams):
+      if any(BaseCodec.DISPO_ALTS.get(d, d) == "hearing_impaired" for d, on in s.disposition.items() if on):
+        continue
+      if s.codec in self._IMAGE_SUBTITLE_CODECS and not self.settings.embedimgsubs:
+        continue
+      if self.validDisposition(s, ignored):
+        languages.add(s.metadata.get("language"))
+    return languages
+
   def _subtitle_passes_filter(self, stream, swl, blocked_subtitle_languages, blocked_subtitle_dispositions, prefer_non_hi_subs=True):
     """Return True if a subtitle stream passes language and disposition filters.
 
@@ -3940,7 +3973,8 @@ class MediaProcessor(FileOpsMixin):
     """
     Sort a list of streams or option dicts by the given key sequence.
 
-    Keys are applied in order and may include codec, channels, language,
+    The first key has the highest precedence; later keys only break ties. Keys
+    may include codec, channels, language,
     original-language, bitrate, map, ua, original, and disposition prefixes
     (e.g. 'd.default'). Append '.a' or '.d' to a key to force ascending or
     descending order. Returns the sorted list without modifying the original.
@@ -3975,7 +4009,9 @@ class MediaProcessor(FileOpsMixin):
     }
 
     if len(streams) > 1:
-      for k in keys:
+      # Stable sorts applied last-to-first so the first key has the highest
+      # precedence and later keys only break ties.
+      for k in reversed(keys):
         sort = output[:]
         reverse = False
         if k.endswith(ASCENDING_SUFFIX):

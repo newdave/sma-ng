@@ -496,9 +496,13 @@ base:
 
 | Option | Type | Description |
 | ----------------- | ---- | -------------------------------------------------- |
-| `sorting` | list | Sort order. Default: `[language, channels.d, map, d.comment]` |
-| `default-sorting` | list | Sort order for default stream selection. Default: `[channels.d, map, d.comment]` |
+| `sorting` | list | Sort order. Default: `[language, d.comment, map]` |
+| `default-sorting` | list | Sort order for default stream selection. Default: `[d.comment, map]` |
 | `codecs` | list | Codec priority for sorting. Default: empty |
+
+Sort keys are listed in priority order: the first key decides the order and later keys only break ties.
+With the default `[language, d.comment, map]`, streams in `languages` come first, in list order; within a language,
+commentary goes last and the rest keep source order.
 
 ### base.audio.universal
 
@@ -536,7 +540,7 @@ Generates an additional stereo stream for device compatibility. Disabled unless 
 | `ignore-embedded-subs` | bool | `false` | Ignore subtitle streams already in the source: they are not copied and external-subtitle downloads treat the file as having none |
 | `force-default` | bool | `false` | Override the source default subtitle stream |
 | `unique-dispositions` | bool | `false` | One subtitle stream per disposition per language |
-| `ignored-dispositions` | list | | Skip subs with these dispositions |
+| `ignored-dispositions` | list | | Skip subs with these dispositions. `hearing_impaired` drops an SDH track only when the same language has a plain track that is kept (see below) |
 | `encoding` | string | | Manual character-set override passed to FFmpeg as `-sub_charenc` for every subtitle source. Rarely needed: external sidecar files have their encoding auto-detected per file (see below), and the detected value wins over this global setting for that file. |
 | `remove-bitstream-subs` | bool | `false` | Remove bitstream subtitle formats |
 | `include-original-language` | bool | `false` | Include original language subs |
@@ -574,9 +578,15 @@ Look for `[adaptive-subtitle-container]` in the log.
 
 | Option | Type | Default | Description |
 | -------------- | ---- | ------- | -------------------------------------------------------------- |
-| `sorting` | list | `[language, d.comment, d.default.d, d.forced.d]` | Sort order for selecting subtitle streams |
-| `burn-sorting` | list | `[language, d.comment, d.default.d, d.forced.d]` | Sort order used to pick the stream to burn in |
+| `sorting` | list | `[language, d.forced.d, d.default.d, d.comment]` | Sort order for selecting subtitle streams |
+| `burn-sorting` | list | `[d.forced.d, d.default.d, d.comment, language]` | Sort order used to pick the stream to burn in |
 | `codecs` | list | `[]` | Codec priority for sorting |
+
+As for audio, the first sort key has the highest priority and later keys only break ties.
+
+With `hearing_impaired` in `ignored-dispositions`, an SDH (hearing-impaired) track is kept when it is the only
+subtitle in its language. It also counts as that language being present, so it does not relax `languages` to
+"all languages". A plain image track counts as an alternative only when `embed-image-subs` keeps it.
 
 ### base.subtitle.cleanit
 
