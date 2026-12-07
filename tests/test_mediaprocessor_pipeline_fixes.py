@@ -406,6 +406,16 @@ class TestStripDolbyVision:
       assert ReadSettings(tmp_yaml(overrides)).strip_dolby_vision is True
       assert ReadSettings(tmp_yaml(overrides), profile="keep-dv").strip_dolby_vision is False
 
+  def test_avc_profile_9_copy_keeps_strict_unofficial(self, tmp_yaml, make_media_info):
+    # dovi_rpu only runs for HEVC/AV1 output, so the DOVI record stays on an
+    # AVC copy and the MP4 muxer still needs -strict unofficial to write it.
+    mp = _gen_mp(tmp_yaml)
+    mp.settings.strip_dolby_vision = True
+    options, postopts = self._run(mp, _dv_info(make_media_info, 9, codec="h264"), vcodecs=("h264",))
+    assert options["video"]["codec"] == "copy"
+    assert "dovi_rpu" not in (options["video"].get("bsf") or "")
+    assert postopts[postopts.index("-strict") + 1] == "unofficial"
+
   def test_h264_output_has_no_dovi_filter(self, tmp_yaml, make_media_info):
     mp = _gen_mp(tmp_yaml)
     mp.settings.strip_dolby_vision = True
