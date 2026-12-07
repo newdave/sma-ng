@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "arr-media-stack": {
+      "commit": "35b5f0b75a0258748dff5feafc2881dc1c872ac8",
+      "computedHash": "93034a14c654a21658e49f19d0945790c12f75f55d41d89869297a15188ab53c",
+      "skillPath": "arr-media-stack/SKILL.md",
+      "source": "ddnetters/homelab-agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
