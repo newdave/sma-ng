@@ -600,6 +600,10 @@ With `hearing_impaired` in `ignored-dispositions`, an SDH (hearing-impaired) tra
 subtitle in its language. It also counts as that language being present, so it does not relax `languages` to
 "all languages". A plain image track counts as an alternative only when `embed-image-subs` keeps it.
 
+`languages` is relaxed to "all languages" only when no subtitle in a listed language exists. A sidecar file next to
+the input (for example `movie.en.srt`) counts, unless `embed-only-internal-subs` is set. So a file with only French
+embedded subtitles and an English sidecar keeps English only, with English first.
+
 ### base.subtitle.cleanit
 
 | Option | Type | Description |

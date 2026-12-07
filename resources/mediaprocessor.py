@@ -2088,7 +2088,13 @@ class MediaProcessor(FileOpsMixin):
 
     # An SDH-only track still means the language is present: it is kept when no
     # plain track of that language exists, so it must not relax the whitelist.
-    if len(swl) > 0 and not any(s.metadata.get("language") in swl and self.validDisposition(s, self._ignored_subtitle_dispositions_except_hi()) for s in info.subtitle):
+    # A whitelisted external sidecar (e.g. movie.en.srt) also counts: it is
+    # embedded later, and relaxing here would keep every foreign track ahead of it.
+    if (
+      len(swl) > 0
+      and not any(s.metadata.get("language") in swl and self.validDisposition(s, self._ignored_subtitle_dispositions_except_hi()) for s in info.subtitle)
+      and not self._has_whitelisted_external_sub(info, swl)
+    ):
       self.log.debug("No valid subtitle tracks found, relaxing subtitle language restrictions.")
       swl = []
 
@@ -3775,6 +3781,21 @@ class MediaProcessor(FileOpsMixin):
   def _ignored_subtitle_dispositions_except_hi(self):
     """Return ignored subtitle dispositions without hearing_impaired."""
     return [x for x in self.settings.ignored_subtitle_dispositions if BaseCodec.DISPO_ALTS.get(x, x) != "hearing_impaired"]
+
+  def _has_whitelisted_external_sub(self, info, swl):
+    """Return True if a sidecar subtitle in a whitelisted language sits next to the input.
+
+    Only sidecars that will actually be embedded count, so this honours
+    embed-only-internal-subs.
+    """
+    if self.settings.embedonlyinternalsubs or not getattr(info, "path", None):
+      return False
+    try:
+      subs = self.subtitles.scanForExternalSubs(info.path, swl)
+      return any(x.subtitle[0].metadata.get("language") in swl for x in subs)
+    except Exception:
+      self.log.debug("External subtitle scan failed during language relax check.", exc_info=True)
+      return False
 
   def _non_hi_subtitle_languages(self, info, extra_streams=()):
     """Return languages that have a non-SDH subtitle track the output can keep.
