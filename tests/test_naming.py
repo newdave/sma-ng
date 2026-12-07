@@ -167,7 +167,7 @@ class TestNamingDataFromMediaInfo:
     info = make_media_info(video_width=3840)
     data = NamingData()
     data.from_mediainfo(info)
-    assert data.quality == "4K"
+    assert data.quality == "2160p"
 
   def test_720p_quality(self, make_media_info):
     info = make_media_info(video_width=1280)
@@ -179,7 +179,7 @@ class TestNamingDataFromMediaInfo:
     info = make_media_info()
     data = NamingData()
     data.from_mediainfo(info, guess_data={"source": "bluray", "release_group": "FGT"})
-    assert data.source == "BluRay"
+    assert data.source == "Bluray"
     assert data.release_group == "FGT"
 
 
@@ -329,8 +329,7 @@ class TestGenerateNameEdgeCases:
     mock_resp.json.return_value = {
       "series": {"title": "API Show", "year": 2021},
       "episodes": [{"seasonNumber": 1, "episodeNumber": 2, "title": "API Episode"}],
-      "quality": {"quality": {"resolution": "1080p", "source": "WEB-DL"}},
-      "releaseGroup": "GRP",
+      "parsedEpisodeInfo": {"quality": {"quality": {"name": "WEBDL-1080p", "resolution": 1080}}, "releaseGroup": "GRP"},
     }
     mock_requests.get.return_value = mock_resp
 
@@ -349,8 +348,7 @@ class TestGenerateNameEdgeCases:
     mock_resp = MagicMock()
     mock_resp.json.return_value = {
       "movie": {"title": "API Movie", "year": 2021},
-      "quality": {"quality": {"resolution": "4K", "source": "BluRay"}},
-      "releaseGroup": "FGT",
+      "parsedMovieInfo": {"quality": {"quality": {"name": "Bluray-2160p", "resolution": 2160}}, "releaseGroup": "FGT"},
     }
     mock_requests.get.return_value = mock_resp
 
@@ -403,8 +401,7 @@ class TestGenerateNameEdgeCases:
     mock_resp.json.return_value = {
       "series": {"title": "The Late Show with Stephen Colbert", "year": 2015},
       "episodes": [{"seasonNumber": 11, "episodeNumber": 135, "title": "Anne Hathaway / Josh Johnson"}],
-      "quality": {"quality": {"resolution": "720p", "source": "HDTV"}},
-      "releaseGroup": "MeGusta",
+      "parsedEpisodeInfo": {"quality": {"quality": {"name": "HDTV-720p", "resolution": 720}}, "releaseGroup": "MeGusta"},
     }
     mock_requests.get.return_value = mock_resp
 
@@ -742,12 +739,12 @@ class TestGetQualityLabel:
   def test_8k(self):
     from resources.naming import _get_quality_label
 
-    assert _get_quality_label(7680) == "8K"
+    assert _get_quality_label(7680) == "4320p"
 
   def test_4k(self):
     from resources.naming import _get_quality_label
 
-    assert _get_quality_label(3840) == "4K"
+    assert _get_quality_label(3840) == "2160p"
 
   def test_1080p(self):
     from resources.naming import _get_quality_label
@@ -774,7 +771,7 @@ class TestGetSource:
   def test_known_source(self):
     from resources.naming import _get_source
 
-    assert _get_source({"source": "bluray"}) == "BluRay"
+    assert _get_source({"source": "bluray"}) == "Bluray"
 
   def test_unknown_source_passthrough(self):
     from resources.naming import _get_source
@@ -899,7 +896,89 @@ class TestNamingDataFromMediaInfoEdgeCases:
     info.streams.append(v)
     data = NamingData()
     data.from_mediainfo(info)
-    assert data.hdr == "HDR"
+    assert data.hdr == "HDR10"
+
+  @pytest.mark.parametrize(
+    "transfer, side_data, dv_profile, expected",
+    [
+      ("arib-std-b67", [], None, "HLG"),
+      ("smpte2084", [{"side_data_type": "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}], None, "HDR10Plus"),
+      ("smpte2084", [], 8, "DV HDR10"),
+      ("", [], 5, "DV"),
+      ("bt709", [], None, ""),
+    ],
+  )
+  def test_hdr_matches_arr_dynamic_range_type(self, make_stream, transfer, side_data, dv_profile, expected):
+    info = MediaInfo()
+    v = make_stream(type="video", codec="h265", video_width=3840)
+    v.framedata = {"color_transfer": transfer, "side_data_list": side_data}
+    v.color = {}
+    v.dv_profile = dv_profile
+    info.streams.append(v)
+    data = NamingData()
+    data.from_mediainfo(info)
+    assert data.hdr == expected
+
+
+class TestArrParseResponse:
+  """Sonarr/Radarr /api/v3/parse nest quality and release group under parsed*Info."""
+
+  RADARR = {
+    "parsedMovieInfo": {
+      "quality": {"quality": {"id": 19, "name": "Bluray-2160p", "source": "bluray", "resolution": 2160}},
+      "releaseGroup": "hallowed",
+    },
+    "movie": {"title": "Deadpool 2", "year": 2018, "tmdbId": 383498},
+  }
+
+  def test_radarr_quality_name_is_quality_full(self):
+    d = NamingData()
+    d.quality, d.source, d.quality_full = "2160p", "Ultra HD Blu-ray", "Ultra HD Blu-ray-2160p"
+    d._apply_arr_quality(self.RADARR)
+    assert (d.quality_full, d.quality, d.source, d.release_group) == ("Bluray-2160p", "2160p", "Bluray", "hallowed")
+
+  def test_sonarr_parsed_episode_info(self):
+    d = NamingData()
+    d._apply_arr_quality({"parsedEpisodeInfo": {"quality": {"quality": {"name": "WEBDL-1080p", "resolution": 1080}}, "releaseGroup": "NTb"}})
+    assert (d.quality_full, d.release_group) == ("WEBDL-1080p", "NTb")
+
+  def test_unknown_quality_keeps_local_data(self):
+    d = NamingData()
+    d.quality, d.source = "1080p", "Bluray"
+    d._apply_arr_quality({"parsedMovieInfo": {"quality": {"quality": {"name": "Unknown", "resolution": 0}}}})
+    assert d.quality_full == "Bluray-1080p"
+
+  def test_deadpool_renders_like_radarr_plex_tmdb(self):
+    d = NamingData()
+    d.audio_codec, d.audio_channels, d.video_codec, d.hdr = "EAC3 Atmos", "7.1", "x265", "HDR10"
+    d.quality, d.source = "2160p", "Ultra HD Blu-ray"
+    d._apply_arr_quality(self.RADARR)
+    d._apply_radarr_data(self.RADARR, MagicMock())
+    assert apply_template(DEFAULT_MOVIE_TEMPLATE, d) == "Deadpool 2 (2018) {tmdb-383498} - [Bluray-2160p][EAC3 Atmos 7.1][HDR10][x265]-hallowed"
+
+
+class TestArrTokenGrammar:
+  def _data(self, **kw):
+    d = NamingData()
+    for k, v in kw.items():
+      setattr(d, k, v)
+    return d
+
+  def test_bracket_spanning_two_tokens(self):
+    tpl = "{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}"
+    assert apply_template(tpl, self._data(audio_codec="EAC3", audio_channels="5.1")) == "[EAC3 5.1]"
+    assert apply_template(tpl, self._data()) == ""
+
+  def test_sonarr_default_episode_format(self):
+    d = self._data(series_title="The Bear", series_year="2022", season=1, episode=1, episodes=[1], episode_cleantitle="System")
+    d.quality_full, d.audio_codec, d.audio_channels, d.video_codec, d.release_group = "WEBDL-1080p", "EAC3", "5.1", "h264", "NTb"
+    assert apply_template(DEFAULT_TV_TEMPLATE, d) == "The Bear (2022) - S01E01 - System [WEBDL-1080p][EAC3 5.1][h264]-NTb"
+
+  def test_ultra_hd_bluray_guessit_source(self):
+    from resources.naming import _get_source
+
+    assert _get_source({"source": "Ultra HD Blu-ray"}) == "Bluray"
+    assert _get_source({"source": "Ultra HD Blu-ray", "other": ["Remux"]}) == "Remux"
 
 
 class TestRenameFileEdgeCases:
@@ -927,8 +1006,7 @@ class TestNamingDataFromArrApi:
     mock_resp.json.return_value = {
       "series": {"title": "My Show", "year": 2023},
       "episodes": [{"seasonNumber": 1, "episodeNumber": 5, "title": "The One"}],
-      "quality": {"quality": {"resolution": "1080p", "source": "HDTV"}},
-      "releaseGroup": "LOL",
+      "parsedEpisodeInfo": {"quality": {"quality": {"name": "HDTV-1080p", "resolution": 1080}}, "releaseGroup": "LOL"},
     }
     mock_requests.get.return_value = mock_resp
     data = NamingData()
@@ -936,16 +1014,18 @@ class TestNamingDataFromArrApi:
     assert result is True
     assert data.series_title == "My Show"
     assert data.episode == 5
+    assert (data.quality_full, data.release_group) == ("HDTV-1080p", "LOL")
 
   @patch("resources.naming._requests")
   def test_radarr_success(self, mock_requests):
     mock_resp = MagicMock()
-    mock_resp.json.return_value = {"movie": {"title": "Movie Title", "year": 2020}, "quality": {"quality": {"resolution": "4K", "source": "BluRay"}}, "releaseGroup": "FGT"}
+    mock_resp.json.return_value = {"movie": {"title": "Movie Title", "year": 2020}, "parsedMovieInfo": {"quality": {"quality": {"name": "Bluray-2160p", "resolution": 2160}}, "releaseGroup": "FGT"}}
     mock_requests.get.return_value = mock_resp
     data = NamingData()
     result = data._from_arr_api({"host": "localhost", "port": 7878, "apikey": "key"}, "/movies/film.mkv", "radarr", MagicMock())
     assert result is True
     assert data.movie_title == "Movie Title"
+    assert (data.quality_full, data.release_group) == ("Bluray-2160p", "FGT")
 
 
 class TestMultiEpisodeNaming:
@@ -1173,8 +1253,7 @@ class TestDailySeriesNaming:
     mock_resp.json.return_value = {
       "series": {"title": "Jimmy Kimmel Live!", "year": 2003, "seriesType": "daily"},
       "episodes": [{"seasonNumber": 24, "episodeNumber": 2505, "title": "Bill Burr, H.E.R.", "airDate": "2026-09-16"}],
-      "quality": {"quality": {"resolution": "720p", "source": "HDTV"}},
-      "releaseGroup": "MeGusta",
+      "parsedEpisodeInfo": {"quality": {"quality": {"name": "HDTV-720p", "resolution": 720}}, "releaseGroup": "MeGusta"},
     }
     mock_requests.get.return_value = mock_resp
 
@@ -1245,7 +1324,7 @@ class TestDailySeriesNaming:
     mock_resp.json.return_value = {
       "series": {"title": "Happy Valley", "year": 2014, "seriesType": "standard"},
       "episodes": [{"seasonNumber": 1, "episodeNumber": 1, "title": "Episode 1", "airDate": "2014-04-29"}],
-      "quality": {"quality": {"resolution": "1080p", "source": "WEB-DL"}},
+      "parsedEpisodeInfo": {"quality": {"quality": {"name": "WEBDL-1080p", "resolution": 1080}}},
     }
     mock_requests.get.return_value = mock_resp
 
@@ -1395,9 +1474,9 @@ class TestReleaseSourceAndCodecTags:
     "name,expected",
     [
       ("Show.S01E01.1080p.WEBRip.x265-GRP.mkv", "WEBRip"),
-      ("Show.S01E01.1080p.WEB-DL.h264-GRP.mkv", "WEB-DL"),
-      ("Movie.2020.BDRip.x264-G.mkv", "BluRay"),
-      ("Movie.2020.1080p.BluRay.x264-G.mkv", "BluRay"),
+      ("Show.S01E01.1080p.WEB-DL.h264-GRP.mkv", "WEBDL"),
+      ("Movie.2020.BDRip.x264-G.mkv", "Bluray"),
+      ("Movie.2020.1080p.BluRay.x264-G.mkv", "Bluray"),
       ("Movie.2020.1080p.BluRay.Remux.AVC-G.mkv", "Remux"),
       ("Movie.2020.DVDRip-G.mkv", "DVDRip"),
       ("Show.S01E01.720p.HDTV.x264-G.mkv", "HDTV"),
@@ -1491,8 +1570,8 @@ class TestOtherFlagShapes:
 
     assert _get_source({"source": "Web", "other": ["Rip"]}) == "WEBRip"
     assert _get_source({"source": "Web", "other": "Rip"}) == "WEBRip"
-    assert _get_source({"source": "Blu-ray", "other": ["Rip"]}) == "BluRay"
-    assert _get_source({"source": "Blu-ray", "other": "Rip"}) == "BluRay"
+    assert _get_source({"source": "Blu-ray", "other": ["Rip"]}) == "Bluray"
+    assert _get_source({"source": "Blu-ray", "other": "Rip"}) == "Bluray"
 
 
 class TestTitleYearRule:
@@ -1596,7 +1675,7 @@ class TestTitleYearRule:
 class TestMovieTmdbEditionTags:
   def _data(self, **overrides):
     d = NamingData()
-    d.movie_cleantitle, d.movie_year, d.quality_full = "Meet the Fockers", "2004", "BluRay-1080p"
+    d.movie_cleantitle, d.movie_year, d.quality_full = "Meet the Fockers", "2004", "Bluray-1080p"
     d.audio_codec, d.audio_channels, d.video_codec, d.release_group = "AAC", "5.1", "x265", "BONE"
     for k, v in overrides.items():
       setattr(d, k, v)
@@ -1604,11 +1683,11 @@ class TestMovieTmdbEditionTags:
 
   def test_default_template_keeps_tmdb_and_edition(self):
     name = apply_template(DEFAULT_MOVIE_TEMPLATE, self._data(tmdbid="693", edition="Remastered"))
-    assert name == "Meet the Fockers (2004) {tmdb-693} {edition-Remastered} [BluRay-1080p][AAC 5.1][x265]-BONE"
+    assert name == "Meet the Fockers (2004) {tmdb-693} - {edition-Remastered} [Bluray-1080p][AAC 5.1][x265]-BONE"
 
   def test_default_template_omits_missing_tags(self):
     name = apply_template(DEFAULT_MOVIE_TEMPLATE, self._data())
-    assert name == "Meet the Fockers (2004) [BluRay-1080p][AAC 5.1][x265]-BONE"
+    assert name == "Meet the Fockers (2004) - [Bluray-1080p][AAC 5.1][x265]-BONE"
 
   def test_edition_from_guessit(self):
     d = NamingData()

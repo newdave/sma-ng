@@ -42,8 +42,8 @@ class TestClassifyHdr:
     assert classify_hdr(v) == "hdr10"
     assert classify_hdr(None) is None
 
-  def test_display_output_unchanged(self):
-    assert HDR_DISPLAY == {"smpte2084": "HDR", "arib-std-b67": "HLG", "bt2020": "HDR10"}
+  def test_display_names_follow_arr_dynamic_range_type(self):
+    assert HDR_DISPLAY == {"hdr10": "HDR10", "hdr10plus": "HDR10Plus", "hlg": "HLG", "dolby_vision": "DV"}
 
   def test_media_facts_uses_shared_classes(self):
     dv = TestJobSummaryEvent._info()
