@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.73](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.72...sma-ng-v3.2.73) (2026-12-07)
+
+
+### Bug Fixes
+
+* **subtitles:** count an English sidecar before relaxing languages ([#339](https://github.com/newdave/sma-ng/issues/339)) ([21884d1](https://github.com/newdave/sma-ng/commit/21884d1cb153c524d24a62a0d5ad6392e1200f13))
+
 ## [3.2.72](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.71...sma-ng-v3.2.72) (2026-12-07)
 
 
