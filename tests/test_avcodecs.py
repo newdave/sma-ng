@@ -21,6 +21,7 @@ from converter.avcodecs import (
   NVEncAV1Codec,
   NVEncH264Codec,
   NVEncH265Codec,
+  OMXH264Codec,
   OpusCodec,
   SrtCodec,
   VideoCodec,
@@ -651,14 +652,15 @@ class TestVideotoolboxAndNoQualityModeCodecs:
   def test_needs_bitrate_target_flags(self):
     with patch("platform.machine", return_value="arm64"):
       flagged = {c.codec_name for c in video_codec_list if issubclass(c, VideoCodec) and c.requires_bitrate_target()}
-    assert flagged == {"h264_omx", "h264_v4l2m2m", "hevc_v4l2m2m", "divx", "theora", "h263", "flv", "mpeg1", "mpeg2"}
+    assert flagged == {"h264_v4l2m2m", "hevc_v4l2m2m", "divx", "theora", "h263", "flv", "mpeg1", "mpeg2"}
 
   @pytest.mark.parametrize("machine, vt", [("arm64", True), ("x86_64", False)])
   def test_capped_crf_encoders(self, machine, vt):
     # Only encoders that honour maxrate/bufsize with no target (capped CRF) keep VBV when the bitrate is unknown.
     with patch("platform.machine", return_value=machine):
       capped = {c.codec_name for c in video_codec_list if issubclass(c, VideoCodec) and c.keeps_vbv_without_target()}
-    expected = {"h264", "x264", "h265", "hevc"}
+    # h264_omx is a libx264 alias since FFmpeg 9 removed OpenMAX.
+    expected = {"h264", "x264", "h264_omx", "h265", "hevc"}
     if vt:
       expected |= {"h264_videotoolbox", "h265_videotoolbox"}
     assert capped == expected
@@ -1693,19 +1695,19 @@ class TestNVEncH264Additional:
     codec = NVEncH264Codec()
     opts = codec.parse_options({"codec": "h264_nvenc", "pix_fmt": "yuv420p", "width": 1280, "height": 720})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v for v in vf_parts)
+    assert any("scale_cuda" in v for v in vf_parts)
 
   def test_nvenc_h265_scaling(self):
     codec = NVEncH265Codec()
     opts = codec.parse_options({"codec": "h265_nvenc", "width": 1280, "height": 720})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v for v in vf_parts)
+    assert any("scale_cuda" in v for v in vf_parts)
 
   def test_nvenc_h265_pix_fmt_no_scale(self):
     codec = NVEncH265Codec()
     opts = codec.parse_options({"codec": "h265_nvenc", "pix_fmt": "p010le"})
     vf_parts = [opts[i + 1] for i, v in enumerate(opts) if v == "-vf"]
-    assert any("scale_npp" in v and "p010le" in v for v in vf_parts)
+    assert any("scale_cuda" in v and "p010le" in v for v in vf_parts)
 
 
 class TestAV1CodecOptions:
@@ -2414,3 +2416,22 @@ def test_qsv_codec_dedups_flags_emitted_by_dedicated_paths():
   assert "-refs" not in out
   # But the unique typed flag survives.
   assert "-low_power" in out
+
+
+class TestOMXH264Removed:
+  """FFmpeg 9 removed OpenMAX: h264_omx is a libx264 alias, not a hardware encoder."""
+
+  def test_h264_omx_encodes_with_libx264(self):
+    opts = OMXH264Codec().parse_options({"codec": "h264_omx", "bitrate": 3000})
+    assert opts[opts.index("-vcodec") + 1] == "libx264"
+    assert opts == H264Codec().parse_options({"codec": "h264", "bitrate": 3000})
+
+  def test_h264_omx_logs_single_line_warning(self, caplog):
+    with caplog.at_level("WARNING", logger="converter.avcodecs"):
+      OMXH264Codec().parse_options({"codec": "h264_omx"})
+    warnings = [r.getMessage() for r in caplog.records if "omx-removed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "\n" not in warnings[0]
+
+  def test_h264_omx_uses_crf_not_bitrate_fallback(self):
+    assert not OMXH264Codec.requires_bitrate_target()

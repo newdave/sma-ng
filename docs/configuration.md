@@ -158,6 +158,17 @@ counts: deleted `completed`, `failed` and `cancelled` rows are added to an archi
 | `postopts` | list | | Extra FFmpeg options after codec options |
 | `regex-directory-replace` | string | `[^\w\-_\. ]` | Regex of characters replaced when sanitising directory names; loaded for compatibility and not currently consumed by the pipeline |
 
+FFmpeg 9.1 removed the global `-vsync` option and rejects numeric `-fps_mode` values: it accepts only `passthrough`,
+`cfr`, `vfr` and `auto`. Write `postopts: [-fps_mode, passthrough]` (formerly `-vsync 0`), `cfr` (1), `vfr` (2) or
+`auto` (-1). Existing configs keep working. SMA-NG rewrites them and logs a single-line `[fps-mode-legacy]` warning:
+
+- `-vsync N` and numeric `-fps_mode N` become the named mode, and `-vsync cfr` becomes `-fps_mode cfr`.
+- `drop` (discard timestamps) has no FFmpeg 9.1 equivalent and becomes `auto`, as does any unrecognised value.
+- A `-vsync` or `-fps_mode` pair in `preopts` is invalid before the input. SMA-NG moves it to the output options ahead
+  of `postopts`, so an explicit `postopts` value still wins, and applies the same rewrite and the `max-fps` rule.
+
+Unquoted YAML numbers in `preopts` and `postopts` (`postopts: [-vsync, 0]`) are read as strings.
+
 ### Output naming and overwrite safety
 
 SMA-NG never overwrites an existing file that is not the input it is replacing:
@@ -1051,8 +1062,8 @@ trigger setup.
    - NVENC and VAAPI: constant QP (`-qp`). H.264/HEVC default 23 (0-51 scale). `av1_nvenc` defaults to 110 on the
      AV1 0-255 qindex scale (about CRF 25-30). `av1_vaapi` has no `-qp`: it gets `-rc_mode CQP -global_quality`,
      with `global-quality` multiplied by 5 onto the qindex scale (22 becomes 110), or 110 when unset.
-   - Encoders with no usable quality mode: `h264_v4l2m2m`, `hevc_v4l2m2m`, `h264_omx`, `mpeg4` (divx), `libtheora`,
-     `h263`, `flv`, `mpeg1video`, `mpeg2video`, and VideoToolbox on Intel (x86_64 FFmpeg has no `-q:v`). They get a
+   - Encoders with no usable quality mode: `h264_v4l2m2m`, `hevc_v4l2m2m`, `mpeg4` (divx), `libtheora`, `h263`,
+     `flv`, `mpeg1video`, `mpeg2video`, and VideoToolbox on Intel (x86_64 FFmpeg has no `-q:v`). They get a
      fallback bitrate by output height (2160p 20000k, 1440p 10000k, 1080p 6000k, 720p 3000k, smaller 1500k). The
      fallback never exceeds `max-bitrate` (`[video-bitrate-fallback]`), and `min-bitrate` still raises it to the
      floor (`[video-min-bitrate]`).

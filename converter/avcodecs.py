@@ -453,7 +453,7 @@ class VideoCodec(BaseCodec):
     "color_space": str,
   }
 
-  # True for encoders with no constant-quality default (V4L2 M2M, OMX, mpeg4,
+  # True for encoders with no constant-quality default (V4L2 M2M, mpeg4,
   # theora, h263, flv, mpeg1/2): without a bitrate target they silently fall
   # to FFmpeg's 200 kb/s default, so the planner must always give them one.
   needs_bitrate_target = False
@@ -1214,6 +1214,13 @@ QSV_SURFACE_FMT_MAP = {
   "yuv420p12le": "p012le",
 }
 
+# FFmpeg 9.1 NVENC registers P010 (not planar yuv420p10le) for 10-bit 4:2:0,
+# so scale_cuda must emit the semi-planar surface. 8-bit yuv420p stays as is:
+# NVENC accepts it directly.
+NVENC_SURFACE_FMT_MAP = {
+  "yuv420p10le": "p010le",
+}
+
 
 def parse_filter_segments(chain):
   """Split a ``-vf`` chain into ``(name, args, raw)`` tuples.
@@ -1437,12 +1444,15 @@ class HWAccelVideoCodec:
 
     For QSV and VAAPI, also translate CPU planar names (yuv420p,
     yuv420p10le) to the matching surface name (nv12, p010le) since
-    scale_qsv/vpp_qsv/scale_vaapi refuse the CPU names.
+    scale_qsv/vpp_qsv/scale_vaapi refuse the CPU names. For NVENC, map
+    yuv420p10le to p010le: hevc_nvenc has no planar 10-bit 4:2:0 input.
     """
     if "pix_fmt" in safe:
       value = safe["pix_fmt"]
       if self.hw_prefix in ("qsv", "vaapi"):
         value = self._QSV_SURFACE_FMT_MAP.get(value, value)
+      elif self.hw_prefix == "nvenc":
+        value = NVENC_SURFACE_FMT_MAP.get(value, value)
       safe[self.hw_prefix + "_pix_fmt"] = value
       del safe["pix_fmt"]
 
@@ -1532,6 +1542,63 @@ class QSVVideoCodec(HWAccelVideoCodec):
     return []
 
 
+# FFmpeg 9 removed these preset aliases and renumbered the remaining NVENC
+# presets. Emit names so existing settings select the same preset on 8 and 9.
+_NVENC_8_PRESETS = (
+  "default",
+  "slow",
+  "medium",
+  "fast",
+  "hp",
+  "hq",
+  "bd",
+  "ll",
+  "llhq",
+  "llhp",
+  "lossless",
+  "losslesshp",
+  "p1",
+  "p2",
+  "p3",
+  "p4",
+  "p5",
+  "p6",
+  "p7",
+)
+_NVENC_9_PRESETS = ("p1", "p2", "p3", "p4", "p5", "p6", "p7")
+_NVENC_NUMERIC_PRESETS = {str(i): name for i, name in enumerate(_NVENC_8_PRESETS)}
+_NVENC_PRESET_ALIASES = {
+  "default": ("p4", None),
+  "slow": ("p7", None),
+  "medium": ("p4", None),
+  "fast": ("p1", None),
+  "hp": ("p1", None),
+  "hq": ("p7", None),
+  "bd": ("p5", None),
+  "ll": ("p4", "ll"),
+  "llhq": ("p7", "ll"),
+  "llhp": ("p1", "ll"),
+  "lossless": ("p4", "lossless"),
+  "losslesshp": ("p1", "lossless"),
+}
+
+
+def _normalize_nvenc_preset(safe):
+  if "preset" not in safe:
+    return
+  preset = str(safe["preset"])
+  preset = _NVENC_NUMERIC_PRESETS.get(preset, preset)
+  preset, tune = _NVENC_PRESET_ALIASES.get(preset, (preset, None))
+  if preset not in _NVENC_9_PRESETS:
+    # Repair rather than fail: FFmpeg 9 rejects any other preset name.
+    _logging.getLogger(__name__).warning("Unknown NVENC preset %r is not valid in FFmpeg 9; using p4 [nvenc-preset-repaired].", preset)
+    preset = "p4"
+  safe["preset"] = preset
+  # FFmpeg 8 gave explicit lossless tuning precedence over low-latency presets.
+  if tune and safe.get("tune") not in ("lossless", "4"):
+    safe["tune"] = tune
+
+
 class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
   """
   Nvidia H.264/AVC video codec.
@@ -1539,7 +1606,7 @@ class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
 
   codec_name = "h264_nvenc"
   ffmpeg_codec_name = "h264_nvenc"
-  scale_filter = "scale_npp"
+  scale_filter = "scale_cuda"
   max_depth = 8
   hw_prefix = "nvenc"
   hw_quality_default = 23
@@ -1556,6 +1623,7 @@ class NVEncH264Codec(HWAccelVideoCodec, H264Codec):
     self._hw_parse_scale(safe)
     self._hw_parse_quality(safe)
     self._hw_parse_pix_fmt(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
@@ -1577,7 +1645,6 @@ class NVEncH264CodecCuda(NVEncH264Codec):
   """
 
   codec_name = "h264_nvenc_cuda"
-  scale_filter = "scale_cuda"
 
 
 # VideoToolbox constant-quality level (-q:v, 1-100, higher is better) used
@@ -1625,12 +1692,20 @@ class VideotoolboxEncH264(VideotoolboxVideoCodec, H264Codec):
 
 class OMXH264Codec(H264Codec):
   """
-  OMX H.264/AVC video codec.
+  ``h264_omx`` alias for software H.264 (libx264).
+
+  FFmpeg 9 removed the OpenMAX encoder. Existing configs that name ``h264_omx``
+  encode with libx264 instead of failing (including under ``hw_only``).
   """
 
   codec_name = "h264_omx"
-  ffmpeg_codec_name = "h264_omx"
-  needs_bitrate_target = True
+  # libx264 needs system-memory frames. The planner must not add automatic
+  # -hwaccel input setup (e.g. -hwaccel_output_format cuda with gpu: nvenc).
+  skips_hw_input = True
+
+  def parse_options(self, opt, stream=0):
+    _logging.getLogger(__name__).warning("h264_omx was removed in FFmpeg 9; encoding with software h264 (libx264) instead [omx-removed].")
+    return super().parse_options(opt, stream)
 
 
 class VAAPIVideoCodec(HWAccelVideoCodec):
@@ -2138,7 +2213,7 @@ class NVEncH265Codec(HWAccelVideoCodec, H265Codec):
 
   codec_name = "h265_nvenc"
   ffmpeg_codec_name = "hevc_nvenc"
-  scale_filter = "scale_npp"
+  scale_filter = "scale_cuda"
   max_depth = 10
   hw_prefix = "nvenc"
   hw_quality_default = 23
@@ -2155,6 +2230,7 @@ class NVEncH265Codec(HWAccelVideoCodec, H265Codec):
     self._hw_parse_scale(safe)
     self._hw_parse_quality(safe)
     self._hw_parse_pix_fmt(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
@@ -2184,7 +2260,6 @@ class NVEncH265CodecCuda(NVEncH265Codec):
   """
 
   codec_name = "h265_nvenc_cuda"
-  scale_filter = "scale_cuda"
 
 
 class NVEncH265CodecCudaAlt(NVEncH265CodecCuda):
@@ -2524,15 +2599,21 @@ class NVEncAV1Codec(HWAccelVideoCodec, AV1Codec):
   # av1_nvenc's built-in 2 Mb/s VBR.
   hw_quality_range = (0, 255)
   hw_quality_default = 110
+  # av1_nvenc takes NVENC preset names (hq, p5) and a tune, unlike the integer
+  # SVT-AV1/libaom preset, so override the inherited int type.
+  encoder_options = AV1Codec.encoder_options.copy()
+  encoder_options.update({"preset": str, "tune": str})
 
   def _codec_specific_parse_options(self, safe, stream=0):
-    safe = super()._codec_specific_parse_options(safe, stream)
     self._hw_parse_quality(safe)
+    _normalize_nvenc_preset(safe)
     return safe
 
   def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
     optlist = super()._codec_specific_produce_ffmpeg_list(safe, stream)
     optlist.extend(self._hw_quality_opts(safe))
+    if "tune" in safe:
+      optlist.extend(["-tune", safe["tune"]])
     return optlist
 
 
