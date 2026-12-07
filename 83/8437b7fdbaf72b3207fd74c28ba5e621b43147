@@ -1,0 +1,20 @@
+tests/mediaprocessor/test_mp_streams.py
+  s_adf9cc542ad893::t_db4b4987155cbd 368-439,918-989
+  s_adf9cc542ad893::t_b8fcfe21ef6230 990
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "838437b7fdbaf72b3207fd74c28ba5e621b43147",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
