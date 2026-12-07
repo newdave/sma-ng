@@ -724,6 +724,38 @@ class TestImageChangeDetection:
   def test_empty_diff_does_not_build(self):
     assert not self._changed()
 
+  def _commits(self, tmp_path, pyproject, extra=None):
+    """Commit a base, apply the change, commit again; return the script's exit code for BASE HEAD."""
+
+    def git(*args):
+      subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)  # noqa: S603, S607
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "sma-ng"\nversion = "1.0.0"\ndependencies = []\n')
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    (tmp_path / "pyproject.toml").write_text(pyproject)
+    for name, text in (extra or {}).items():
+      (tmp_path / name).write_text(text)
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    script = os.path.join(PROJECT_ROOT, "scripts", "ci-image-changed.sh")
+    return subprocess.run([script, "HEAD~1", "HEAD"], cwd=tmp_path, check=False).returncode  # noqa: S603
+
+  def test_release_version_bump_alone_does_not_build(self, tmp_path):
+    bump = '[project]\nname = "sma-ng"\nversion = "1.0.1"\ndependencies = []\n'
+    assert self._commits(tmp_path, bump, {"CHANGELOG.md": "x\n", ".release-please-manifest.json": "{}\n"}) == 1
+
+  def test_pyproject_dependency_change_builds(self, tmp_path):
+    deps = '[project]\nname = "sma-ng"\nversion = "1.0.1"\ndependencies = ["requests"]\n'
+    assert self._commits(tmp_path, deps) == 0
+
+  def test_version_bump_with_image_file_builds(self, tmp_path):
+    bump = '[project]\nname = "sma-ng"\nversion = "1.0.1"\ndependencies = []\n'
+    assert self._commits(tmp_path, bump, {"daemon.py": "x = 1\n"}) == 0
+
   def test_every_platform_builds_on_a_native_runner(self, docker_workflow):
     # arm64 under QEMU exceeded the 90-minute job timeout; no emulation allowed.
     assert "setup-qemu-action" not in str(docker_workflow)
