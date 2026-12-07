@@ -1,0 +1,32 @@
+resources/config_schema.py
+  s_50901a5a88ab44::t_95c7f5f09d7f25 523-524,594,596
+tests/test_mediaprocessor.py
+  s_50901a5a88ab44::t_ee538b67c15a56 2738-2787
+  s_50901a5a88ab44::t_a3d70c1e256dda 2726-2737,2788-2798
+docs/configuration.md
+  s_50901a5a88ab44::t_ddead3c3f12db4 499-500,504-505,581
+  s_50901a5a88ab44::t_492194a9fa2c8f 503,506
+  s_50901a5a88ab44::t_b2c4c7d3dd3c70 582,585-586
+docs/migration.md
+  s_50901a5a88ab44::t_dc2f8bc8a2f96f 135-151
+setup/sma-ng.yml.sample
+  s_50901a5a88ab44::t_7dbc4635c719f4 288,290,330-331,335-337
+resources/mediaprocessor.py
+  s_50901a5a88ab44::t_08e211a082b184 3943-3944,3979-3981
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bea0e4243a6f3aaae39fd30d16bf26ad231107eb",
+  "prompts": {},
+  "sessions": {
+    "s_50901a5a88ab44": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4ae70a99-5063-4259-b798-1e04441e3947",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
