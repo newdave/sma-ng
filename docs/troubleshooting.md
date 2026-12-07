@@ -635,6 +635,16 @@ If `daemon.smoke-test: true` is set in `sma-ng.yml` (the default) or `--smoke-te
 - Run manually to see the output: `python daemon.py --smoke-test`
 - Missing configs are skipped with `[SKIP]`. Create them with `mise run config:generate` or `mise run deploy:config`.
 
+### `sma convert` says the daemon container is running but does not answer
+
+`sma: the daemon container is running but does not answer at http://127.0.0.1:8585, so nothing was queued` (exit
+`3`) means the `sma-ng` container is up but `/health` did not answer within 10 seconds. `sma` refuses to convert in
+a throwaway container beside a running daemon, so the job queue stays the only place work runs.
+
+- Run `sma daemon status` and `sma daemon logs` to see why the daemon is not answering.
+- If the daemon listens on another port, run `sma daemon up --port N` once so `sma` remembers it.
+- To convert anyway without the queue, pass `--local`; it competes with the daemon for the GPU and files.
+
 ---
 
 ## Config inspection and validation

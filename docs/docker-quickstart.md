@@ -196,9 +196,11 @@ For `convert`, `preview`, `repair`, `audit` and `rename`, `sma` picks the daemon
 2. with none of those, a daemon on this host at `http://127.0.0.1:8585`, if one answers.
 
 If that daemon answers `/health` within a second, the command becomes a job on it. A chosen target that does not
-answer is an error (exit `3`); with no target chosen, `sma` falls back to a throwaway container. `--local` always
-uses a throwaway container, with a warning when a daemon is running, because both would compete for the GPU and the
-same files.
+answer is an error (exit `3`). With no target chosen, a running `sma-ng` daemon container on this host owns the job
+queue: `sma` waits up to 10 seconds for a busy daemon to answer, and if it still does not, exits `3` with nothing
+queued rather than converting beside the queue. Only when no daemon container is running does `sma` fall back to a
+throwaway container, and it says so on stderr (`-q` hides the note). `--local` always uses a throwaway container,
+with a warning when a daemon is running, because both would compete for the GPU and the same files.
 
 The local daemon reads the same `sma-ng.yml`, so `sma` sends its `daemon.api-key` to the `local` target without a
 `sma target add` step. That key always wins for `local`, so a key saved with `sma target add local URL
