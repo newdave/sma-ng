@@ -2592,8 +2592,11 @@ class MediaProcessor(FileOpsMixin):
     # -strict unofficial lets the MP4 muxer write the Dolby Vision
     # configuration box (dvcC/dvvC); detected from the first frame's RPU or
     # the container's DOVI configuration record.
-    # Not needed when strip-dolby-vision removes the record.
-    if (self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int)) and not self.stripsDolbyVision(info.video):
+    # Not needed when strip-dolby-vision removes the record, which only happens
+    # for HEVC/AV1 output (see _video_bsf).
+    dv_out_family = self._codec_family(info.video.codec if vcodec == "copy" else vcodec)
+    dv_stripped = dv_out_family in ("h265", "av1") and self.stripsDolbyVision(info.video)
+    if (self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int)) and not dv_stripped:
       postopts.extend(["-strict", "unofficial"])
 
     skips_hw_input = vcodec != "copy" and getattr(Converter.encoder(vcodec), "skips_hw_input", False)
