@@ -107,3 +107,6 @@ docker/.env
 !.omnigent/agents/
 # omnigent team task worktrees and saved review diffs
 .worktrees/
+
+# plane-toolchain release, extracted per checkout (PLANE_TOOLCHAIN in config/local.env)
+.plane/toolchain/
