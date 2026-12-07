@@ -463,7 +463,8 @@ Python build) and the FFmpeg `.deb` files per runner image.
 CI builds an image only when `scripts/ci-image-changed.sh` finds an image-affecting file in the change: Python source,
 the package directories, `setup/`, `docker/`, `scripts/`, `sma-webhook.sh`, `pyproject.toml`, `.dockerignore` or
 `docker.yml`. Tests, docs, agent tooling and other workflows never build an image. The operator docs served at `/docs`
-therefore reach a host with the next image build.
+therefore reach a host with the next image build. A `pyproject.toml` change that edits only its `version =` line is a
+release-please bump: the release workflow builds that version's image, so the bump alone builds no `main` image.
 
 - **Pull request:** CI compares the merge commit with the base branch, then builds and smoke-tests the image alongside
   the other checks. Pull requests from this repository push the smoke-tested linux/amd64 image as `tree-<hash>` only;

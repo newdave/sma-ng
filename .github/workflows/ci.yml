@@ -64,7 +64,7 @@ jobs:
           fi
           image=true
           if [ -n "$base" ] && git fetch -q --depth=1 origin "$base" \
-            && ! git diff --name-only "$base" HEAD | scripts/ci-image-changed.sh; then
+            && ! scripts/ci-image-changed.sh "$base" HEAD; then
             image=false
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"

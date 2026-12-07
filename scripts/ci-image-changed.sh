@@ -13,7 +13,22 @@
 # reaches a running container, so it does not rebuild the image. Tests, docs,
 # planning files and agent tooling never change the image either.
 # When unsure whether a path is used at runtime, list it above (include).
+#
+# With two arguments (BASE HEAD), diff those commits instead of reading stdin.
+# A pyproject.toml change that only edits its `version = ` line is a
+# release-please bump: release.yml already builds that release's image, so the
+# bump alone does not rebuild the main image.
 set -eu
+
+if [ $# -eq 2 ]; then
+  files=$(git diff --name-only "$1" "$2")
+  if ! git diff -U0 "$1" "$2" -- pyproject.toml |
+    grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' | grep -qvE '^[-+]version = '; then
+    files=$(printf '%s\n' "$files" | grep -vx 'pyproject.toml' || true)
+  fi
+  printf '%s\n' "$files" | "$0"
+  exit
+fi
 
 grep -vE '^(tests|docs|\.claude|\.agents|\.codex|\.omnigent|\.windsurf)/' |
   grep -qE '^[^/]+\.py$|^(converter|resources|autoprocess|triggers|docker)/|^setup/(requirements(-openvino)?\.txt|sma-ng\.yml\.sample|daemon\.env\.sample|custom\.py\.sample|sma-host\.sh|sma-healthcheck\.sh|post_process/)|^scripts/(detect-gpu\.sh|probe-hw\.py|local-config\.py|prepare_models\.py)$|^(sma-webhook\.sh|pyproject\.toml|mise\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'
