@@ -400,6 +400,25 @@ class TestHearingImpairedSubtitleLanguages:
     _, swl = mp.safeLanguage(info)
     assert swl == []
 
+  def _relax_with_sidecar(self, make_stream, sidecar_lang, internal_only=False):
+    mp = self._mp()
+    mp.settings.embedonlyinternalsubs = internal_only
+    side = self._info(self._sub(make_stream, 0, sidecar_lang))
+    info = self._info(self._sub(make_stream, 2, "fra"))
+    info.path = "/media/movie.mp4"  # pyright: ignore[reportAttributeAccessIssue]
+    with patch.object(mp.subtitles, "scanForExternalSubs", return_value=[side]):
+      _, swl = mp.safeLanguage(info)
+    return swl
+
+  def test_english_sidecar_keeps_whitelist(self, make_stream):
+    assert self._relax_with_sidecar(make_stream, "eng") == ["eng"]
+
+  def test_non_whitelisted_sidecar_still_relaxes(self, make_stream):
+    assert self._relax_with_sidecar(make_stream, "fra") == []
+
+  def test_sidecar_ignored_when_embedding_only_internal_subs(self, make_stream):
+    assert self._relax_with_sidecar(make_stream, "eng", internal_only=True) == []
+
   def test_sdh_only_language_has_no_non_hi_alternative(self, make_stream):
     mp = self._mp()
     info = self._info(self._sub(make_stream, 2, "eng", hi=True), self._sub(make_stream, 3, "kor"))
