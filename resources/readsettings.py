@@ -524,6 +524,7 @@ class ReadSettings:
     self.vforcefilter = cfg.force_filter
     self.vwidth = cfg.max_width
     self.video_max_fps = cfg.max_fps
+    self.strip_dolby_vision = cfg.strip_dolby_vision
     # Runtime-only explicit output dimensions (w, h); never sourced from
     # YAML. Set by manual.py --repair-hybrid reencode to force a corrective
     # scale through MediaProcessor.generateOptions [video-dims-override].

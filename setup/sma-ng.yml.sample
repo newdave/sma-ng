@@ -150,6 +150,7 @@ base:
     dynamic-parameters: false
     max-width: 0
     max-fps: 0.0
+    strip-dolby-vision: false
     profile: []
     max-level: 0.0
     pix-fmt: []

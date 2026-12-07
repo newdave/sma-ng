@@ -2476,7 +2476,8 @@ class MediaProcessor(FileOpsMixin):
     # -strict unofficial lets the MP4 muxer write the Dolby Vision
     # configuration box (dvcC/dvvC); detected from the first frame's RPU or
     # the container's DOVI configuration record.
-    if self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int):
+    # Not needed when strip-dolby-vision removes the record.
+    if (self.isDolbyVision(info.video.framedata) or isinstance(getattr(info.video, "dv_profile", None), int)) and not self.stripsDolbyVision(info.video):
       postopts.extend(["-strict", "unofficial"])
 
     if vcodec != "copy":
@@ -2625,9 +2626,55 @@ class MediaProcessor(FileOpsMixin):
       # Drop HDR SEI (mastering display / content light) from an HEVC stream
       # that is no longer HDR. Prefix SEI only, as before.
       remove_types.append("39")
+    filters = []
+    if bsf_family in ("h265", "av1") and self.stripsDolbyVision(video):
+      # dovi_rpu strip drops the RPU and the DOVI configuration record (so no
+      # dvcC/dvvC or Matroska block addition mapping is written); NAL 63 is the
+      # HEVC profile 7 enhancement layer, useless without the RPU.
+      filters.append("dovi_rpu=strip=1")
+      if bsf_family == "h265":
+        remove_types.append("63")
     if remove_types:
-      return "filter_units=remove_types=%s" % "|".join(dict.fromkeys(remove_types))
-    return None
+      filters.append("filter_units=remove_types=%s" % "|".join(dict.fromkeys(remove_types)))
+    return ",".join(filters) or None
+
+  def stripsDolbyVision(self, video):
+    """True when strip-dolby-vision is on and ``video`` carries Dolby Vision
+    that can safely be removed: the container's DOVI record names a profile
+    other than 5 (profile 5 has no base layer; frame side data alone does not
+    say which profile it is) and FFmpeg has the dovi_rpu bitstream filter."""
+    if not getattr(self.settings, "strip_dolby_vision", False) or video is None:
+      return False
+    profile = getattr(video, "dv_profile", None)
+    if not isinstance(profile, int) or profile == 5:
+      return False
+    try:
+      return "dovi_rpu" in self.converter.ffmpeg.bsfs
+    except Exception:
+      return False
+
+  def _log_dolby_vision_strip(self, video, output_codec):
+    """One log line saying what strip-dolby-vision did for this job, or why it kept Dolby Vision."""
+    if not getattr(self.settings, "strip_dolby_vision", False) or video is None:
+      return False
+    has_dv = isinstance(getattr(video, "dv_profile", None), int) or self.isDolbyVision(video.framedata)
+    if not has_dv:
+      return False
+    family = self._codec_family(output_codec)
+    if self.stripsDolbyVision(video):
+      if family in ("h265", "av1"):
+        self.log.info("Stripping Dolby Vision (profile %s) from the video stream; the output keeps the HDR10/HLG/SDR base layer [strip-dolby-vision]." % video.dv_profile)
+        return True
+      return False
+    if self.isDolbyVisionProfile5(video):
+      self.log.warning("strip-dolby-vision is on but the source is Dolby Vision profile 5, which has no base layer to keep; leaving Dolby Vision in place [dolby-vision-p5].")
+    elif not isinstance(getattr(video, "dv_profile", None), int):
+      self.log.warning(
+        "strip-dolby-vision is on but the source has Dolby Vision frame metadata without a DOVI configuration record, so its profile is unknown; leaving Dolby Vision in place [strip-dolby-vision]."
+      )
+    else:
+      self.log.warning("strip-dolby-vision is on but this FFmpeg has no dovi_rpu bitstream filter (FFmpeg 7.1 or newer); leaving Dolby Vision in place [strip-dolby-vision].")
+    return True
 
   def _select_video_codec(self, inputfile, info, codecs, pix_fmts, tagdata, analyzer_recommendations=None):
     """
@@ -2939,7 +2986,8 @@ class MediaProcessor(FileOpsMixin):
     if vcodec == "copy":
       vbsf = self._copy_video_bsf(info.video, self.settings.output_format, vbsf)
 
-    if vcodec != "copy" and self.isDolbyVision(info.video.framedata):
+    dv_strip_logged = self._log_dolby_vision_strip(info.video, info.video.codec if vcodec == "copy" else vcodec)
+    if not dv_strip_logged and vcodec != "copy" and self.isDolbyVision(info.video.framedata):
       self.log.warning(
         "Source has Dolby Vision metadata but the video stream is being re-encoded with %s; the Dolby Vision RPU will be dropped and the output will play as the HDR10/SDR base layer [dolby-vision]."
         % vcodec

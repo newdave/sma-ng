@@ -411,6 +411,10 @@ class VideoSettings(_Base):
   # halves to 25, 29.97/59.94 go to 23.976, 30/60 to 24); frames are dropped
   # evenly by ffmpeg -r. 0 = keep the source rate.
   max_fps: float = Field(default=0.0, ge=0.0)
+  # Remove Dolby Vision (RPU, configuration record and profile 7 enhancement
+  # layer) and keep the HDR10/HLG/SDR base layer, on copy and re-encode.
+  # Profile 5 has no base layer and always keeps Dolby Vision.
+  strip_dolby_vision: bool = False
   profile: list[str] = Field(default_factory=list)
   max_level: float = 0.0
   pix_fmt: list[str] = Field(default_factory=list)

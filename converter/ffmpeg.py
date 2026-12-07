@@ -8,6 +8,7 @@ with progress reporting.
 """
 
 import codecs
+import functools
 import json
 import locale
 import os
@@ -657,6 +658,12 @@ class FFMpeg:
   def hwaccels(self):
     """Return a list of hardware acceleration method names supported by FFmpeg."""
     return [hwaccel.strip() for hwaccel in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-hwaccels"]).split("\n")[1:] if hwaccel.strip()]
+
+  @functools.cached_property
+  def bsfs(self):
+    """Return the set of bitstream filter names in the FFmpeg build (probed once)."""
+    lines = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-bsfs"]).split("\n")
+    return {line.strip() for line in lines if line.strip() and not line.strip().endswith(":")}
 
   @property
   def encoders(self):

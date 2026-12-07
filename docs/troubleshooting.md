@@ -424,6 +424,22 @@ instead of being overwritten.
   engage Dolby Vision and the `dvcC` box survives), plays correctly on Dolby Vision devices and keeps the
   source's size. Devices without Dolby Vision show the
   same wrong colours they would show for the source.
+- With `strip-dolby-vision: true` a profile 5 source still keeps Dolby Vision, because there is no base layer to
+  keep. The log line then starts `strip-dolby-vision is on but the source is Dolby Vision profile 5`.
+
+### `[strip-dolby-vision]`: Dolby Vision removed
+
+- `video.strip-dolby-vision: true` is set and the container's DOVI configuration record names a profile other
+  than 5 (for example 7 or 8). SMA-NG adds `-bsf:v dovi_rpu=strip=1` to HEVC and AV1 output, on copy and on re-encode. This drops the RPU and
+  the DOVI configuration record. For HEVC it also drops the profile 7 enhancement layer (NAL type 63).
+- The output plays as its base layer: HDR10 for profiles 7 and 8.1, HLG for 8.4, SDR for 8.2. MP4 output is
+  tagged `hvc1` and is not muxed with `-strict unofficial`.
+- H.264 output never carries Dolby Vision, so no filter is added there. Set the option to `false` (the default)
+  to keep Dolby Vision whenever the video stream is copied.
+- Dolby Vision is kept, with a `[strip-dolby-vision]` warning, in two cases. First, the FFmpeg build has no
+  `dovi_rpu` bitstream filter (it needs FFmpeg 7.1 or newer; the Docker image ships a newer one). Second, the
+  source has Dolby Vision frame metadata but no DOVI configuration record. The profile is then unknown, and it
+  could be profile 5. The job is not failed in either case.
 
 ### "QT FastStart failed" warning
 
