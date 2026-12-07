@@ -412,11 +412,12 @@ To use PostgreSQL, set `daemon.db_url` in `config/sma-ng.yml`.
 
 Tags:
 
-- `main` tracks the newest `main` commit whose CI passed, as a linux/amd64 and linux/arm64 image. `sha-<short>` pins
-  one commit. `tree-<hash>` is the image for one git tree (see [Image reuse by tree](#image-reuse-by-tree)).
+- `main` tracks the newest `main` commit whose CI passed, as a linux/amd64 image only (arm64 builds only for
+  releases, to save runner minutes). `sha-<short>` pins one commit. `tree-<hash>` is the image for one git tree (see [Image reuse by tree](#image-reuse-by-tree)).
 - Each release adds `X.Y.Z`, `X.Y` and `X` for linux/amd64 and linux/arm64.
 - `latest` tracks the newer of the two: the `main` image or the newest release image. Right after a release it is
-  the release image, so `sma upgrade` and `deploy:remote` report the release version.
+  the release image, so `sma upgrade` and `deploy:remote` report the release version. Once a later `main` image
+  lands, `latest` is linux/amd64 only, so arm64 hosts should pin a release tag (the installer does this).
 
 The runtime image includes `vainfo` and the VAAPI userspace drivers for hardware diagnostics. For Intel QSV, use the
 `intel` or `intel-pg` profile, which maps `/dev/dri` into the container; this matters on SR-IOV guests where the
@@ -468,14 +469,14 @@ therefore reach a host with the next image build.
   the other checks. Pull requests from this repository push the smoke-tested linux/amd64 image as `tree-<hash>` only;
   forks and Dependabot push nothing.
 - **Push to `main`:** CI compares with the last `main` commit whose CI passed (or builds when that is unknown). The
-  image job runs only after the test and lint jobs pass (or are skipped, see below), then reuses or builds both
-  platforms and pushes `latest`, `main`, `sha-<short>` and `tree-<hash>`. Because of this order,
+  image job runs only after the test and lint jobs pass (or are skipped, see below), then reuses or builds the
+  linux/amd64 image and pushes `latest`, `main`, `sha-<short>` and `tree-<hash>`. Because of this order,
   `latest` never carries code that failed CI. The push skips `latest` when it already points at a newer commit, such as the release image of the release commit that follows.
 - **Manual:** dispatch `docker.yml` to rebuild by hand.
 
 Hosts then pick the image up with `mise run deploy:remote`. Trivy findings are report-only and appear in the Security
-tab. Each platform builds and is smoke-tested on a native runner (arm64 on `ubuntu-24.04-arm`, not emulation) and is
-pushed by digest; a final job publishes one multi-architecture manifest under the tags.
+tab. Each platform builds and is smoke-tested on a native runner (arm64, for releases only, on `ubuntu-24.04-arm`,
+not emulation) and is pushed by digest; a final job publishes one manifest list under the tags.
 
 ### Image reuse by tree
 
@@ -487,7 +488,7 @@ commit that was built, so identical content gets the same tag whatever the commi
 - **Push to `main`:** if `tree-<hash>` of the pushed commit exists, its digest is pinned and reused only when the image
   revision label equals the head commit of the merged PR for that commit (`gh api commits/<sha>/pulls`). Reused
   platforms are not rebuilt; the missing ones build. `imagetools create` combines them into `latest`, `main`,
-  `sha-<short>` and a multi-architecture `tree-<hash>`, with an index annotation holding the `main` commit. A
+  `sha-<short>` and `tree-<hash>`, with an index annotation holding the `main` commit. A
   reused main image reports the merged PR head commit in `sma version`, which has the same tree as `main`. The Trivy
   scan then runs on the published `main` digest in the merge job. Any doubt builds in full.
 - **Release:** always a full build, so release images keep their SBOM, provenance and Trivy scan. `latest` never moves
@@ -518,7 +519,10 @@ CI runners start with empty mounts, so `docker.yml` persists all of them across 
 and the `buildkit-cache-dance` action. The key is `buildkit-mounts-<arch>-<hash>`, where the hash covers
 `docker/Dockerfile`, `setup/requirements*.txt` and `pyproject.toml`; a `buildkit-mounts-<arch>-` prefix lets an older
 cache seed a changed input. Only `main` and release builds save the cache. Pull request builds restore it read-only
-to protect the 10 GB cache budget. A plain `docker build` without these caches still works; it just downloads and
+to protect the 10 GB cache budget. The smoke-test build writes the GitHub Actions layer cache and the push step
+refreshes only the registry cache tag (`buildcache`, `buildcache-arm64`), so one build never exports the same GitHub
+cache twice. arm64 builds only for releases, so its GitHub cache may be evicted in between; the registry tag then
+seeds the build. A plain `docker build` without these caches still works; it just downloads and
 compiles everything.
 
 ### Releases

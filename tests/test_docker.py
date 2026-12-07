@@ -758,8 +758,14 @@ class TestImageChangeDetection:
     steps = docker_workflow["jobs"]["build"]["steps"]
     for step in (s for s in steps if "build-push-action" in s.get("uses", "")):
       assert "matrix.cache" in step["with"]["cache-from"]
-      if step.get("id") != "push-pr":  # PR images only read the cache
-        assert "matrix.cache" in step["with"]["cache-to"]
+    by_id = {s.get("id"): s for s in steps}
+    test_build = next(s for s in steps if s.get("name") == "Build image for testing")
+    # The test build writes the GHA cache; the push only refreshes the registry
+    # cache instead of exporting the same GHA scope twice. PR pushes only read.
+    assert "matrix.cache" in test_build["with"]["cache-to"]
+    assert by_id["push"]["with"]["cache-to"].startswith("type=registry,")
+    assert "matrix.regcache" in by_id["push"]["with"]["cache-to"]
+    assert "cache-to" not in by_id["push-pr"]["with"]
 
   def test_image_is_smoke_tested_before_any_push(self, docker_workflow):
     steps = docker_workflow["jobs"]["build"]["steps"]
@@ -976,11 +982,12 @@ class TestTreeImageReuse:
     export = next(s for s in steps if s.get("name") == "Export digest")
     assert "steps.push-pr.outputs.digest" in export["env"]["DIGEST"]
 
-  def test_main_and_release_builds_are_multi_arch(self, docker_workflow):
+  def test_only_release_builds_arm64(self, docker_workflow):
     script = _plan_step(docker_workflow, "plan")["run"]
     both = 'matrix="{\\"include\\":[$amd64,$arm64]}"'
     assert f"channel=release\n  {both}" in script
-    assert f"channel=main\n  {both}" in script
+    assert script.count(both) == 1
+    assert 'matrix="{\\"include\\":[$amd64]}"' in script
 
   def test_plan_reuses_the_tree_image_before_building(self, docker_workflow):
     reuse = _plan_step(docker_workflow, "reuse")
