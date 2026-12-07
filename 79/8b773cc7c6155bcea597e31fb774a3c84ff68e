@@ -1,0 +1,27 @@
+docs/troubleshooting.md
+  s_adf9cc542ad893::t_467fa301ef2a9f 448,451-452
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_adf9cc542ad893::t_f470af2dee3f7d 418-431
+resources/mediaprocessor.py
+  s_adf9cc542ad893::t_ff36c2fd2cb680 2791-2795
+  s_adf9cc542ad893::t_817aa15f806b6b 2881
+  s_adf9cc542ad893::t_4e23d5cd4e1fbc 2806-2811
+docs/configuration.md
+  s_adf9cc542ad893::t_21c4d8df9df51e 227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "798b773cc7c6155bcea597e31fb774a3c84ff68e",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
