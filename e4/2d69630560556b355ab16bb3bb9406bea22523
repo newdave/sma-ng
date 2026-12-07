@@ -1,0 +1,27 @@
+resources/mediaprocessor.py
+  s_50901a5a88ab44::t_ca5917808e05ea 2091-2097
+  s_50901a5a88ab44::t_fff399f1514c63 3794-3795
+  s_50901a5a88ab44::t_75853bbc966081 3785-3793,3796-3799
+tests/mediaprocessor/test_mp_streams.py
+  s_50901a5a88ab44::t_51f00f5296096e 403,405-406,409-414,417,420
+  s_50901a5a88ab44::t_d3a07513cab4a7 404,407,415-416,418-419,421
+  s_50901a5a88ab44::t_5b099f266a1013 408
+docs/configuration.md
+  s_50901a5a88ab44::t_fbff2f72d809c6 603-606
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e42d69630560556b355ab16bb3bb9406bea22523",
+  "prompts": {},
+  "sessions": {
+    "s_50901a5a88ab44": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4ae70a99-5063-4259-b798-1e04441e3947",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
