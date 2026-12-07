@@ -6,6 +6,7 @@ import pytest
 
 from converter.ffmpeg import MediaInfo
 from resources.analyzer import AnalyzerRecommendations
+from resources.mediaprocessor import _VideoPlan
 from tests.mediaprocessor.helpers import _make_mp
 
 
@@ -1567,3 +1568,173 @@ class TestProfileFitsTargetFamily:
     mp.settings.vprofile = ["Main", "Main 10"]
     assert mp._reconcile_profile_to_bit_depth("h265qsv", "Main", 10) == "main10"
     assert mp._reconcile_profile_to_bit_depth("h265qsv", "Main 10", 10) == "main10"
+
+
+class TestForceReencodeHelper:
+  def test_swaps_to_fallback_codec_and_tags(self):
+    from resources.mediaprocessor import MediaProcessor
+
+    assert MediaProcessor._force_reencode("copy", "h264", "video", ".x") == ("h264", "video.x")
+    assert MediaProcessor._force_reencode("hevc", "h264", "video", ".x") == ("h264", "video.x")
+
+  def test_only_if_copy_keeps_an_existing_encoder_but_still_tags(self):
+    from resources.mediaprocessor import MediaProcessor
+
+    assert MediaProcessor._force_reencode("hevc", "h264", "video", ".x", only_if_copy=True) == ("hevc", "video.x")
+    assert MediaProcessor._force_reencode("copy", "h264", "video", ".x", only_if_copy=True) == ("h264", "video.x")
+
+
+def _plan(**kw):
+  base = dict(
+    vcodec="copy",
+    vdebug="video",
+    vbitrate_estimate=4000,
+    vbitrate_unknown=False,
+    vbitrate=4000,
+    analyzer_max_bitrate=None,
+    effective_vmaxbitrate=0,
+    vwidth=None,
+    vheight=None,
+    dims_override=None,
+    vlevel=None,
+    vprofile=None,
+  )
+  base.update(kw)
+  return _VideoPlan(**base)
+
+
+class TestVideoStageHelpers:
+  def _info(self, codec="h264", **video):
+    info = MagicMock()
+    info.video.codec = codec
+    info.video.video_width = 1920
+    info.video.video_height = 1080
+    info.video.pix_fmt = "yuv420p"
+    for k, v in video.items():
+      setattr(info.video, k, v)
+    return info
+
+  def test_copy_gates_keeps_copy_when_nothing_objects(self):
+    mp = _make_mp()
+    mp.settings.force_reencode = False
+    mp.settings.vbitrateratio = {"*": 1.0}
+    mp.settings.vmaxbitrate = 0
+    mp.settings.vwidth = 0
+    mp.settings.video_dims_override = None
+    mp.settings.video_level = 0
+    mp.settings.vprofile = []
+    mp.settings.hdr = {"profile": []}
+    mp.estimateVideoBitrate = MagicMock(return_value=5000)
+    plan = mp._video_copy_gates("/in.mkv", self._info(), False, ["h264", "hevc"], AnalyzerRecommendations(), "video")
+    assert (plan.vcodec, plan.vdebug, plan.vbitrate, plan.vbitrate_estimate) == ("copy", "video", 5000.0, 5000)
+    assert plan.vbitrate_unknown is False and plan.vwidth is None and plan.vprofile is None
+
+  def test_copy_gates_force_reencode_and_width_cap(self):
+    mp = _make_mp()
+    mp.settings.force_reencode = True
+    mp.settings.vbitrateratio = {"*": 1.0}
+    mp.settings.vmaxbitrate = 0
+    mp.settings.vwidth = 1280
+    mp.settings.video_dims_override = None
+    mp.settings.video_level = 0
+    mp.settings.vprofile = []
+    mp.settings.hdr = {"profile": []}
+    mp.estimateVideoBitrate = MagicMock(return_value=5000)
+    plan = mp._video_copy_gates("/in.mkv", self._info(), False, ["h264", "hevc"], AnalyzerRecommendations(), "video")
+    assert plan.vcodec == "h264"
+    assert plan.vdebug == "video.force-reencode.max-width"
+    assert plan.vwidth == 1280
+
+  def test_rate_targets_sets_vbv_from_max_bitrate(self):
+    mp = _make_mp()
+    mp._match_bitrate_profile = MagicMock(return_value=None)
+    plan = mp._video_rate_targets(self._info(), ["h264"], _plan(vcodec="h264", effective_vmaxbitrate=8000))
+    assert (plan.vmaxrate, plan.vbufsize, plan.profile_match) == ("8000k", "16000k", None)
+    assert plan.vbitrate == 4000 and plan.vcodec == "h264"
+
+  def test_rate_targets_crf_profile_forces_reencode(self):
+    mp = _make_mp()
+    mp._match_bitrate_profile = MagicMock(return_value={"target": 2000, "maxrate": 3000})
+    plan = mp._video_rate_targets(self._info(), ["hevc"], _plan())
+    assert (plan.vcodec, plan.vbitrate, plan.vmaxrate, plan.vbufsize) == ("hevc", 2000, "3000k", "6000k")
+    assert plan.vdebug == "video.crf-profile"
+    assert plan.profile_match == {"target": 2000, "maxrate": 3000}
+
+  def test_hdr_overlay_sdr_uses_video_settings(self):
+    mp = _make_mp()
+    mp.settings.vfilter = "scale=1280:-2"
+    mp.settings.vforcefilter = False
+    mp.settings.hdr = {}
+    mp.settings.preset = "slow"
+    mp.settings.codec_params = "a=1"
+    mp.settings.look_ahead_depth = 3
+    mp.settings.global_quality = 22
+    mp.settings.b_frames = 2
+    mp.settings.ref_frames = 4
+    plan = mp._video_hdr_overlay(False, ["h264"], _plan(vcodec="h264"))
+    assert (plan.vfilter, plan.vpreset, plan.vparams) == ("scale=1280:-2", "slow", "a=1")
+    assert (plan.vlook_ahead_depth, plan.vglobal_quality, plan.vb_frames, plan.vref_frames) == (3, 22, 2, 4)
+
+  def test_hdr_overlay_hdr_values_win_and_force_filter(self):
+    mp = _make_mp()
+    mp.settings.vfilter = "sdr"
+    mp.settings.hdr = {"filter": "hdr", "forcefilter": True, "preset": "p7", "codec_params": "h=1", "look_ahead_depth": 5, "global_quality": 18, "b_frames": 3, "ref_frames": 2}
+    mp.settings.preset = "slow"
+    mp.settings.codec_params = "a=1"
+    mp.settings.look_ahead_depth = 3
+    mp.settings.global_quality = 22
+    mp.settings.b_frames = 2
+    mp.settings.ref_frames = 4
+    plan = mp._video_hdr_overlay(True, ["hevc"], _plan(vcodec="copy"))
+    assert (plan.vfilter, plan.vpreset, plan.vparams) == ("hdr", "p7", "a=1 h=1")
+    assert (plan.vlook_ahead_depth, plan.vglobal_quality, plan.vb_frames, plan.vref_frames) == (5, 18, 3, 2)
+    assert (plan.vcodec, plan.vdebug) == ("hevc", "video.hdr-force-filter")
+
+  def test_pix_fmt_unapproved_forces_reencode_and_first_format(self):
+    mp = _make_mp()
+    mp.settings.pix_fmt = ["yuv420p"]
+    mp.settings.keep_source_pix_fmt = False
+    mp.settings.hdr = {"pix_fmt": []}
+    pix_fmts = {"yuv420p": 8, "yuv420p10le": 10}
+    plan = mp._video_pix_fmt(self._info(pix_fmt="yuv420p10le"), pix_fmts, False, ["h264"], _plan(vcodec="copy"))
+    assert (plan.vpix_fmt, plan.vcodec, plan.vdebug) == ("yuv420p", "h264", "video.pix_fmt")
+    assert (plan.source_bit_depth, plan.bit_depth) == (10, 8)
+
+  def test_analyzer_fps_dv_caps_frame_rate(self):
+    mp = _make_mp()
+    mp.settings.video_max_fps = 30
+    mp.isDolbyVisionProfile5 = MagicMock(return_value=False)
+    plan = mp._video_analyzer_fps_dv(self._info(fps=60.0), ["hevc"], AnalyzerRecommendations(), _plan(vfilter="f", vpreset="p"))
+    assert (plan.vcodec, plan.vfps, plan.vdebug) == ("hevc", 30, "video.max-fps")
+    assert (plan.vfilter, plan.vpreset, plan.dv_p5_copy) == ("f", "p", False)
+
+  def test_analyzer_fps_dv_profile5_forces_copy(self):
+    mp = _make_mp()
+    mp.settings.video_max_fps = 0
+    mp.isDolbyVisionProfile5 = MagicMock(return_value=True)
+    plan = mp._video_analyzer_fps_dv(self._info(fps=24.0), ["hevc"], AnalyzerRecommendations(force_reencode=True), _plan(vcodec="copy", vfilter="f"))
+    assert (plan.vcodec, plan.vfilter, plan.vfps, plan.dv_p5_copy) == ("copy", None, None, True)
+    assert plan.vdebug == "video.analyzer-force-reencode.dv-p5-copy"
+
+  def test_same_family_clamp_caps_bitrate_and_vbv(self):
+    mp = _make_mp()
+    plan = mp._video_same_family_clamp(self._info("hevc"), _plan(vcodec="hevc_qsv", vbitrate=9000, vbitrate_estimate=4000, vmaxrate="20000k", vbufsize="40000k"))
+    assert (plan.vbitrate, plan.vmaxrate, plan.vbufsize) == (4000, "6000k", "12000k")
+
+  def test_same_family_clamp_ignores_other_families_and_copy(self):
+    mp = _make_mp()
+    for codec, vcodec in (("h264", "hevc"), ("hevc", "copy")):
+      plan = mp._video_same_family_clamp(self._info(codec), _plan(vcodec=vcodec, vbitrate=9000, vmaxrate="1k", vbufsize="2k"))
+      assert (plan.vbitrate, plan.vmaxrate, plan.vbufsize) == (9000, "1k", "2k")
+
+  def test_rate_control_raises_bitrate_to_floor(self):
+    mp = _make_mp()
+    mp.settings.vminbitrate = 1000
+    plan = mp._video_rate_control(self._info(), _plan(vcodec="libx264", vbitrate=500, vmaxrate="400k", vbufsize="800k", vglobal_quality=0))
+    assert (plan.vbitrate, plan.vmaxrate, plan.vbufsize, plan.vdebug) == (1000, "1000k", "2000k", "video.min-bitrate")
+
+  def test_rate_control_drops_bitrate_for_icq(self):
+    mp = _make_mp()
+    mp.settings.vminbitrate = 0
+    plan = mp._video_rate_control(self._info(), _plan(vcodec="libx264", vbitrate=5000, vmaxrate="6k", vbufsize="12k", vglobal_quality=23))
+    assert (plan.vbitrate, plan.vmaxrate, plan.vbufsize, plan.vdebug) == (None, None, None, "video.icq")

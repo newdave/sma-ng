@@ -1,9 +1,11 @@
 """Tests for MediaProcessor file handling: output paths, cleanup, restore, permissions, free space."""
 
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from resources.mediaprocessor import MediaProcessor
 from tests.mediaprocessor.helpers import _make_mp
 
 
@@ -616,3 +618,125 @@ class TestInsufficientOutputSpace:
     # Should not raise — ratio falsy disables the gate in this path.
     result = mp.process(str(f))
     assert result is None
+
+
+class TestFirstFreeNumberedPath:
+  """`_first_free_numbered_path` is the one numbering scheme for collisions."""
+
+  def test_starts_at_two(self, tmp_path):
+    base = str(tmp_path / "movie")
+    assert MediaProcessor._first_free_numbered_path(base, ".mp4") == base + ".2.mp4"
+
+  def test_skips_taken_numbers(self, tmp_path):
+    base = str(tmp_path / "movie")
+    for n in (2, 3):
+      (tmp_path / ("movie.%d.mp4" % n)).write_bytes(b"x")
+    assert MediaProcessor._first_free_numbered_path(base, ".mp4") == base + ".4.mp4"
+
+  def test_default_ext_is_empty_for_failed_names(self, tmp_path):
+    base = str(tmp_path / "movie.mp4.failed")
+    (tmp_path / "movie.mp4.failed.2").write_bytes(b"x")
+    assert MediaProcessor._first_free_numbered_path(base) == base + ".3"
+
+  def test_default_probe_counts_broken_symlinks_as_taken(self, tmp_path):
+    base = str(tmp_path / "movie")
+    (tmp_path / "movie.2.mp4").symlink_to(tmp_path / "missing")
+    assert MediaProcessor._first_free_numbered_path(base, ".mp4") == base + ".3.mp4"
+
+  def test_custom_probe_is_used(self, tmp_path):
+    base = str(tmp_path / "movie")
+    (tmp_path / "movie.2.mp4").symlink_to(tmp_path / "missing")
+    # os.path.exists follows the broken link, so the slot counts as free.
+    assert MediaProcessor._first_free_numbered_path(base, ".mp4", exists=os.path.exists) == base + ".2.mp4"
+
+
+class TestQuarantineFailedOutput:
+  def test_first_failure_uses_plain_failed_suffix(self, tmp_path):
+    mp = _make_mp()
+    out = tmp_path / "movie.mp4"
+    out.write_bytes(b"bad")
+    assert mp._quarantine_failed_output(str(out)) == str(out) + ".failed"
+    assert (tmp_path / "movie.mp4.failed").read_bytes() == b"bad"
+
+  def test_taken_names_are_numbered_not_overwritten(self, tmp_path):
+    mp = _make_mp()
+    out = tmp_path / "movie.mp4"
+    (tmp_path / "movie.mp4.failed").write_bytes(b"old1")
+    (tmp_path / "movie.mp4.failed.2").write_bytes(b"old2")
+    out.write_bytes(b"bad")
+    assert mp._quarantine_failed_output(str(out)) == str(out) + ".failed.3"
+    assert (tmp_path / "movie.mp4.failed").read_bytes() == b"old1"
+    assert (tmp_path / "movie.mp4.failed.2").read_bytes() == b"old2"
+
+
+class TestMoveAsideNumbering:
+  def test_free_name_is_plain_larger(self, tmp_path):
+    mp = _make_mp()
+    out = tmp_path / "movie.mp4"
+    out.write_bytes(b"big")
+    assert mp._move_aside(str(out)) == str(out) + ".larger"
+    assert (tmp_path / "movie.mp4.larger").read_bytes() == b"big"
+
+  def test_taken_names_are_numbered_from_two(self, tmp_path):
+    mp = _make_mp()
+    out = tmp_path / "movie.mp4"
+    (tmp_path / "movie.mp4.larger").write_bytes(b"a")
+    (tmp_path / "movie.mp4.larger.2").write_bytes(b"b")
+    out.write_bytes(b"big")
+    assert mp._move_aside(str(out)) == str(out) + ".larger.3"
+    assert (tmp_path / "movie.mp4.larger").read_bytes() == b"a"
+    assert (tmp_path / "movie.mp4.larger.2").read_bytes() == b"b"
+
+
+class TestRecycleBinNumbering:
+  def _mp(self, bin_dir):
+    mp = _make_mp()
+    mp.settings.recycle_bin = str(bin_dir)
+    return mp
+
+  def test_collisions_number_the_recycled_copy(self, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "movie.mkv").write_bytes(b"old1")
+    (bin_dir / "movie.2.mkv").write_bytes(b"old2")
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"new")
+    mp = self._mp(bin_dir)
+    mp._atomic_copy = MagicMock()
+    assert mp._recycle_to_bin(str(src)) is True
+    mp._atomic_copy.assert_called_once_with(str(src), str(bin_dir / "movie.3.mkv"))
+
+  def test_free_name_is_kept_unnumbered(self, tmp_path):
+    bin_dir = tmp_path / "bin"
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"new")
+    mp = self._mp(bin_dir)
+    mp._atomic_copy = MagicMock()
+    assert mp._recycle_to_bin(str(src)) is True
+    mp._atomic_copy.assert_called_once_with(str(src), str(bin_dir / "movie.mkv"))
+
+
+class TestResolveRestoreCollisionNumbering:
+  def _mp(self):
+    mp = _make_mp()
+    mp.settings.delete = False
+    return mp
+
+  def test_unrelated_target_gets_next_free_number(self, tmp_path):
+    mp = self._mp()
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"new")
+    target = tmp_path / "movie.mp4"
+    target.write_bytes(b"other")
+    (tmp_path / "movie.2.mp4").write_bytes(b"x")
+    assert mp._resolve_restore_collision(str(tmp_path / "in.mkv"), str(out), str(target)) == str(tmp_path / "movie.3.mp4")
+
+  def test_identical_content_drops_output(self, tmp_path):
+    mp = self._mp()
+    mp.removeFile = MagicMock()
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"same")
+    target = tmp_path / "movie.mp4"
+    target.write_bytes(b"same")
+    assert mp._resolve_restore_collision(str(tmp_path / "in.mkv"), str(out), str(target)) is None
+    mp.removeFile.assert_called_once_with(str(out))
