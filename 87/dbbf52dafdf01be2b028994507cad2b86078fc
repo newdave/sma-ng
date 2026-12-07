@@ -1,0 +1,50 @@
+converter/avcodecs.py
+  s_adf9cc542ad893::t_073bb43e2988ae 456,1217-1223,1447-1448,1454-1455,1545-1593,1601,1618,1687-1690,1694-1700,2208,2225,2598,2604-2605
+docs/hardware-acceleration.md
+  s_adf9cc542ad893::t_073bb43e2988ae 23-26,93,276-287
+docker/Dockerfile
+  s_adf9cc542ad893::t_073bb43e2988ae 26-30,55,151
+tests/test_avcodecs.py
+  s_adf9cc542ad893::t_073bb43e2988ae 24,655,662-663,1698,1704,1710,2419-2437
+tests/test_config_loader.py
+  s_adf9cc542ad893::t_073bb43e2988ae 92-108
+docs/docker-quickstart.md
+  s_adf9cc542ad893::t_073bb43e2988ae 479-481
+resources/config_schema.py
+  s_adf9cc542ad893::t_073bb43e2988ae 159-169
+resources/processor/failures.py
+  s_adf9cc542ad893::t_073bb43e2988ae 312
+tests/test_docker.py
+  s_adf9cc542ad893::t_073bb43e2988ae 116,128-135
+  s_adf9cc542ad893::t_e6222d21da4900 136
+tests/test_mediaprocessor.py
+  s_adf9cc542ad893::t_073bb43e2988ae 1876,10395-10402
+  s_adf9cc542ad893::t_b159bbaa47c4b1 10403
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_adf9cc542ad893::t_073bb43e2988ae 881-1007,1013-1087
+docs/configuration.md
+  s_adf9cc542ad893::t_073bb43e2988ae 161-171,1065-1066
+resources/mediaprocessor.py
+  s_adf9cc542ad893::t_073bb43e2988ae 109-149,152-154,187,815,1305-1306,2533-2536,2617-2619,4527-4584,4588-4594
+tests/test_avcodecs_hwaccel_argv.py
+  s_adf9cc542ad893::t_073bb43e2988ae 11,45,50,57-144
+  s_adf9cc542ad893::t_95ec3dcb4abe1c 145-146
+docs/troubleshooting.md
+  s_adf9cc542ad893::t_073bb43e2988ae 340-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "87dbbf52dafdf01be2b028994507cad2b86078fc",
+  "prompts": {},
+  "sessions": {
+    "s_adf9cc542ad893": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d6698f55-4d01-476d-870c-9c7bcdd608b7",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
