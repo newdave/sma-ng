@@ -1,0 +1,28 @@
+.grok/config.toml
+  s_edfa057753183b::t_8c7523e146c633 1-5
+.claude/skills/plane-tasks/SKILL.md
+  s_edfa057753183b::t_7da9dd7b119ee5 19
+.agents/skills/plane-tasks/SKILL.md
+  s_edfa057753183b::t_7da9dd7b119ee5 19
+.agents/mcp_config.json
+  s_edfa057753183b::t_8c7523e146c633 1-11
+.plane/install.json
+  s_edfa057753183b::t_8c7523e146c633 8-9,52-58
+  s_edfa057753183b::t_fe02396eaf8ad6 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c3fe3ead22ef6388e31455145118e6e01c2f27d8",
+  "prompts": {},
+  "sessions": {
+    "s_edfa057753183b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ba126fe-c2a5-4a4d-af7a-7f7fa736b80a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
