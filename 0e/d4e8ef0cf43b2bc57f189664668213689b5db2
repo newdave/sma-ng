@@ -1,0 +1,32 @@
+tests/test_mediaprocessor.py
+  s_50901a5a88ab44::t_70f32dbbf22132 2223-2277,2285-2294
+  s_50901a5a88ab44::t_a4f8e46b6f353d 2278-2284
+docs/configuration.md
+  s_50901a5a88ab44::t_ddead3c3f12db4 543,587-589
+  s_50901a5a88ab44::t_eaaa3aefc07f16 590
+resources/mediaprocessor.py
+  s_50901a5a88ab44::t_429ac52cc9e5b4 1981-1983
+  s_50901a5a88ab44::t_031378aeb0f52d 2391-2392
+  s_50901a5a88ab44::t_e93174f66cea25 2408
+  s_50901a5a88ab44::t_217b63bd199dab 2427-2429,2432
+  s_50901a5a88ab44::t_0403d21cd8a368 2442
+  s_50901a5a88ab44::t_b98ea9d4daf0e5 3479-3485,3487-3490,3492-3494,3496-3502
+  s_50901a5a88ab44::t_bf585896910fe1 3486,3491,3495
+  s_50901a5a88ab44::t_2b2fa4f126a6e3 3503
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0ed4e8ef0cf43b2bc57f189664668213689b5db2",
+  "prompts": {},
+  "sessions": {
+    "s_50901a5a88ab44": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4ae70a99-5063-4259-b798-1e04441e3947",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
