@@ -1,0 +1,23 @@
+.agents/skills/arr-media-stack/SKILL.md
+  s_edfa057753183b::t_d44f0c77e6c424 1-292
+skills-lock.json
+  s_edfa057753183b::t_d44f0c77e6c424 1-12
+.claude/skills/arr-media-stack
+  s_edfa057753183b::t_98538ee5b2bcd3 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e4f9b699cdc9f110212eef533f27bd6ce64fdab0",
+  "prompts": {},
+  "sessions": {
+    "s_edfa057753183b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ba126fe-c2a5-4a4d-af7a-7f7fa736b80a",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
