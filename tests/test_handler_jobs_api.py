@@ -82,6 +82,18 @@ class TestPostJobs:
     args, kwargs = server.job_db.add_job.call_args
     assert args[2] == [] and kwargs["priority"] == 5 and kwargs["request_profile"] == "hq"
 
+  @pytest.mark.parametrize("kind", ["convert", "audit"])
+  def test_unknown_profile_is_rejected(self, server, tmp_path, kind):
+    h = _post(server, {"kind": kind, "path": str(tmp_path), "profile": "x" * 200})
+    assert h._response_code == 400
+    assert _get_response_body(h)["profiles"] == ["hq", "lq", "rq"]
+    server.job_db.add_job.assert_not_called()
+
+  def test_profile_rejected_when_none_configured(self, server, tmp_path):
+    server.path_config_manager.profile_concurrency_costs.return_value = {}
+    h = _post(server, {"kind": "audit", "path": str(tmp_path), "profile": "hq"})
+    assert h._response_code == 400
+
   def test_duplicate(self, server, tmp_path):
     server.job_db.add_job.return_value = None
     server.job_db.find_active_job.return_value = {"id": 4}

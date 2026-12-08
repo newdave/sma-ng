@@ -281,8 +281,8 @@ root, including one that reaches outside through `..` or a symlink, is refused w
 `Path is outside configured media roots` and queues nothing. A daemon with no roots configured accepts any path.
 Symlinks inside a root that point outside it are therefore refused; submit the real path or add its root.
 
-The JSON body may name the path as `path`, `file` or `input`, and may add `max_retries` (an integer). A directory path
-queues one job per media file. An optional `X-SMA-Request-Source` header labels the request in the Prometheus job
+The JSON body may name the path as `path`, `file` or `input`, and may add `max_retries` (an integer
+from 0 to 10; a smaller value counts as 0 and a larger one as 10). A directory path queues one job per media file. An optional `X-SMA-Request-Source` header labels the request in the Prometheus job
 counters; an unrecognised value is recorded as `webhook` (`cli` for `POST /jobs`).
 
 **Responses.** The generic webhook, `/convert` and `POST /jobs` (for `convert`) answer with these status codes:
@@ -321,7 +321,7 @@ curl -X POST http://localhost:8585/jobs \
 | `path` | required | File or directory, as the daemon sees it |
 | `kind` | `convert` | `convert`, `preview`, `repair`, `audit` or `rename` |
 | `args` | `[]` | Extra tool arguments (list, or one string split like a shell) |
-| `profile` | routing | Profile for `convert` and `preview`; otherwise chosen by path routing |
+| `profile` | routing | Profile for `convert` and `preview`; otherwise chosen by path routing. Must be defined under `profiles:`, else `400` with the known `profiles` list |
 | `priority` | `0` (`preview`: `100`) | Queue priority |
 
 | Kind | Runs | Directory | Success |

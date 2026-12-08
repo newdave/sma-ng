@@ -2105,6 +2105,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if bad:
       self.send_json_response(400, {"error": "Argument %s is set by the daemon and cannot be passed" % bad})
       return
+    if req["profile"]:
+      known = self.server.path_config_manager.profile_concurrency_costs()
+      known = sorted(known) if isinstance(known, dict) else []
+      if req["profile"] not in known:
+        self.send_json_response(400, {"error": "Unknown profile: not defined under profiles: in sma-ng.yml", "profiles": known})
+        return
     override = (self.headers.get("X-SMA-Request-Source") or "").strip().lower()
     request_source = override if override in metrics_prom.REQUEST_SOURCES else "cli"
     args = list(req["args"])

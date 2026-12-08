@@ -7,6 +7,8 @@ from resources.daemon.job_kinds import forbidden_arg
 _ARR_TVDB_RE = _re.compile(r"\{tvdb-(\d+)\}", _re.IGNORECASE)
 _ARR_TMDB_RE = _re.compile(r"\{tmdb-(\d+)\}", _re.IGNORECASE)
 _ARR_PROFILE_TAG_PREFIX = "sma-profile-"
+# Webhook max_retries is clamped to 0..MAX_WEBHOOK_RETRIES so a failing job cannot retry forever.
+MAX_WEBHOOK_RETRIES = 10
 
 
 def _extract_arr_tags(tags):
@@ -80,7 +82,7 @@ def parse_generic_webhook_body(body_text, content_type, send_json_response):
         if extra_args is None:
           extra_args = []
         config_override = data.get("config")
-        max_retries = int(data.get("max_retries", 0))
+        max_retries = min(max(int(data.get("max_retries", 0)), 0), MAX_WEBHOOK_RETRIES)
         if isinstance(extra_args, str):
           extra_args = shlex.split(extra_args)
         if not isinstance(extra_args, list) or not all(isinstance(a, str) for a in extra_args):

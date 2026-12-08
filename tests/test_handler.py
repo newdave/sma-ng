@@ -96,6 +96,8 @@ def _make_server(
   # default output extension). Individual tests override this when they need
   # the gate active.
   server.path_config_manager.should_skip_same_extension.return_value = False
+  # Profiles named in sma-ng.yml (POST /jobs rejects any other explicit profile).
+  server.path_config_manager.profile_concurrency_costs.return_value = {"hq": 1, "lq": 1, "rq": 1}
 
   # server methods
   server.notify_workers.return_value = None
@@ -1286,6 +1288,12 @@ class TestParseWebhookBody:
     h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
     path, args, config, retries = h._parse_webhook_body()
     assert retries == 3
+
+  @pytest.mark.parametrize("requested,expected", [(-5, 0), (10, 10), (11, 10), (10**9, 10)])
+  def test_max_retries_is_clamped(self, requested, expected):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": requested}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[3] == expected
 
   def test_json_string_body(self):
     data = json.dumps("/mnt/movie.mkv").encode()

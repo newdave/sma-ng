@@ -54,7 +54,9 @@ components:
             - type: string
         profile:
           type: string
-          description: Profile for convert and preview; defaults to path routing
+          description: >
+            Profile for convert and preview; defaults to path routing. Must name a profile
+            defined under profiles in sma-ng.yml; any other value is rejected with 400.
         priority:
           type: integer
           description: Queue priority (default 0; preview 100)
@@ -77,6 +79,12 @@ components:
             any other path is rejected with 400.
         max_retries:
           type: integer
+          minimum: 0
+          maximum: 10
+          default: 0
+          description: >
+            Automatic retries after a failure. Values below 0 are treated as 0 and values
+            above 10 as 10.
     Job:
       type: object
       properties:
