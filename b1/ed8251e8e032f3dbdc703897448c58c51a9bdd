@@ -1,0 +1,27 @@
+docs/openapi.yaml
+  s_98a439840fd088::t_782a4961fe5382 2101-2115,2132-2141
+tests/test_handler.py
+  s_98a439840fd088::t_7d4f1a0e9a9307 2391-2394
+  s_98a439840fd088::t_e1eeccd33e51ec 1692-1703,2350-2390
+docs/daemon.md
+  s_98a439840fd088::t_782a4961fe5382 170,290,444-446
+  s_98a439840fd088::t_d5f464a216d38c 447
+resources/daemon/handler.py
+  s_98a439840fd088::t_3ea220a3cc75a6 65-71,759-760,812-820,1844,1848
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b1ed8251e8e032f3dbdc703897448c58c51a9bdd",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
