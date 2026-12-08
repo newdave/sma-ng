@@ -12,14 +12,18 @@ def _vf(codec, mode, src, dst=(1280, 720)):
   return opts[opts.index("-vf") + 1].split(",")
 
 
-@pytest.mark.parametrize("cls", ALL)
+SOFTWARE_GEOMETRY = [H264Codec, H264VAAPICodec]
+HW_FRAMES = [H264QSVCodec, NVEncH264Codec]
+
+
+@pytest.mark.parametrize("cls", SOFTWARE_GEOMETRY)
 def test_pad_scales_before_padding(cls):
   vf = _vf(cls(), "pad", (1920, 800))
-  assert vf[0] == "scale=1280:533"
-  assert vf[1] == "pad=1280:720:0:93"
+  assert vf[0] == "scale=1280:532"
+  assert vf[1] == "pad=1280:720:0:94"
 
 
-@pytest.mark.parametrize("cls", ALL)
+@pytest.mark.parametrize("cls", SOFTWARE_GEOMETRY)
 def test_crop_scales_before_cropping(cls):
   vf = _vf(cls(), "crop", (640, 480))
   assert vf[0] == "scale=1280:960"
@@ -28,12 +32,28 @@ def test_crop_scales_before_cropping(cls):
 
 def test_vaapi_software_filters_precede_hwupload():
   vf = _vf(H264VAAPICodec(), "pad", (1920, 800))
-  assert vf.index("pad=1280:720:0:93") < vf.index("hwupload")
+  assert vf.index("pad=1280:720:0:94") < vf.index("hwupload")
 
 
-def test_qsv_software_filters_precede_scale_qsv():
-  vf = _vf(H264QSVCodec(), "crop", (640, 480))
-  assert vf.index("crop=1280:720:0:120") < next(i for i, x in enumerate(vf) if x.startswith("scale_qsv"))
+@pytest.mark.parametrize("cls", HW_FRAMES)
+@pytest.mark.parametrize("mode", ["pad", "crop"])
+@pytest.mark.parametrize("extra", [{}, {"decode_device": "qsv0", "device": "qsv0"}])
+def test_hw_frame_codecs_stretch_instead_of_software_geometry(cls, mode, extra):
+  """QSV/NVENC chains run on GPU surfaces; software pad/crop would break them."""
+  codec = cls()
+  opts = codec.parse_options({"codec": codec.codec_name, "mode": mode, "src_width": 1920, "src_height": 800, "width": 1280, "height": 720, **extra})
+  vf = opts[opts.index("-vf") + 1]
+  assert "pad=" not in vf and "crop=" not in vf
+  assert vf.split(",")[-1].startswith(("scale_qsv", "scale_cuda"))
+
+
+@pytest.mark.parametrize("mode", ["pad", "crop"])
+def test_odd_target_dims_are_rounded_to_even(mode):
+  vf = _vf(H264Codec(), mode, (320, 180), (203, 150))
+  chain = ",".join(vf)
+  for token in chain.replace(":", ",").replace("=", ",").split(","):
+    if token.isdigit():
+      assert int(token) % 2 == 0, chain
 
 
 def test_unknown_mode_falls_back_to_stretch():
