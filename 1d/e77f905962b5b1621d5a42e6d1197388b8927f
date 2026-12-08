@@ -1,0 +1,19 @@
+tests/test_sqlite_db_extra.py
+  s_96680baba0d6fc::t_6b4ab1bd6d28e8 52,55,57-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1de77f905962b5b1621d5a42e6d1197388b8927f",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
