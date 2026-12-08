@@ -34,10 +34,35 @@ def test_hanging_ffprobe_is_killed_and_raises(tmp_path):
     os.kill(pid, 0)
 
 
-def test_nonzero_exit_without_output_raises_for_capability_queries(tmp_path):
+def test_get_stdout_raises_on_nonzero_exit_without_output(tmp_path):
   ff = _ffmpeg(tmp_path, "exit 3")
   with pytest.raises(FFMpegError, match="exited with code 3"):
-    _ = ff.codecs
+    ff._get_stdout([ff.ffprobe_path])
+
+
+def test_capability_queries_degrade_to_empty_and_retry(tmp_path, caplog):
+  ff = _ffmpeg(tmp_path, "exit 3")
+  _script(tmp_path / "ffmpeg", "exit 3")
+  with caplog.at_level("WARNING"):
+    assert ff.codecs == {}
+    assert ff.hwaccels == []
+    assert ff.encoders == []
+    assert ff.decoders == []
+    assert ff.pix_fmts == {}
+    assert ff.bsfs == set()
+    assert ff.decoder_formats("h264") == []
+    assert ff.encoder_formats("libx264") == []
+  assert "treating as empty" in caplog.text
+  # Failure is not cached: once the binary recovers the real answer appears.
+  _script(tmp_path / "ffmpeg", 'echo "Hardware acceleration methods:"; echo videotoolbox')
+  assert ff.hwaccels == ["videotoolbox"]
+
+
+def test_capability_timeout_degrades(tmp_path):
+  ff = _ffmpeg(tmp_path, "exec sleep 30")
+  ff.PROBE_TIMEOUT = 1
+  _script(tmp_path / "ffmpeg", "exec sleep 30")
+  assert ff.hwaccels == []
 
 
 def test_probe_of_damaged_file_still_returns_none(tmp_path):

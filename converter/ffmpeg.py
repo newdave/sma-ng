@@ -8,9 +8,9 @@ with progress reporting.
 """
 
 import codecs
-import functools
 import json
 import locale
+import logging
 import os
 import os.path
 import re
@@ -19,6 +19,8 @@ from subprocess import PIPE, Popen, TimeoutExpired
 from typing import overload
 
 from converter.avcodecs import BaseCodec, video_codec_list
+
+log = logging.getLogger(__name__)
 
 console_encoding = locale.getencoding() or "UTF-8"
 
@@ -654,7 +656,25 @@ class FFMpeg:
     if not os.path.exists(self.ffprobe_path):
       raise FFMpegError("ffprobe binary not found: " + self.ffprobe_path)
 
-  @functools.cached_property
+  def _capability(self, key, cmds, parse):
+    """Run a capability query once per instance and cache the parsed result.
+
+    A failing or hung binary degrades to the parse of empty output (an empty
+    capability set) with one warning, and the failure is not cached, so a later
+    access retries once ffmpeg recovers.
+    """
+    cache = self.__dict__.setdefault("_capability_cache", {})
+    if key in cache:
+      return cache[key]
+    try:
+      raw = self._get_stdout(cmds)
+    except FFMpegError as e:
+      log.warning("FFmpeg capability query %s failed (%s); treating as empty", key, e)
+      return parse("")
+    cache[key] = parse(raw)
+    return cache[key]
+
+  @property
   def codecs(self):
     """Return a dict mapping codec names to their encoder/decoder lists.
 
@@ -662,56 +682,57 @@ class FFMpeg:
     {codec_name: {'encoders': [...], 'decoders': [...]}}. Where a codec is
     its own encoder or decoder, its name appears in the respective list.
     """
-    raw_output = self._get_stdout([self.ffprobe_path, "-hide_banner", "-codecs"])
-    raw_codecs = {line_match.group(2): (line_match.group(1), line_match.group(3)) for line_match in self.CODECS_LINE_RE.finditer(raw_output)}
 
-    codecs: dict = {}
-    for codec, coders in raw_codecs.items():
-      decoders_match = self.CODECS_DECODERS_RE.search(coders[1])
-      encoders_match = self.CODECS_ENCODERS_RE.search(coders[1])
-      self_encoder = [codec] if coders[0][1] == "E" else []
-      self_decoder = [codec] if coders[0][0] == "D" else []
-      codecs[codec] = dict(decoders=(decoders_match and decoders_match.group(1).split()) or self_decoder, encoders=(encoders_match and encoders_match.group(1).split()) or self_encoder)
-    return codecs
+    def parse(raw_output):
+      raw_codecs = {line_match.group(2): (line_match.group(1), line_match.group(3)) for line_match in self.CODECS_LINE_RE.finditer(raw_output)}
+      codecs: dict = {}
+      for codec, coders in raw_codecs.items():
+        decoders_match = self.CODECS_DECODERS_RE.search(coders[1])
+        encoders_match = self.CODECS_ENCODERS_RE.search(coders[1])
+        self_encoder = [codec] if coders[0][1] == "E" else []
+        self_decoder = [codec] if coders[0][0] == "D" else []
+        codecs[codec] = dict(decoders=(decoders_match and decoders_match.group(1).split()) or self_decoder, encoders=(encoders_match and encoders_match.group(1).split()) or self_encoder)
+      return codecs
 
-  @functools.cached_property
+    return self._capability("codecs", [self.ffprobe_path, "-hide_banner", "-codecs"], parse)
+
+  @property
   def hwaccels(self):
     """Return a list of hardware acceleration method names supported by FFmpeg."""
-    return [hwaccel.strip() for hwaccel in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-hwaccels"]).split("\n")[1:] if hwaccel.strip()]
+    return self._capability("hwaccels", [self.ffmpeg_path, "-hide_banner", "-hwaccels"], lambda raw: [h.strip() for h in raw.split("\n")[1:] if h.strip()])
 
-  @functools.cached_property
+  @property
   def bsfs(self):
     """Return the set of bitstream filter names in the FFmpeg build (probed once)."""
-    lines = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-bsfs"]).split("\n")
-    return {line.strip() for line in lines if line.strip() and not line.strip().endswith(":")}
+    return self._capability("bsfs", [self.ffmpeg_path, "-hide_banner", "-bsfs"], lambda raw: {line.strip() for line in raw.split("\n") if line.strip() and not line.strip().endswith(":")})
 
-  @functools.cached_property
+  @property
   def encoders(self):
     """Return a list of all encoder names available in the FFmpeg build."""
-    encoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-encoders"])
-    return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(encoders)]
+    return self._capability("encoders", [self.ffmpeg_path, "-hide_banner", "-encoders"], lambda raw: [m.group(2) for m in self.CODECS_LINE_RE.finditer(raw)])
 
-  @functools.cached_property
+  @property
   def decoders(self):
     """Return a list of all decoder names available in the FFmpeg build."""
-    decoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-decoders"])
-    return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(decoders)]
+    return self._capability("decoders", [self.ffmpeg_path, "-hide_banner", "-decoders"], lambda raw: [m.group(2) for m in self.CODECS_LINE_RE.finditer(raw)])
 
-  @functools.cached_property
+  @property
   def pix_fmts(self):
     """Return a dict mapping pixel format names to their maximum bit depth.
 
     Queries ffmpeg -pix_fmts and parses the bit-depth field (which may be
     a hyphen-separated list of per-component depths) into the maximum value.
     """
-    formats = {}
-    formatlines = [f.strip() for f in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-pix_fmts"]).split("\n")[8:] if f.strip()]
-    for f in formatlines:
-      frmt = [x for x in f.split(" ") if x]
-      if len(frmt) == 5:
-        bitdepth = max([int(b) for b in frmt[4].split("-")])
-        formats[str(frmt[1])] = bitdepth
-    return formats
+
+    def parse(raw):
+      formats = {}
+      for f in [f.strip() for f in raw.split("\n")[8:] if f.strip()]:
+        frmt = [x for x in f.split(" ") if x]
+        if len(frmt) == 5:
+          formats[str(frmt[1])] = max([int(b) for b in frmt[4].split("-")])
+      return formats
+
+    return self._capability("pix_fmts", [self.ffmpeg_path, "-hide_banner", "-pix_fmts"], parse)
 
   def hwaccel_decoder(self, video_codec, hwaccel):
     """Return the FFmpeg decoder name for hardware-accelerated decoding.
@@ -729,7 +750,12 @@ class FFMpeg:
     Returns an empty list if the encoder is not found or has no format list.
     """
     prefix = "Supported pixel formats:"
-    formatline = next((line.strip() for line in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "encoder=%s" % encoder]).split("\n")[1:] if line and line.strip().startswith(prefix)), "")
+    try:
+      raw = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "encoder=%s" % encoder])
+    except FFMpegError as e:
+      log.warning("FFmpeg encoder query for %s failed (%s); treating as empty", encoder, e)
+      return []
+    formatline = next((line.strip() for line in raw.split("\n")[1:] if line and line.strip().startswith(prefix)), "")
     formats = formatline.split(":")
     return formats[1].strip().split(" ") if formats and len(formats) > 1 else []
 
@@ -740,7 +766,12 @@ class FFMpeg:
     Returns an empty list if the decoder is not found or has no format list.
     """
     prefix = "Supported pixel formats:"
-    formatline = next((line.strip() for line in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "decoder=%s" % decoder]).split("\n")[1:] if line and line.strip().startswith(prefix)), "")
+    try:
+      raw = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "decoder=%s" % decoder])
+    except FFMpegError as e:
+      log.warning("FFmpeg decoder query for %s failed (%s); treating as empty", decoder, e)
+      return []
+    formatline = next((line.strip() for line in raw.split("\n")[1:] if line and line.strip().startswith(prefix)), "")
     formats = formatline.split(":")
     return formats[1].strip().split(" ") if formats and len(formats) > 1 else []
 
