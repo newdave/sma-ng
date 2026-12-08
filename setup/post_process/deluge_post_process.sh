@@ -34,6 +34,8 @@ _curl_quote() {
     local v="$1"
     v="${v//\\/\\\\}"
     v="${v//\"/\\\"}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
     printf '%s' "$v"
 }
 
@@ -47,7 +49,7 @@ fi
 # sma_curl ARGS... - request bodies must use -d "$body", never stdin.
 sma_curl() {
     if [[ -n "$SMA_CURL_AUTH_CONFIG" ]]; then
-        curl -K - "$@" <<< "$SMA_CURL_AUTH_CONFIG"
+        printf '%s\n' "$SMA_CURL_AUTH_CONFIG" | curl -K - "$@"
     else
         curl "$@"
     fi
