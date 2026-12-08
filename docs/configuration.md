@@ -923,8 +923,9 @@ generated for you (see the
 
 | Option | Type | Default | Description |
 | ------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `url` | string | required | Full base URL including scheme and port (e.g. `http://sonarr.local:8989`) |
+| `url` | string | required | Full base URL including scheme and port (e.g. `http://sonarr.local:8989`). Must be `http://` or `https://` with a host (`sonarr:8989` is rejected); keep IPv6 hosts in brackets. A missing port falls back to the scheme default, `80` or `443` |
 | `apikey` | string | | API key |
+| `path-mapping` | string | | Map SMA-NG paths to the paths Sonarr/Radarr sees (`local=remote`, comma-separated); used by `--arr-rename` to find the file's record |
 | `force-rename` | bool | `false` | After import, trigger Sonarr/Radarr's own RenameFiles command. When enabled, SMA's naming templates are skipped and the arr instance applies its configured naming format instead. Requires `rescan = true`. |
 | `rescan` | bool | `true` | Trigger library rescan after processing |
 | `block-reprocess` | bool | `false` | Prevent reprocessing same-extension files |
@@ -980,7 +981,7 @@ ignored.
 
 | Option | Type | Default | Description |
 | ------------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
-| `url` | string | required | Full base URL including scheme and port (e.g. `http://plex.local:32400`) |
+| `url` | string | required | Full base URL including scheme and port (e.g. `http://plex.local:32400`). Must be `http://` or `https://` with a host; a missing port falls back to `32400` |
 | `token` | string | | Plex authentication token |
 | `refresh` | bool | `false` | Trigger library refresh after processing |
 | `ignore-certs` | bool | `false` | Skip SSL certificate verification |
@@ -1005,7 +1006,7 @@ Media-server refresh after conversion (`POST /Library/Media/Updated`).
 
 | Option | Type | Default | Description |
 | -------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `url` | string | required | Full base URL including scheme and port |
+| `url` | string | required | Full base URL including scheme and port. Must be `http://` or `https://` with a host; a missing port falls back to `8096` |
 | `apikey` | string | | API key (`token` is accepted as an alias on Jellyfin) |
 | `refresh` | bool | `false` | Trigger a library refresh after processing |
 | `ignore-certs` | bool | `false` | Skip SSL certificate verification |
@@ -1020,7 +1021,7 @@ Notifies an [Autoscan](https://github.com/Cloudbox/autoscan) instance, including
 
 | Option | Type | Default | Description |
 | --------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `url` | string | required | Full base URL of Autoscan |
+| `url` | string | required | Full base URL of Autoscan. Must be `http://` or `https://` with a host; a missing port falls back to `3030` |
 | `username` | string | | HTTP basic-auth user |
 | `password` | string | | HTTP basic-auth password |
 | `path-mapping` | string | | Map SMA-NG paths to Autoscan paths (`local=remote`, comma-separated) |

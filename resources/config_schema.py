@@ -22,6 +22,7 @@ import logging
 import re
 from enum import Enum
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
@@ -735,13 +736,41 @@ class ProfileOverlay(_Base):
 # ---------------------------------------------------------------------------
 
 
+def _validate_service_url(value: str) -> str:
+  """Require ``http(s)://host[:port][/webroot]`` for a service ``url``.
+
+  A scheme-less value such as ``sonarr:8989`` parses with no hostname and every
+  API call would go to ``http://:80``; reject it at config load instead. An
+  empty string stays valid (the service is treated as unconfigured).
+  """
+  if not value or not value.strip():
+    return value
+  url = value.strip()
+  try:
+    parsed = urlparse(url)
+    parsed.port  # noqa: B018 - raises ValueError for a non-numeric or out-of-range port
+  except ValueError as e:
+    raise ValueError(f"service url {value!r} is not a valid URL: {e}") from e
+  if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    raise ValueError(f"service url {value!r} must look like http(s)://host[:port][/path]")
+  return url
+
+
 class SonarrInstance(_Base):
   url: str
   apikey: str = ""
+  # Local path -> path as Sonarr/Radarr sees it, ``local=remote[,local=remote]``;
+  # used by ``--arr-rename`` to find the file's record.
+  path_mapping: str = ""
   force_rename: bool = False
   rescan: bool = True
   in_progress_check: bool = True
   block_reprocess: bool = False
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class RadarrInstance(SonarrInstance):
@@ -761,6 +790,11 @@ class PlexInstance(_Base):
   username: str = ""
   servername: str = ""
 
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
+
 
 class AutoscanInstance(_Base):
   url: str
@@ -773,6 +807,11 @@ class AutoscanInstance(_Base):
   # to (``/triggers/<name>``); must match the trigger names in Autoscan's config.
   sonarr_trigger: str = "sonarr"
   radarr_trigger: str = "radarr"
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class EmbyInstance(_Base):
@@ -789,6 +828,11 @@ class EmbyInstance(_Base):
   ignore_certs: bool = False
   path_mapping: str = ""
   enabled: bool = True
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class JellyfinInstance(_Base):
@@ -807,6 +851,11 @@ class JellyfinInstance(_Base):
   ignore_certs: bool = False
   path_mapping: str = ""
   enabled: bool = True
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class Services(_Base):

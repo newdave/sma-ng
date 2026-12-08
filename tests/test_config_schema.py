@@ -284,3 +284,36 @@ class TestDaemonIntegerBounds:
       }
     )
     assert cfg.daemon.config_watch.interval_seconds == 0
+
+
+class TestServiceUrlValidation:
+  @pytest.mark.parametrize("kind", ["sonarr", "radarr", "plex", "emby", "jellyfin", "autoscan"])
+  @pytest.mark.parametrize("url", ["sonarr:8989", "localhost:8989", "//host:8989", "ftp://host", "http://", "http://host:notaport"])
+  def test_rejects_bad_urls(self, kind, url):
+    with pytest.raises(ValidationError, match="url"):
+      SmaConfig.model_validate({"services": {kind: {"main": {"url": url}}}})
+
+  def test_accepts_http_urls_with_webroot_and_ipv6(self):
+    cfg = SmaConfig.model_validate({"services": {"sonarr": {"a": {"url": "http://[::1]:8989/sonarr"}, "b": {"url": "https://s.example"}}}})
+    assert cfg.services.sonarr["a"].url == "http://[::1]:8989/sonarr"
+
+
+class TestArrProjection:
+  def _instances(self, services):
+    from resources.readsettings import ReadSettings
+
+    cfg = SmaConfig.model_validate({"services": services})
+    return ReadSettings._build_arr_instances(ReadSettings.__new__(ReadSettings), cfg, "sonarr")
+
+  def test_path_mapping_is_projected(self):
+    out = self._instances({"sonarr": {"main": {"url": "http://s:8989", "apikey": "k", "path-mapping": "/media/tv=/data/tv,/a=/b"}}})
+    assert out[0]["path-mapping"] == {"/media/tv": "/data/tv", "/a": "/b"}
+
+  def test_ipv6_host_keeps_brackets_and_default_ports(self):
+    out = self._instances({"sonarr": {"main": {"url": "http://[::1]/sonarr/"}, "tls": {"url": "https://s.example"}}})
+    by_section = {i["section"]: i for i in out}
+    assert by_section["main"]["host"] == "[::1]"
+    assert by_section["main"]["port"] == 80
+    assert by_section["main"]["webroot"] == "/sonarr"
+    assert by_section["sonarr-tls"]["port"] == 443
+    assert by_section["sonarr-tls"]["ssl"] is True

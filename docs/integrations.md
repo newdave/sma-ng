@@ -45,6 +45,7 @@ as SMA-NG. The script builds the same payload from Sonarr's environment variable
 | `apikey` | empty | Sonarr API key; an instance without one is never used |
 | `rescan` | `true` | Ask Sonarr to rescan and import the converted file (see below) |
 | `force-rename` | `false` | After the import, run Sonarr's own `RenameFiles` command |
+| `path-mapping` | empty | `local=remote[,local=remote]` when Sonarr sees the files at a different mount point; used by `--arr-rename` |
 
 The full key reference is in [Configuration](configuration.md).
 
