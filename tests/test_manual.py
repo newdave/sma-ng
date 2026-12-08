@@ -19,9 +19,11 @@ from manual import (
   checkAlreadyProcessed,
   find_arr_instance,
   guessInfo,
+  loadProcessedArchive,
   main,
   movieInfo,
   processFile,
+  resolveInputPath,
   showCodecs,
   triggerRescan,
   tvInfo,
@@ -80,6 +82,42 @@ class TestAddToProcessedArchive:
     with open(archive, encoding="utf8") as f:
       data = json.load(f)
     assert data.count("/dupe.mp4") == 1
+
+
+class TestProcessedArchiveRecovery:
+  def test_loads_existing_list(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4"]')
+    assert loadProcessedArchive(str(archive)) == ["/x.mp4"]
+
+  @pytest.mark.parametrize("content", ["{not json", "", '{"a": 1}'])
+  def test_corrupt_archive_is_backed_up_and_empty(self, tmp_path, content):
+    archive = tmp_path / "a.json"
+    archive.write_text(content)
+    assert loadProcessedArchive(str(archive)) == []
+    assert (tmp_path / "a.json.corrupt").read_text() == content
+
+  def test_write_is_atomic_and_leaves_no_temp(self, tmp_path):
+    archive = tmp_path / "a.json"
+    addtoProcessedArchive(["/n.mp4"], [], str(archive))
+    assert json.loads(archive.read_text()) == ["/n.mp4"]
+    assert os.listdir(tmp_path) == ["a.json"]
+
+
+class TestResolveInputPath:
+  def test_bracketed_literal_name_resolves_to_itself(self, tmp_path):
+    other = tmp_path / "Movie 1.mkv"
+    real = tmp_path / "Movie [1080p].mkv"
+    other.write_text("x")
+    real.write_text("x")
+    assert resolveInputPath(str(real)) == str(real)
+
+  def test_glob_used_when_literal_absent(self, tmp_path):
+    (tmp_path / "a.mkv").write_text("x")
+    assert resolveInputPath(str(tmp_path / "*.mkv")) == str(tmp_path / "a.mkv")
+
+  def test_missing_path_returned_unchanged(self, tmp_path):
+    assert resolveInputPath(str(tmp_path / "nope.mkv")) == str(tmp_path / "nope.mkv")
 
 
 # ---------------------------------------------------------------------------
