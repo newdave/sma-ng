@@ -1008,6 +1008,9 @@ def _make_db_with_mock_pool(mock_conn=None, mock_cursor=None):
         db.db_url = "postgresql://mock/test"
         db._node_id = "testnode"
         db._pool = pool_mock
+        db._pool_size = 10
+        db._pool_timeout = 1.0
+        db._pool_slots = threading.BoundedSemaphore(10)
         from resources.log import getLogger
 
         db.log = getLogger("TEST")
@@ -3925,6 +3928,7 @@ class TestPGLibraryAuditMocked:
   def test_release_audit_enumerate_lock_returns_to_pool(self):
     db, pool, _, _ = _make_db_with_mock_pool()
     fake_conn = MagicMock()
+    db._pool_slots.acquire()  # the slot try_acquire_audit_enumerate_lock took
     db.release_audit_enumerate_lock(fake_conn)
     pool.putconn.assert_called_once_with(fake_conn)
 
@@ -3932,9 +3936,10 @@ class TestPGLibraryAuditMocked:
     db, pool, _, _ = _make_db_with_mock_pool()
     fake_conn = MagicMock()
     fake_conn.cursor.return_value.__enter__.side_effect = RuntimeError("boom")
-    # Should NOT raise.
+    db._pool_slots.acquire()  # the slot try_acquire_audit_enumerate_lock took
+    # Should NOT raise; the still-locked connection is closed, not pooled.
     db.release_audit_enumerate_lock(fake_conn)
-    pool.putconn.assert_called_once()
+    pool.putconn.assert_called_once_with(fake_conn, close=True)
 
   def test_upsert_finding_returns_id(self):
     db, _, _, cur = _make_db_with_mock_pool()

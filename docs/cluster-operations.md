@@ -131,6 +131,11 @@ The daemon reads the database URL only from `sma-ng.yml`; environment variables 
 PostgreSQL on the same machine for a small single-host setup, and on a stable host or managed service for a
 multi-host cluster. SQLite suits only a single daemon on one host.
 
+Each daemon opens up to `2 × workers + 8` PostgreSQL connections: two per worker (the job and its watchdog) plus a
+fixed share for the heartbeat, scanner, library audit and HTTP requests. A node with 4 workers uses at most 16.
+Keep the sum across all nodes below the server's `max_connections` (100 by default). When every pooled connection
+is busy, a caller waits up to 30 seconds for one to come free instead of failing at once.
+
 ### Path strategy
 
 The safest layout gives every node the same media roots under the same paths:

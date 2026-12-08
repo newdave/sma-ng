@@ -34,6 +34,24 @@ from resources.log import getLogger
 
 log = getLogger("DAEMON")
 
+# PostgreSQL pool sizing. Each worker can hold two connections at once (its own
+# queries plus the job watchdog's status polls); the fixed share covers the
+# heartbeat, scanner, both library-audit threads, the audit enumerate lock and
+# HTTP request threads.
+POOL_CONNECTIONS_PER_WORKER = 2
+POOL_FIXED_CONNECTIONS = 8
+# How long a caller waits for a free pooled connection before giving up.
+POOL_WAIT_SECONDS = 30.0
+
+
+class PoolTimeoutError(RuntimeError):
+  """No pooled PostgreSQL connection became free within the wait limit."""
+
+
+def pool_size_for_workers(workers):
+  """PostgreSQL connections one daemon needs for *workers* worker threads."""
+  return POOL_CONNECTIONS_PER_WORKER * max(int(workers or 0), 1) + POOL_FIXED_CONNECTIONS
+
 
 def redact_db_url(db_url):
   """Return *db_url* without credentials, safe for logging.
@@ -1437,7 +1455,7 @@ class PostgreSQLJobDatabase:
 
   is_distributed: bool = True
 
-  def __init__(self, db_url, logger=None, max_connections=10):
+  def __init__(self, db_url, logger=None, max_connections=None, workers=4, pool_timeout=POOL_WAIT_SECONDS):
     try:
       import psycopg2
       import psycopg2.extras
@@ -1447,6 +1465,13 @@ class PostgreSQLJobDatabase:
     self.db_url = db_url
     self.log = logger or log
     self._node_id = resolve_node_id()
+    if max_connections is None:
+      max_connections = pool_size_for_workers(workers)
+    self._pool_size = max_connections
+    self._pool_timeout = pool_timeout
+    # ThreadedConnectionPool raises PoolError as soon as every connection is
+    # checked out; the semaphore makes callers queue for a free slot instead.
+    self._pool_slots = threading.BoundedSemaphore(max_connections)
     self._pool = psycopg2.pool.ThreadedConnectionPool(
       minconn=1,
       maxconn=max_connections,
@@ -1455,18 +1480,47 @@ class PostgreSQLJobDatabase:
     )
     self._init_db()
 
+  def _getconn(self, timeout=None):
+    """Wait up to *timeout* (default: the pool timeout) for a free slot, then check out a connection."""
+    if timeout is None:
+      timeout = self._pool_timeout
+    if not self._pool_slots.acquire(timeout=timeout):
+      raise PoolTimeoutError("PostgreSQL connection pool exhausted: no connection free after %gs (pool size %d)" % (timeout, self._pool_size))
+    try:
+      return self._pool.getconn()
+    except Exception:
+      self._pool_slots.release()
+      raise
+
+  def _putconn(self, conn, close=False):
+    """Return *conn* to the pool (closing it when broken) and free its slot."""
+    try:
+      if close:
+        self._pool.putconn(conn, close=True)
+      else:
+        self._pool.putconn(conn)
+    finally:
+      self._pool_slots.release()
+
   @contextmanager
-  def _conn(self):
+  def _conn(self, timeout=None):
     """Check out a connection from the pool, auto-commit or rollback."""
-    conn = self._pool.getconn()
+    conn = self._getconn(timeout)
+    broken = False
     try:
       yield conn
       conn.commit()
     except Exception:
-      conn.rollback()
+      # A rollback on a dead connection raises too; keep the original error
+      # and drop the connection instead of returning it to the pool.
+      try:
+        conn.rollback()
+      except Exception as rollback_error:
+        broken = True
+        self.log.warning("PostgreSQL rollback failed, discarding the connection: %s" % type(rollback_error).__name__)
       raise
     finally:
-      self._pool.putconn(conn)
+      self._putconn(conn, close=broken)
 
   def close(self):
     """Close all connections in the pool."""
@@ -2781,7 +2835,10 @@ class PostgreSQLJobDatabase:
     """
     if not records:
       return
-    with self._conn() as conn:
+    # Called from the log handler inside emit(), possibly by a thread that
+    # already holds a connection: never wait for a slot, or a full pool
+    # stalls every thread that logs. The handler drops a batch that fails.
+    with self._conn(timeout=0) as conn:
       with conn.cursor() as cur:
         cur.executemany(
           "INSERT INTO logs (node_id, level, logger, message) VALUES (%s, %s, %s, %s)",
@@ -3240,33 +3297,37 @@ class PostgreSQLJobDatabase:
     Returns the open connection on success (caller must release); None when
     another node already holds it.
     """
-    conn = self._pool.getconn()
+    conn = self._getconn()
     try:
       with conn.cursor() as cur:
         cur.execute("SELECT pg_try_advisory_lock(%s) AS ok", (self._AUDIT_ENUMERATE_LOCK_KEY,))
         ok = cur.fetchone()["ok"]
       if not ok:
-        self._pool.putconn(conn)
+        self._putconn(conn)
         return None
       return conn
     except Exception:
-      self._pool.putconn(conn)
+      self._putconn(conn)
       raise
 
   def release_audit_enumerate_lock(self, conn):
     if conn is None:
       return
+    unlocked = False
     try:
       with conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_unlock(%s)", (self._AUDIT_ENUMERATE_LOCK_KEY,))
       conn.commit()
+      unlocked = True
     except Exception:
       try:
         conn.rollback()
       except Exception:
         pass
     finally:
-      self._pool.putconn(conn)
+      # A session lock that failed to unlock must not go back into the pool,
+      # or it stays held for as long as that connection lives.
+      self._putconn(conn, close=not unlocked)
 
   def upsert_finding(self, kind, path, details, audit_id=None):
     """Insert or refresh a finding; reopens dismissed/resolved findings if they recur.
