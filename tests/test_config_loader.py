@@ -325,12 +325,8 @@ class TestLoadReturnsPlainTypes:
   """Regression: yamlconfig.load must return plain dict/list, not ruamel
   CommentedMap/CommentedSeq.
 
-  The dashboard's "push config from this node" button hits
-  ``/admin/nodes/<id>/push-config``, which calls ``db.set_cluster_config``
-  → ``yaml.safe_dump``. PyYAML's safe_dump cannot represent ruamel's
-  comment-aware containers, so leaking those types out of ``load`` made
-  every push fail with a server-side RepresenterError that the browser
-  reported as a generic "Failed to fetch".
+  PyYAML's safe_dump cannot represent ruamel's comment-aware containers, so
+  callers that serialise a loaded config rely on plain types.
   """
 
   def test_nested_values_are_plain(self, write_yaml):

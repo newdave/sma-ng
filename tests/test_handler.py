@@ -2390,7 +2390,6 @@ class TestDoPostRouting:
 _JSON_BODY_ENDPOINTS = [
   "/scan/filter",
   "/scan/record",
-  "/admin/config",
   "/admin/nodes/node-a/approve",
   "/jobs/1/priority",
   "/stats/archive",
@@ -2893,79 +2892,6 @@ class TestClusterLogsRoute:
     assert kw["limit"] == 500
 
 
-class TestAdminConfigRoutes:
-  def test_get_admin_config_503_when_not_distributed(self):
-    h = _make_handler(is_distributed=False)
-    h._get_admin_config("/admin/config", {})
-    assert h._response_code == 503
-
-  def test_get_admin_config_returns_cluster_config(self):
-    h = _make_handler(is_distributed=True)
-    h.server.job_db.get_cluster_config.return_value = {"daemon": {"api_key": "x"}}
-    h._get_admin_config("/admin/config", {})
-    assert h._response_code == 200
-    assert _get_response_body(h)["config"] == {"daemon": {"api_key": "x"}}
-
-  def test_get_admin_config_handles_none_config(self):
-    h = _make_handler(is_distributed=True)
-    h.server.job_db.get_cluster_config.return_value = None
-    h._get_admin_config("/admin/config", {})
-    assert _get_response_body(h)["config"] == {}
-
-  def test_post_admin_config_503_when_not_distributed(self):
-    h = _make_handler(is_distributed=False)
-    h._post_admin_config("/admin/config", {})
-    assert h._response_code == 503
-
-  def test_post_admin_config_invalid_json_returns_400(self):
-    h = _make_handler(
-      method="POST",
-      body=b"not-json",
-      headers={"Content-Length": "8"},
-      is_distributed=True,
-    )
-    h._post_admin_config("/admin/config", {})
-    assert h._response_code == 400
-
-  def test_post_admin_config_non_dict_returns_400(self):
-    body = json.dumps({"config": "not-a-dict"}).encode()
-    h = _make_handler(
-      method="POST",
-      body=body,
-      headers={"Content-Length": str(len(body))},
-      is_distributed=True,
-    )
-    h._post_admin_config("/admin/config", {})
-    assert h._response_code == 400
-
-  def test_post_admin_config_strips_secrets_and_saves(self):
-    body = json.dumps({"config": {"daemon": {"api_key": "leak"}}}).encode()
-    h = _make_handler(
-      method="POST",
-      body=body,
-      headers={"Content-Length": str(len(body)), "X-Actor": "ui-test"},
-      is_distributed=True,
-    )
-    h._post_admin_config("/admin/config", {})
-    assert h._response_code == 200
-    h.server.job_db.set_cluster_config.assert_called_once()
-    saved_config = h.server.job_db.set_cluster_config.call_args[0][0]
-    # secrets stripping happens server-side; verify api_key is gone
-    assert "api_key" not in saved_config.get("daemon", {})
-
-  def test_post_admin_config_accepts_top_level_object(self):
-    """Body without 'config' wrapper is treated as the config itself."""
-    body = json.dumps({"converter": {"ffmpeg": "/usr/bin/ffmpeg"}}).encode()
-    h = _make_handler(
-      method="POST",
-      body=body,
-      headers={"Content-Length": str(len(body))},
-      is_distributed=True,
-    )
-    h._post_admin_config("/admin/config", {})
-    assert h._response_code == 200
-
-
 class TestMetricsRoute:
   def test_returns_503_when_not_distributed(self):
     h = _make_handler(is_distributed=False)
@@ -3010,6 +2936,18 @@ class TestAdminNodeActions:
     h = _make_handler(method="POST", path="/admin/nodes/n1/banana")
     h._post_admin_node_action("/admin/nodes/n1/banana")
     assert h._response_code == 404
+
+  def test_push_config_action_removed_returns_404(self):
+    h = _make_handler(method="POST", path="/admin/nodes/n1/push-config", is_distributed=True)
+    h._post_admin_node_action("/admin/nodes/n1/push-config")
+    assert h._response_code == 404
+    h.server.job_db.assert_not_called()
+
+  def test_admin_config_routes_removed(self):
+    from resources.daemon import routes
+
+    assert "/admin/config" not in routes._get_routes()
+    assert "/admin/config" not in routes._post_routes()
 
   def test_approve_with_valid_body(self):
     body = json.dumps({"note": "looks good"}).encode()

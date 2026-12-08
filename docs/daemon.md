@@ -108,9 +108,6 @@ reads `GET /api/metrics`. On a SQLite daemon it shows "Cluster Metrics Unavailab
 - **Cluster Nodes.** Each node's host, version, status, approval state, last command and last-seen time, with Approve,
   Reject, Drain, Pause, Resume, Restart, Shutdown and Delete actions. See [Node Management](#node-management).
 - **Cluster Logs.** A log table aggregated from every node, filterable by node and level and paged newest first.
-- **Cluster Base Config.** Refresh the shared base config, push this node's `sma-ng.yml` to it (Push from this
-  node), or Save an edited copy.
-  See [Centralised Base Config](#centralised-base-config).
 - **Danger zone.** Remove all failed jobs, remove all offline hosts, or wipe the entire job database. Each action asks
   for confirmation first. The deleted jobs still count toward the lifetime totals.
 
@@ -178,7 +175,6 @@ returns more detail when credentials are supplied.
 | `GET` | `/logs/<name>` | Yes | Log content. Query: `lines`, `level`, `job_id`, `offset` |
 | `GET` | `/logs/<name>/tail` | Yes | Entries after a byte offset. Query: `?offset=<bytes>` (required) |
 | `GET` | `/cluster/logs` | Yes | Aggregated cluster logs. Query: `node_id`, `level`, `limit`, `offset` (PostgreSQL only) |
-| `GET` | `/admin/config` | Yes | Shared cluster base config (PostgreSQL only) |
 | `GET` | `/library/audit` | Yes | List recent audit runs. Query: `?limit=50&offset=0` |
 | `GET` | `/library/audit/<id>` | Yes | One audit run with per-node progress |
 | `GET` | `/library/findings` | Yes | List findings. Query: `status`, `kind`, `path`, `limit`, `offset` |
@@ -200,8 +196,7 @@ returns more detail when credentials are supplied.
 | `POST` | `/shutdown` | Yes | Graceful shutdown. Query: `?node=<id>` targets one node (PostgreSQL) |
 | `POST` | `/scan/filter` | Yes | Filter unscanned paths for large lists. Body: `{"paths": [...]}` (strings; anything else is 400) |
 | `POST` | `/scan/record` | Yes | Mark paths as scanned. Body: `{"paths": [...]}` (strings; anything else is 400) |
-| `POST` | `/admin/nodes/<node_id>/<action>` | Yes | Node action: `approve`, `reject`, `drain`, `pause`, `resume`, `restart`, `shutdown`, `delete`, `push-config` |
-| `POST` | `/admin/config` | Yes | Store the shared cluster base config (PostgreSQL only) |
+| `POST` | `/admin/nodes/<node_id>/<action>` | Yes | Node action: `approve`, `reject`, `drain`, `pause`, `resume`, `restart`, `shutdown`, `delete` |
 | `POST` | `/admin/delete-failed` | Yes | Delete every failed job |
 | `POST` | `/admin/delete-offline-nodes` | Yes | Delete every node that is not online |
 | `POST` | `/admin/delete-all-jobs` | Yes | Cancel running jobs, then delete every job |
@@ -1139,7 +1134,6 @@ curl -X POST http://localhost:8585/stats/archive \
 | `cluster_nodes` | Node registry, approval state and heartbeats (PostgreSQL) |
 | `node_commands` | Audit trail of drain, pause, restart and shutdown commands (PostgreSQL) |
 | `logs` | Cluster-wide log entries (PostgreSQL) |
-| `cluster_config` | Shared base config pushed from the admin page (PostgreSQL) |
 
 ---
 
@@ -1359,7 +1353,7 @@ The default heartbeat interval is 30 seconds (`--heartbeat-interval`). Commands 
 and their status (`pending` → `executing` → `done` / `failed`) is recorded in the `node_commands`
 table for auditability.
 
-Remote commands can also be issued via the API. The `approve`, `reject`, `delete` and `push-config` actions work the
+Remote commands can also be issued via the API. The `approve`, `reject` and `delete` actions work the
 same way:
 
 ```bash
@@ -1375,8 +1369,7 @@ curl -X POST "http://localhost:8585/admin/nodes/media-server-2/resume" -H "X-API
 
 `approve` and `reject` accept an optional JSON body `{"note": "..."}` and answer `200`. `drain`, `pause`, `resume`,
 `restart` and `shutdown` answer `202` with `{"status": "<action>_requested", "nodes": [...]}`. `delete` answers `200`.
-`push-config` stores this daemon's config as the shared base config and answers `200` (`503` when no config file is
-loaded). An unknown node returns `404` and an unknown action returns `404`.
+An unknown node returns `404` and an unknown action returns `404`.
 
 Or, from your operator workstation, via mise wrappers that target each
 host's local daemon (uses the host key as `node_id`):
@@ -1440,49 +1433,12 @@ When log archival is active (`log-archive-dir` set and `log-archive-after-days` 
 only rows it has written to an archive file, so no log is lost before it is archived. Rows that could not be
 archived stay in the database and are retried every hour.
 
-### Centralised Base Config
+### Config Is Per Node
 
-When multiple nodes share a PostgreSQL backend, you can push a shared base configuration to the
-database so every node uses consistent defaults without duplicating `sma-ng.yml` files.
-
-**How it works:**
-
-- One node pushes its current config to the shared `cluster_config` table via the admin UI or API.
-- On each config reload, every node fetches the DB base config and merges it with its local
-  `sma-ng.yml`. Local values always win — the DB config is a source of shared defaults, not
-  an override.
-- Secrets (`api-key`, `db-url`, `username`, `password`, `node-id`) are stripped before writing
-  to the database and never replicated to other nodes.
-
-**Push from the admin UI:**
-
-Open the Cluster Base Config section of the admin page and click **Push from this node** to write the
-current node's `sma-ng.yml` to the database (secrets stripped). All nodes will pick it up on
-their next config reload or heartbeat tick. **Refresh** reloads the stored copy and **Save** writes your edits.
-
-**Read/write via API:**
-
-```bash
-# Read the current DB base config
-curl -H "X-API-Key: SECRET" http://localhost:8585/admin/config
-
-# Write a new base config (YAML body as JSON-encoded string)
-curl -X POST -H "X-API-Key: SECRET" -H "Content-Type: application/json" \
-  -d '{"config": {"video": {"preset": "fast"}, "daemon": {"log-ttl-days": 14}}}' \
-  http://localhost:8585/admin/config
-```
-
-`GET /admin/config` returns `{"config": {...}}`, with an empty object when no cluster config has been stored yet.
-`POST /admin/config` accepts the same shape (a bare object is also accepted), strips the secrets and answers
-`{"status": "saved"}`. Both answer `503` on a SQLite daemon.
-
-**Merge semantics:**
-
-1. Local `sma-ng.yml` is parsed first and applied.
-2. If a distributed DB is configured, the DB base config is fetched.
-3. Only keys *explicitly present* in the local `sma-ng.yml` override DB values. Keys absent
-   from the local file fall through to the DB-provided value.
-4. If the DB fetch fails, the node continues with local settings and logs a warning.
+Each node reads its own `sma-ng.yml`; the daemon never merges config from the database. `mise run deploy:config`
+builds and pushes that file to every host. There is no shared cluster config: the former `/admin/config` and
+`/admin/nodes/<node_id>/push-config` endpoints were removed and return `404`. Existing PostgreSQL databases keep
+their unused `cluster_config` table; new databases do not create it, and it is safe to drop by hand.
 
 ### Node Expiry
 

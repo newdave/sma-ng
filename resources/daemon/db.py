@@ -1,4 +1,3 @@
-import copy
 import json
 import os
 import sqlite3
@@ -8,9 +7,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote, urlparse
 
-import yaml as _yaml
-
-from resources.daemon.config import _norm_key
 from resources.daemon.constants import (
   AUDIT_RUN_COMPLETED,
   AUDIT_RUN_ENUMERATING,
@@ -20,7 +16,6 @@ from resources.daemon.constants import (
   AUDIT_UNIT_DONE,
   AUDIT_UNIT_ERROR,
   AUDIT_UNIT_PENDING,
-  SECRET_KEYS,
   STATUS_CANCELLED,
   STATUS_COMPLETED,
   STATUS_FAILED,
@@ -1393,12 +1388,6 @@ class SQLiteJobDatabase:
   def get_logs(self, node_id=None, level=None, limit=100, offset=0):
     return []
 
-  def get_cluster_config(self):
-    return None
-
-  def set_cluster_config(self, config_dict, updated_by=None):
-    return None
-
   def expire_offline_nodes(self, expiry_days):
     return []
 
@@ -1814,14 +1803,6 @@ class PostgreSQLJobDatabase:
                 """)
         cur.execute("""
                     CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs (timestamp DESC)
-                """)
-        cur.execute("""
-                    CREATE TABLE IF NOT EXISTS cluster_config (
-                        id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-                        config     TEXT NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        updated_by TEXT
-                    )
                 """)
         cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS input_size_bytes BIGINT")
         cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS output_size_bytes BIGINT")
@@ -3040,39 +3021,6 @@ class PostgreSQLJobDatabase:
       with conn.cursor() as cur:
         cur.execute(query, params)
         return [dict(r) for r in cur.fetchall()]
-
-  def get_cluster_config(self):
-    """Return the cluster-wide base config dict, or None if not set."""
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute("SELECT config FROM cluster_config WHERE id = 1")
-        row = cur.fetchone()
-        if row is None:
-          return None
-        return _yaml.safe_load(row["config"]) or {}
-
-  def set_cluster_config(self, config_dict, updated_by=None):
-    """Upsert the cluster-wide base config, stripping secrets from daemon: section."""
-    data = copy.deepcopy(config_dict)
-    daemon = data.get("daemon", {})
-    for key in list(daemon):
-      # Match kebab-case YAML keys (api-key, db-url, node-id) too.
-      if _norm_key(key) in SECRET_KEYS:
-        del daemon[key]
-    config_str = _yaml.safe_dump(data)
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute(
-          """
-          INSERT INTO cluster_config (id, config, updated_at, updated_by)
-          VALUES (1, %s, NOW(), %s)
-          ON CONFLICT (id) DO UPDATE
-              SET config = EXCLUDED.config,
-                  updated_at = NOW(),
-                  updated_by = EXCLUDED.updated_by
-          """,
-          (config_str, updated_by),
-        )
 
   def expire_offline_nodes(self, expiry_days):
     """Hard-delete offline nodes whose last_seen is older than expiry_days.
