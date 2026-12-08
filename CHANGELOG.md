@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.78](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.77...sma-ng-v3.2.78) (2026-12-08)
+
+
+### Bug Fixes
+
+* **daemon:** harden job DB persistence (log archive, pool, node expiry, startup requeue, IN chunking, path index) ([#356](https://github.com/newdave/sma-ng/issues/356)) ([4ebbb69](https://github.com/newdave/sma-ng/commit/4ebbb690c9038daa1c4f71ef1cd31ac9213f6b46))
+
 ## [3.2.77](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.76...sma-ng-v3.2.77) (2026-12-08)
 
 
