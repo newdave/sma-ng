@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Build sma-ng.yml locally and redeploy Docker on every selected host: deploy:config then deploy:docker"
+#MISE description="Build sma-ng.yml locally and redeploy Docker on every selected host: deploy:config then deploy:docker, then close Plane tasks named in the deployed commits"
 #MISE depends=["deploy:check"]
 set -euo pipefail
+
+# shellcheck disable=SC1091
+source "$(dirname "$0")/../../shared/deploy/lib.sh"
 
 # Hosts resolve identically in both sub-tasks; pass HOST/HOSTS through.
 if [ -n "${HOSTS:-}" ]; then
@@ -9,6 +12,31 @@ if [ -n "${HOSTS:-}" ]; then
 fi
 if [ -n "${HOST:-}" ]; then
   export HOST
+fi
+
+# Plane closing is best-effort and never fails the deploy. SKIP_PLANE_CLOSE=1
+# opts out; PLANE_CLOSE_DRY_RUN=1 reads Plane and reports without writing.
+plane_close=1
+if [ "${SKIP_PLANE_CLOSE:-0}" = "1" ]; then
+  plane_close=0
+fi
+
+if [ -n "${HOSTS:-}" ]; then
+  selected_hosts="$HOSTS"
+else
+  selected_hosts="${HOST:-$(lc deploy hosts "")}"
+fi
+
+snapshot_dir=""
+if [ "$plane_close" = "1" ]; then
+  snapshot_dir=$(mktemp -d)
+  trap 'rm -rf "$snapshot_dir"' EXIT
+  mkdir "$snapshot_dir/before" "$snapshot_dir/after"
+  # Pre-deploy commit per host, so the closing step knows which commits shipped.
+  for host in $selected_hosts; do
+    init_docker_host_context "$host"
+    capture_daemon_status "$host" "$snapshot_dir/before/$host.json" 2>/dev/null || true
+  done
 fi
 
 echo "==> deploy:remote — step 1/2: deploy:config"
@@ -20,3 +48,24 @@ mise run deploy:docker
 
 echo ""
 echo "deploy:remote complete"
+
+# deploy:docker only warns when a host misses its health timeout, so the health
+# check is repeated here: every host must answer /status after the deploy.
+if [ "$plane_close" = "1" ]; then
+  healthy=1
+  for host in $selected_hosts; do
+    init_docker_host_context "$host"
+    if ! capture_daemon_status "$host" "$snapshot_dir/after/$host.json" 2>/dev/null; then
+      healthy=0
+    fi
+  done
+  if [ "$healthy" = "1" ]; then
+    plane_args=(--before "$snapshot_dir/before" --after "$snapshot_dir/after")
+    if [ "${PLANE_CLOSE_DRY_RUN:-0}" = "1" ]; then
+      plane_args+=(--dry-run)
+    fi
+    "$LOCAL_PY" scripts/plane_close_deployed.py "${plane_args[@]}" || true
+  else
+    echo "deploy:plane WARNING: a host did not answer /status after deploy; closing no Plane tasks" >&2
+  fi
+fi

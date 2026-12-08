@@ -350,3 +350,22 @@ ensure_remote_docker() {
     sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 REMOTE
 }
+
+# capture_daemon_status host outfile
+# Writes the daemon's authenticated /status JSON (version, commit) for the host
+# to outfile. Returns non-zero, leaving no file, when the daemon does not
+# answer. The API key travels on ssh stdin (curl -K -), never in argv. Needs
+# init_docker_host_context to have run for the host.
+capture_daemon_status() {
+  local host="$1" out="$2" port key body
+  port=$($cfg daemon_port 8585)
+  key=$($cfg daemon_api_key "")
+  if [ -n "$key" ]; then
+    body=$(printf 'header = "X-API-Key: %s"\n' "$key" |
+      run_remote_command "$host" "curl -sf -m 10 -K - http://127.0.0.1:${port}/status") || return 1
+  else
+    body=$(run_remote_command "$host" "curl -sf -m 10 http://127.0.0.1:${port}/status") || return 1
+  fi
+  [ -n "$body" ] || return 1
+  printf '%s\n' "$body" >"$out"
+}

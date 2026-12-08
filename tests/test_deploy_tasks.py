@@ -349,6 +349,12 @@ class TestDeployConfigTask:
     assert dkr_pos != -1, "deploy:remote must run deploy:docker"
     assert cfg_pos < dkr_pos, "deploy:config must run before deploy:docker"
 
+  def test_deploy_remote_closes_plane_tasks_after_deploy_and_never_fails(self):
+    text = _read(".mise/tasks/deploy/remote")
+    assert text.find("mise run deploy:docker") < text.find("scripts/plane_close_deployed.py")
+    assert 'plane_close_deployed.py "${plane_args[@]}" || true' in text
+    assert "SKIP_PLANE_CLOSE" in text and "PLANE_CLOSE_DRY_RUN" in text
+
   def test_deploy_docker_runs_down_then_up_force_recreate(self):
     text = _read(".mise/tasks/deploy/docker")
     down_pos = text.find('"--profile $profile down')
