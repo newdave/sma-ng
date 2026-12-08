@@ -2244,6 +2244,96 @@ class TestDoPostRouting:
     assert h._response_code == 200
 
 
+_JSON_BODY_ENDPOINTS = [
+  "/scan/filter",
+  "/scan/record",
+  "/admin/config",
+  "/admin/nodes/node-a/approve",
+  "/jobs/1/priority",
+  "/stats/archive",
+  "/jobs/bulk",
+  "/library/audit",
+  "/webhook/generic",
+  "/convert",
+  "/webhook/sonarr",
+  "/webhook/radarr",
+  "/jobs",
+]
+
+
+class TestMalformedBodies:
+  """SMANG-119: a body that is not a JSON object, or not UTF-8, is a 400 on every endpoint that reads one."""
+
+  @pytest.mark.parametrize("path", _JSON_BODY_ENDPOINTS)
+  @pytest.mark.parametrize("body", [b"[1, 2]", b"5", b'{"path": "\xff\xfe"}', b"\xff\xfe"], ids=["list", "number", "bad-utf8-json", "bad-utf8"])
+  def test_malformed_body_returns_400(self, path, body):
+    h = _make_handler(method="POST", path=path, body=body, headers={"Content-Type": "application/json", "Content-Length": str(len(body))}, is_distributed=True)
+    h.do_POST()
+    assert h._response_code == 400, _get_response_bytes(h)
+    assert "error" in _get_response_body(h)
+
+  @pytest.mark.parametrize("path", ["/webhook/sonarr", "/webhook/radarr"])
+  @pytest.mark.parametrize(
+    "payload",
+    [
+      {"eventType": "Download", "episodeFile": [], "movieFile": [], "series": [], "movie": []},
+      {"eventType": "Download", "episodeFile": {"path": 5}, "movieFile": {"path": 5}},
+    ],
+  )
+  def test_malformed_nested_arr_payload_returns_400(self, path, payload):
+    body = json.dumps(payload).encode()
+    h = _make_handler(method="POST", path=path, body=body, headers={"Content-Type": "application/json", "Content-Length": str(len(body))})
+    h.do_POST()
+    assert h._response_code == 400
+
+  def test_sonarr_non_list_tags_and_episodes_are_ignored(self, tmp_path):
+    media = tmp_path / "show.mkv"
+    media.write_bytes(b"x")
+    payload = {"eventType": "Download", "episodeFile": {"path": str(media)}, "series": {"tvdbId": 1, "tags": 7}, "episodes": {"a": 1}}
+    from resources.daemon.webhook_parsing import parse_sonarr_body
+
+    path, args, profile, tag_ids = parse_sonarr_body(json.dumps(payload), MagicMock())
+    assert path == str(media)
+    assert args == ["--tv", "-tvdb", "1"]
+    assert tag_ids == []
+
+  def test_node_note_must_be_a_string(self):
+    body = b'{"note": 5}'
+    h = _make_handler(method="POST", path="/admin/nodes/node-a/approve", body=body, headers={"Content-Length": str(len(body))})
+    h.do_POST()
+    assert h._response_code == 400
+
+
+class TestHandleErrorLogging:
+  """SMANG-119: an unhandled handler exception is logged as one line, never a traceback on stderr."""
+
+  @staticmethod
+  def _server():
+    from resources.daemon.server import DaemonServer
+
+    server = object.__new__(DaemonServer)
+    server.logger = MagicMock()
+    return server
+
+  def test_logs_class_name_only_and_writes_nothing_to_stderr(self, capsys):
+    server = self._server()
+    try:
+      raise AttributeError("'list' object has no attribute 'get' /secret/path")
+    except AttributeError:
+      server.handle_error(MagicMock(), ("10.0.0.9", 5000))
+    server.logger.error.assert_called_once_with("HTTP request from 10.0.0.9 failed: AttributeError")
+    assert capsys.readouterr().err == ""
+
+  def test_dropped_connection_is_debug_only(self):
+    server = self._server()
+    try:
+      raise BrokenPipeError("pipe")
+    except BrokenPipeError:
+      server.handle_error(MagicMock(), ("10.0.0.9", 5000))
+    server.logger.error.assert_not_called()
+    server.logger.debug.assert_called_once_with("HTTP connection from 10.0.0.9 ended early: BrokenPipeError")
+
+
 # ---------------------------------------------------------------------------
 # TestTailLines
 # ---------------------------------------------------------------------------

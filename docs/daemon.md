@@ -446,7 +446,9 @@ them returns `403`. Parent directories of a root can be listed to navigate down,
 root.
 
 Request limits: bodies larger than 1 MiB are rejected with `413`; non-integer or negative `limit`, `offset`, `days`,
-`lines`, or `Content-Length` values return `400` with a JSON error.
+`lines`, or `Content-Length` values return `400` with a JSON error. So does a body that is not valid UTF-8, or that
+is not a JSON object where an endpoint expects one (for example a list or a bare number). An unexpected server error
+is logged as one line, `HTTP request from <address> failed: <exception class>`, without the request content.
 
 Connection limits: a client that sends nothing for 30 seconds (idle, a stalled header or a stalled body) is
 disconnected without a response, and a single response write that takes longer than 30 seconds is abandoned. A slow

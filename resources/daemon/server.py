@@ -426,6 +426,19 @@ class DaemonServer(ThreadingHTTPServer):
     finally:
       self._connection_slots.release()
 
+  def handle_error(self, request, client_address):
+    """Log a request that raised as one line: client address and exception class, never request content.
+
+    Replaces socketserver's default, which prints a multi-line traceback to stderr outside logging.
+    """
+    exc_type = sys.exc_info()[0]
+    name = exc_type.__name__ if exc_type is not None else "unknown error"
+    host = client_address[0] if isinstance(client_address, (tuple, list)) and client_address else "unknown"
+    if exc_type is not None and issubclass(exc_type, (ConnectionError, TimeoutError)):
+      self.logger.debug("HTTP connection from %s ended early: %s" % (host, name))
+      return
+    self.logger.error("HTTP request from %s failed: %s" % (host, name))
+
   def _refuse_busy(self, request):
     """Answer an over-limit connection with a best-effort 503 and close it at once."""
     now = time.monotonic()

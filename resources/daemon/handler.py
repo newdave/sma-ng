@@ -525,6 +525,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
       raise _BadRequest(400, "Invalid '%s' parameter: must be >= %d" % (name, minimum))
     return value
 
+  def _read_body_text(self):
+    """Read the request body as stripped UTF-8 text; raise _BadRequest(400) when it is not valid UTF-8."""
+    raw = self.rfile.read(self._content_length())
+    try:
+      return raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+      raise _BadRequest(400, "Request body is not valid UTF-8")
+
   def _guarded(self, func):
     try:
       func(self)
@@ -545,6 +553,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
     body = self.rfile.read(content_length) if content_length else b"{}"
     try:
       data = json.loads(body)
+      if not isinstance(data, dict):
+        raise ValueError("Body must be a JSON object")
       paths = data.get("paths", [])
       if not isinstance(paths, list):
         raise ValueError("paths must be a list")
@@ -1061,6 +1071,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
     except (json.JSONDecodeError, ValueError):
       self.send_json_response(400, {"error": "Invalid JSON body"})
       return
+    if not isinstance(body, dict):
+      self.send_json_response(400, {"error": "Body must be a JSON object"})
+      return
     config_dict = body.get("config", body)
     if not isinstance(config_dict, dict):
       self.send_json_response(400, {"error": "'config' must be a JSON object"})
@@ -1230,9 +1243,15 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if content_length:
         try:
           body = json.loads(self.rfile.read(content_length))
-          note = body.get("note")
         except (json.JSONDecodeError, ValueError):
           self.send_json_response(400, {"error": "Invalid JSON body"})
+          return
+        if not isinstance(body, dict):
+          self.send_json_response(400, {"error": "Body must be a JSON object"})
+          return
+        note = body.get("note")
+        if note is not None and not isinstance(note, str):
+          self.send_json_response(400, {"error": "'note' must be a string"})
           return
 
       updated = self.server.job_db.set_node_approval(
@@ -1402,6 +1421,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
       body = json.loads(self.rfile.read(content_length) if content_length else b"{}")
     except (json.JSONDecodeError, ValueError):
       self.send_json_response(400, {"error": "Invalid JSON body"})
+      return
+    if not isinstance(body, dict):
+      self.send_json_response(400, {"error": "Body must be a JSON object"})
       return
     if "priority" not in body:
       self.send_json_response(400, {"error": "Missing 'priority' field"})
@@ -1688,8 +1710,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     Returns (None, [], None, 0) with an error response already sent on failure.
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     path, extra_args, config_override, max_retries = parse_generic_webhook_body(body, self.headers.get("Content-Type", ""), self.send_json_response)
     if path is not None and config_override and not self._is_known_config(config_override):
       self.server.logger.warning("Rejected webhook config override: not a configured daemon config")
@@ -1926,8 +1947,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       "episodeFile": { "path": "/mnt/unionfs/Media/TV/Show/S03E10.mkv" }
     }
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     return parse_sonarr_body(body, self.send_json_response, forward_event=lambda data: self._forward_arr_event("sonarr", data))
 
   def _parse_radarr_body(self):
@@ -1945,8 +1965,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       "movieFile": { "path": "/mnt/unionfs/Media/Movies/The Matrix.mkv" }
     }
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     return parse_radarr_body(body, self.send_json_response, forward_event=lambda data: self._forward_arr_event("radarr", data))
 
   def _autoscan_targets_for_paths(self, paths):
@@ -2073,7 +2092,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
   def _queue_jobs_request(self):
     """Body of POST /jobs; see ``_post_jobs``."""
-    body = self.rfile.read(self._content_length()).decode("utf-8").strip()
+    body = self._read_body_text()
     req = parse_jobs_body(body, self.send_json_response)
     if req is None:
       return

@@ -17,7 +17,9 @@ def _extract_arr_tags(tags):
   """
   tag_ids = []
   tag_labels = []
-  for tag in tags or []:
+  if not isinstance(tags, list):
+    return tag_ids, tag_labels
+  for tag in tags:
     if isinstance(tag, int):
       tag_ids.append(tag)
       continue
@@ -51,6 +53,11 @@ def _extract_profile_from_tag_labels(tag_labels):
     if lowered.startswith(_ARR_PROFILE_TAG_PREFIX) and len(lowered) > len(_ARR_PROFILE_TAG_PREFIX):
       return normalized[len(_ARR_PROFILE_TAG_PREFIX) :].strip()
   return None
+
+
+def _dict(value):
+  """Return *value* when it is a dict, else an empty dict (malformed nested payload objects)."""
+  return value if isinstance(value, dict) else {}
 
 
 def parse_generic_webhook_body(body_text, content_type, send_json_response):
@@ -121,6 +128,9 @@ def parse_sonarr_body(body_text, send_json_response, forward_event=None):
   except (json.JSONDecodeError, ValueError):
     send_json_response(400, {"error": "Invalid JSON"})
     return None, [], None, []
+  if not isinstance(data, dict):
+    send_json_response(400, {"error": "Body must be a JSON object"})
+    return None, [], None, []
 
   event_type = data.get("eventType", "")
   if event_type == "Test":
@@ -133,14 +143,15 @@ def parse_sonarr_body(body_text, send_json_response, forward_event=None):
       send_json_response(400, {"error": "Unsupported eventType '%s'; only 'Download' is handled" % event_type})
     return None, [], None, []
 
-  episode_file = data.get("episodeFile") or {}
-  path = episode_file.get("path", "").strip()
+  path = _dict(data.get("episodeFile")).get("path")
+  path = path.strip() if isinstance(path, str) else ""
   if not path:
     send_json_response(400, {"error": "episodeFile.path is missing or empty"})
     return None, [], None, []
 
-  series = data.get("series") or {}
-  episodes = data.get("episodes") or []
+  series = _dict(data.get("series"))
+  episodes = data.get("episodes")
+  episodes = [e for e in episodes if isinstance(e, dict)] if isinstance(episodes, list) else []
   tag_ids, tag_labels = _extract_arr_tags(series.get("tags") or [])
   profile_override = _extract_profile_from_tag_labels(tag_labels)
   args = ["--tv"]
@@ -184,6 +195,9 @@ def parse_radarr_body(body_text, send_json_response, forward_event=None):
   except (json.JSONDecodeError, ValueError):
     send_json_response(400, {"error": "Invalid JSON"})
     return None, [], None, []
+  if not isinstance(data, dict):
+    send_json_response(400, {"error": "Body must be a JSON object"})
+    return None, [], None, []
 
   event_type = data.get("eventType", "")
   if event_type == "Test":
@@ -196,13 +210,13 @@ def parse_radarr_body(body_text, send_json_response, forward_event=None):
       send_json_response(400, {"error": "Unsupported eventType '%s'; only 'Download' is handled" % event_type})
     return None, [], None, []
 
-  movie_file = data.get("movieFile") or {}
-  path = movie_file.get("path", "").strip()
+  path = _dict(data.get("movieFile")).get("path")
+  path = path.strip() if isinstance(path, str) else ""
   if not path:
     send_json_response(400, {"error": "movieFile.path is missing or empty"})
     return None, [], None, []
 
-  movie = data.get("movie") or {}
+  movie = _dict(data.get("movie"))
   tag_ids, tag_labels = _extract_arr_tags(movie.get("tags") or [])
   profile_override = _extract_profile_from_tag_labels(tag_labels)
   args = ["--movie"]
