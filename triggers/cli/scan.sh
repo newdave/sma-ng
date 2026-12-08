@@ -77,32 +77,15 @@ usage() {
 log()  { echo "[scan] $*" >&2; }
 die()  { echo "[scan] ERROR: $*" >&2; exit 1; }
 
-curl_get() {
-    local url="$1"
-    if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-        curl -sf -H "X-API-Key: ${DAEMON_API_KEY}" "$url"
-    else
-        curl -sf "$url"
-    fi
-}
-
 curl_post_json() {
     local url="$1"
     local body="$2"
     local http_code response_body tmp
     tmp=$(mktemp)
-    if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-        http_code=$(curl -s -o "$tmp" -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -H "X-API-Key: ${DAEMON_API_KEY}" \
-            -d "$body" \
-            "$url" 2>/dev/null) || { rm -f "$tmp"; return 1; }
-    else
-        http_code=$(curl -s -o "$tmp" -w "%{http_code}" -X POST \
-            -H "Content-Type: application/json" \
-            -d "$body" \
-            "$url" 2>/dev/null) || { rm -f "$tmp"; return 1; }
-    fi
+    http_code=$(sma_curl -s --connect-timeout 10 --max-time 60 -o "$tmp" -w "%{http_code}" -X POST \
+        -H "Content-Type: application/json" \
+        -d "$body" \
+        "$url" 2>/dev/null) || { rm -f "$tmp"; return 1; }
     response_body=$(cat "$tmp"); rm -f "$tmp"
     if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
         log "Daemon returned HTTP ${http_code}: ${response_body}"

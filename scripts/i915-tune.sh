@@ -147,7 +147,7 @@ if [[ -z "$card_gt" ]]; then
     for card_path in /sys/class/drm/card*/; do
         [[ -d "$card_path" ]] || continue
         driver_link="${card_path}device/driver"
-        if [[ -L "$driver_link" ]] && readlink "$driver_link" | grep -q "i915"; then
+        if [[ -L "$driver_link" ]] && [[ "$(readlink "$driver_link")" == *i915* ]]; then
             if [[ -d "${card_path}gt/gt0" ]]; then
                 card_gt="${card_path}gt/gt0"
                 warn "Could not match $render_name directly; using $(basename "${card_path%/}") via i915 driver."
