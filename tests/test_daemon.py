@@ -3337,6 +3337,24 @@ class TestPathConfigManagerExtendedYaml:
     assert pcm.is_recycle_bin_path(str(bin_dir / "old.mkv")) is True
     assert pcm.is_recycle_bin_path(str(tmp_path / "elsewhere.mkv")) is False
 
+  def test_is_recycle_bin_path_reads_no_yaml_and_refreshes_on_reload(self, tmp_path):
+    cfg = str(tmp_path / "sma-ng.yml")
+    y = _YAML()
+    old_bin = tmp_path / "trash"
+    new_bin = tmp_path / "bin2"
+    with open(cfg, "w") as f:
+      y.dump({"base": {"converter": {"recycle-bin": str(old_bin)}}}, f)
+    pcm = PathConfigManager(cfg)
+    with patch("resources.yamlconfig.load", side_effect=AssertionError("YAML read per call")):
+      for _ in range(100):
+        assert pcm.is_recycle_bin_path(str(old_bin / "a.mkv")) is True
+      assert pcm.get_recycle_bin(pcm.default_config) == os.path.abspath(str(old_bin))
+    with open(cfg, "w") as f:
+      y.dump({"base": {"converter": {"recycle-bin": str(new_bin)}}}, f)
+    pcm.load_config(cfg)
+    assert pcm.is_recycle_bin_path(str(old_bin / "a.mkv")) is False
+    assert pcm.is_recycle_bin_path(str(new_bin / "a.mkv")) is True
+
   def test_get_args_for_path_returns_default(self, tmp_path):
     cfg = self._yaml(tmp_path, {"default_args": ["--audit", "--debug"]})
     pcm = PathConfigManager(cfg)

@@ -326,6 +326,9 @@ class PathConfigManager:
     self._storage_janitor_interval_seconds: int = 900
     self._storage_janitor_max_age_seconds: int = 21600
     self._storage_clear_on_start: bool = True
+    # Absolute base.converter.recycle-bin, resolved once per (re)load so the
+    # per-file is_recycle_bin_path check never re-reads sma-ng.yml.
+    self._recycle_bin: str | None = None
 
     self._loader = ConfigLoader(logger=self.log)
     self._cfg: SmaConfig | None = None  # validated config tree, populated by load_config
@@ -447,6 +450,8 @@ class PathConfigManager:
     self._storage_janitor_interval_seconds = int(d.storage_janitor_interval_seconds or 0)
     self._storage_janitor_max_age_seconds = int(d.storage_janitor_max_age_seconds or 0)
     self._storage_clear_on_start = bool(d.storage_clear_on_start)
+    recycle_bin = (cfg.base.converter.recycle_bin or "").strip()
+    self._recycle_bin = os.path.normpath(os.path.abspath(recycle_bin)) if recycle_bin else None
     if self.path_rewrites:
       self.log.debug("Path rewrites (%d):" % len(self.path_rewrites))
       for rewrite in self.path_rewrites:
@@ -792,9 +797,12 @@ class PathConfigManager:
   def get_recycle_bin(self, config_path):
     """Return the recycle-bin path from a sma-ng.yml config, or None.
 
-    Reads ``base.converter.recycle-bin`` from the YAML. INI fallback was
-    removed in the four-bucket cutover.
+    For the daemon's loaded config this is the value cached at (re)load;
+    any other path is read from its YAML ``base.converter.recycle-bin``.
+    INI fallback was removed in the four-bucket cutover.
     """
+    if self._cfg is not None and config_path == self.default_config:
+      return self._recycle_bin
     try:
       if not config_path.endswith((".yaml", ".yml")):
         return None
@@ -811,10 +819,13 @@ class PathConfigManager:
       return None
 
   def is_recycle_bin_path(self, path):
-    """Return True if path is inside any configured recycle-bin directory."""
+    """Return True if path is inside the configured recycle-bin directory.
+
+    Uses the path cached by the last (re)load: this runs per file in scans
+    and directory webhooks, so it must not parse sma-ng.yml.
+    """
+    recycle_bin = self._recycle_bin
+    if not recycle_bin:
+      return False
     path = os.path.normpath(os.path.abspath(path))
-    for config_path in self.get_all_configs():
-      recycle_bin = self.get_recycle_bin(config_path)
-      if recycle_bin and (path == recycle_bin or path.startswith(recycle_bin + os.sep)):
-        return True
-    return False
+    return path == recycle_bin or path.startswith(recycle_bin + os.sep)
