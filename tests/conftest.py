@@ -239,9 +239,9 @@ def reset_pg_database(db_url):
   PostgreSQL integration tests share one database, so each test starts from empty tables
   (schema is kept; the job DB recreates anything missing with CREATE TABLE IF NOT EXISTS).
   """
-  import psycopg2
+  import psycopg
 
-  conn = psycopg2.connect(db_url)
+  conn = psycopg.connect(db_url)
   try:
     conn.autocommit = True
     with conn.cursor() as cur:

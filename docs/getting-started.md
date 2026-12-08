@@ -20,7 +20,7 @@ Optional extras (`pip install ".[extra]"`, or `mise run setup:deps:all` for the 
 
 | Extra | Adds |
 | ---------- | ------------------------------------------------------------------------ |
-| `postgres` | `psycopg2-binary` for PostgreSQL job persistence and cluster mode |
+| `postgres` | `psycopg[binary,pool]` for PostgreSQL job persistence and cluster mode |
 | `openvino` | OpenVINO runtime for the analyzer |
 | `dev` | pytest, ruff, pre-commit, and other lint/test tooling (`setup:deps:dev`) |
 

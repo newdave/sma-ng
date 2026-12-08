@@ -144,10 +144,9 @@ class TestPostgresArchive:
 
     from resources.daemon.db import PostgreSQLJobDatabase
 
-    psycopg2_mock = MagicMock()
+    psycopg_pool_mock = MagicMock()
     pool_mock = MagicMock()
-    psycopg2_mock.pool.ThreadedConnectionPool.return_value = pool_mock
-    psycopg2_mock.extras.RealDictCursor = object()
+    psycopg_pool_mock.ConnectionPool.return_value = pool_mock
     cur = MagicMock()
     cur.fetchone.return_value = None
     cur.fetchall.return_value = []
@@ -155,7 +154,7 @@ class TestPostgresArchive:
     conn.cursor.return_value.__enter__ = lambda _s: cur
     conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
     pool_mock.getconn.return_value = conn
-    modules = {"psycopg2": psycopg2_mock, "psycopg2.pool": psycopg2_mock.pool, "psycopg2.extras": psycopg2_mock.extras}
+    modules = {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock}
     with patch.dict("sys.modules", modules), patch.object(PostgreSQLJobDatabase, "_reset_running_jobs"):
       PostgreSQLJobDatabase("postgresql://mock/test")
     create = [s for s in _pg_sql(cur) if "job_stats_archive" in s]

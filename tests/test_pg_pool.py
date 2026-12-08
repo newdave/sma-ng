@@ -19,39 +19,39 @@ class _FakePoolError(Exception):
   pass
 
 
-class _FakeThreadedPool:
-  """Mimics psycopg2's ThreadedConnectionPool: fails at once when exhausted."""
+class _FakePsycopgPool:
+  """Mimics psycopg_pool.ConnectionPool: fails at once when exhausted."""
 
-  def __init__(self, minconn, maxconn, dsn, cursor_factory):
-    self.maxconn = maxconn
+  def __init__(self, conninfo, min_size, max_size, kwargs, open):
+    self.max_size = max_size
     self.out = 0
     self.peak = 0
     self.closed = []
     self._lock = threading.Lock()
 
-  def getconn(self):
+  def getconn(self, timeout=None):
     with self._lock:
-      if self.out >= self.maxconn:
+      if self.out >= self.max_size:
         raise _FakePoolError("connection pool exhausted")
       self.out += 1
       self.peak = max(self.peak, self.out)
     return MagicMock()
 
-  def putconn(self, conn, close=False):
+  def putconn(self, conn):
     with self._lock:
       self.out -= 1
-      if close:
+      # _putconn() closes a broken connection itself before handing it back.
+      if conn.close.called:
         self.closed.append(conn)
 
-  def closeall(self):
+  def close(self):
     pass
 
 
 def _make_db(**kwargs):
-  psycopg2_mock = MagicMock()
-  psycopg2_mock.pool.ThreadedConnectionPool = _FakeThreadedPool
-  psycopg2_mock.extras.RealDictCursor = object()
-  modules = {"psycopg2": psycopg2_mock, "psycopg2.pool": psycopg2_mock.pool, "psycopg2.extras": psycopg2_mock.extras}
+  psycopg_pool_mock = MagicMock()
+  psycopg_pool_mock.ConnectionPool = _FakePsycopgPool
+  modules = {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock}
   with patch.dict("sys.modules", modules):
     with patch.object(PostgreSQLJobDatabase, "_init_db"):
       return PostgreSQLJobDatabase("postgresql://mock/test", **kwargs)
@@ -68,11 +68,11 @@ class TestPoolSizing:
 
   def test_constructor_sizes_pool_from_workers(self):
     db = _make_db(workers=6)
-    assert db._pool.maxconn == pool_size_for_workers(6)
+    assert db._pool.max_size == pool_size_for_workers(6)
 
   def test_explicit_max_connections_wins(self):
     db = _make_db(max_connections=3, workers=6)
-    assert db._pool.maxconn == 3
+    assert db._pool.max_size == 3
 
 
 class TestPoolWaits:
@@ -141,7 +141,7 @@ class TestRollbackGuard:
     db = _make_db(max_connections=2)
     conn = MagicMock()
     conn.rollback.side_effect = RuntimeError("connection already closed")
-    db._pool.getconn = lambda: conn
+    db._pool.getconn = lambda timeout=None: conn
 
     with pytest.raises(ValueError, match="original"):
       with db._conn():
@@ -168,7 +168,7 @@ class TestAdvisoryLockSlots:
     cur.fetchone.return_value = {"ok": ok}
     conn.cursor.return_value.__enter__ = lambda _s: cur
     conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
-    db._pool.getconn = lambda: conn
+    db._pool.getconn = lambda timeout=None: conn
     return db, conn, cur
 
   def test_held_lock_keeps_its_slot_until_released(self):

@@ -226,12 +226,11 @@ def _pg(fetchone=None, fetchall=None):
   conn = MagicMock()
   conn.cursor.return_value.__enter__ = lambda _s: cur
   conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
-  psycopg2 = MagicMock()
+  psycopg_pool_mock = MagicMock()
   pool = MagicMock()
-  psycopg2.pool.ThreadedConnectionPool.return_value = pool
-  psycopg2.extras.RealDictCursor = object()
+  psycopg_pool_mock.ConnectionPool.return_value = pool
   pool.getconn.return_value = conn
-  modules = {"psycopg2": psycopg2, "psycopg2.pool": psycopg2.pool, "psycopg2.extras": psycopg2.extras}
+  modules = {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock}
   return cur, modules
 
 

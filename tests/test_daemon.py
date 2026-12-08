@@ -957,24 +957,8 @@ class TestPathConfigManagerExtended:
 
 
 # ---------------------------------------------------------------------------
-# PostgreSQLJobDatabase unit tests (mocked psycopg2 — no real DB required)
+# PostgreSQLJobDatabase unit tests (mocked psycopg — no real DB required)
 # ---------------------------------------------------------------------------
-
-
-def _make_fake_psycopg2():
-  """Return a MagicMock tree that mimics psycopg2's pool / extras interface."""
-  from unittest.mock import MagicMock
-
-  pool_mod = MagicMock()
-  extras_mod = MagicMock()
-  psycopg2_mod = MagicMock()
-
-  # cursor_factory sentinel so RealDictCursor can be referenced
-  extras_mod.RealDictCursor = object()
-  psycopg2_mod.extras = extras_mod
-  psycopg2_mod.pool = pool_mod
-
-  return psycopg2_mod, pool_mod, extras_mod
 
 
 def _make_db_with_mock_pool(mock_conn=None, mock_cursor=None):
@@ -985,10 +969,9 @@ def _make_db_with_mock_pool(mock_conn=None, mock_cursor=None):
   """
   from unittest.mock import MagicMock, patch
 
-  psycopg2_mock = MagicMock()
+  psycopg_pool_mock = MagicMock()
   pool_mock = MagicMock()
-  psycopg2_mock.pool.ThreadedConnectionPool.return_value = pool_mock
-  psycopg2_mock.extras.RealDictCursor = object()
+  psycopg_pool_mock.ConnectionPool.return_value = pool_mock
 
   if mock_cursor is None:
     mock_cursor = MagicMock()
@@ -1003,7 +986,7 @@ def _make_db_with_mock_pool(mock_conn=None, mock_cursor=None):
 
   pool_mock.getconn.return_value = mock_conn
 
-  with patch.dict("sys.modules", {"psycopg2": psycopg2_mock, "psycopg2.pool": psycopg2_mock.pool, "psycopg2.extras": psycopg2_mock.extras}):
+  with patch.dict("sys.modules", {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock}):
     with patch.object(PostgreSQLJobDatabase, "_init_db"):
       with patch.object(PostgreSQLJobDatabase, "_reset_running_jobs"):
         db = PostgreSQLJobDatabase.__new__(PostgreSQLJobDatabase)
@@ -1116,10 +1099,9 @@ class TestPostgreSQLMetricsExpansionMigration:
 
     from resources.daemon.db import _METRICS_EXPANSION_COLUMNS
 
-    psycopg2_mock = MagicMock()
+    psycopg_pool_mock = MagicMock()
     pool_mock = MagicMock()
-    psycopg2_mock.pool.ThreadedConnectionPool.return_value = pool_mock
-    psycopg2_mock.extras.RealDictCursor = object()
+    psycopg_pool_mock.ConnectionPool.return_value = pool_mock
 
     cur = MagicMock()
     cur.fetchone.return_value = None
@@ -1132,7 +1114,7 @@ class TestPostgreSQLMetricsExpansionMigration:
 
     with patch.dict(
       "sys.modules",
-      {"psycopg2": psycopg2_mock, "psycopg2.pool": psycopg2_mock.pool, "psycopg2.extras": psycopg2_mock.extras},
+      {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock},
     ):
       with patch.object(PostgreSQLJobDatabase, "_reset_running_jobs"):
         PostgreSQLJobDatabase("postgresql://mock/test")
@@ -1146,17 +1128,17 @@ class TestPostgreSQLMetricsExpansionMigration:
 
 
 class TestPostgreSQLJobDatabase:
-  """Unit tests for PostgreSQLJobDatabase with mocked psycopg2."""
+  """Unit tests for PostgreSQLJobDatabase with mocked psycopg."""
 
   # ------------------------------------------------------------------
   # Constructor / import guard
   # ------------------------------------------------------------------
 
-  def test_constructor_raises_when_psycopg2_missing(self):
+  def test_constructor_raises_when_psycopg_missing(self):
     import sys
 
-    blocked = {"psycopg2": None, "psycopg2.pool": None, "psycopg2.extras": None}
-    with pytest.raises(ImportError, match="psycopg2 is required"):
+    blocked = {"psycopg": None, "psycopg.rows": None, "psycopg_pool": None}
+    with pytest.raises(ImportError, match="psycopg is required"):
       with pytest.MonkeyPatch().context() as mp:
         for mod, val in blocked.items():
           mp.setitem(sys.modules, mod, val)
@@ -1165,12 +1147,11 @@ class TestPostgreSQLJobDatabase:
   def test_constructor_creates_pool_and_inits_db(self):
     from unittest.mock import MagicMock, patch
 
-    psycopg2_mock = MagicMock()
-    psycopg2_mock.extras.RealDictCursor = object()
+    psycopg_pool_mock = MagicMock()
     pool_mock = MagicMock()
-    psycopg2_mock.pool.ThreadedConnectionPool.return_value = pool_mock
+    psycopg_pool_mock.ConnectionPool.return_value = pool_mock
 
-    with patch.dict("sys.modules", {"psycopg2": psycopg2_mock, "psycopg2.pool": psycopg2_mock.pool, "psycopg2.extras": psycopg2_mock.extras}):
+    with patch.dict("sys.modules", {"psycopg": MagicMock(), "psycopg.rows": MagicMock(), "psycopg_pool": psycopg_pool_mock}):
       with patch.object(PostgreSQLJobDatabase, "_init_db") as init_db:
         with patch.object(PostgreSQLJobDatabase, "_reset_running_jobs"):
           db = PostgreSQLJobDatabase("postgresql://mock/test", max_connections=5)
@@ -1183,10 +1164,10 @@ class TestPostgreSQLJobDatabase:
   # close()
   # ------------------------------------------------------------------
 
-  def test_close_calls_closeall(self):
+  def test_close_calls_pool_close(self):
     db, pool_mock, _, _ = _make_db_with_mock_pool()
     db.close()
-    pool_mock.closeall.assert_called_once()
+    pool_mock.close.assert_called_once()
 
   # ------------------------------------------------------------------
   # _conn context manager
@@ -2078,15 +2059,15 @@ class TestPostgreSQLJobDatabase:
 
 
 class TestPostgresImportGuard:
-  """Test PostgreSQLJobDatabase raises ImportError when psycopg2 unavailable."""
+  """Test PostgreSQLJobDatabase raises ImportError when psycopg is unavailable."""
 
-  def test_import_error_without_psycopg2(self):
+  def test_import_error_without_psycopg(self):
     import sys
 
     from daemon import PostgreSQLJobDatabase
 
-    blocked = {"psycopg2": None, "psycopg2.pool": None, "psycopg2.extras": None}
-    with pytest.raises(ImportError, match="psycopg2 is required"):
+    blocked = {"psycopg": None, "psycopg.rows": None, "psycopg_pool": None}
+    with pytest.raises(ImportError, match="psycopg is required"):
       with pytest.MonkeyPatch().context() as mp:
         for mod, val in blocked.items():
           mp.setitem(sys.modules, mod, val)
@@ -3911,7 +3892,8 @@ class TestPGLibraryAuditMocked:
     db._pool_slots.acquire()  # the slot try_acquire_audit_enumerate_lock took
     # Should NOT raise; the still-locked connection is closed, not pooled.
     db.release_audit_enumerate_lock(fake_conn)
-    pool.putconn.assert_called_once_with(fake_conn, close=True)
+    fake_conn.close.assert_called_once()
+    pool.putconn.assert_called_once_with(fake_conn)
 
   def test_upsert_finding_returns_id(self):
     db, _, _, cur = _make_db_with_mock_pool()
