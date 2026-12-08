@@ -1,0 +1,23 @@
+docs/configuration.md
+  s_96680baba0d6fc::t_8bbf068efb979c 191-195
+resources/mediaprocessor.py
+  s_96680baba0d6fc::t_7bb727c2add0ae 4500-4503,4517-4519,4536-4539,4542
+tests/mediaprocessor/test_mp_files.py
+  s_96680baba0d6fc::t_6224981a020375 743-778
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9bf4efca54ce9c912ea046ed9b9cd078f3d88dbe",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
