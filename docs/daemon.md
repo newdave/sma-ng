@@ -1197,6 +1197,10 @@ The daemon resolves its identity in this priority order on every startup:
 1. `daemon.node-id` already persisted in `sma-ng.yml`. Preserves any UUID an earlier daemon generated so existing approved rows in `cluster_nodes` stay attached to this node.
 2. A fresh UUID, generated on the spot and persisted to `sma-ng.yml`. If the persist fails (read-only config dir, wrong uid), the daemon logs a warning and keeps the in-memory UUID for that run; the next restart will generate a new one.
 
+On startup a SQLite daemon requeues every `running` job, whatever node id claimed it, so a changed id never
+leaves jobs stuck. A PostgreSQL daemon requeues only its own node id's running jobs; stale-node recovery requeues
+the rows of an id that stopped sending heartbeats.
+
 ```yaml
 daemon:
   # Optional: pin a human-readable identity.

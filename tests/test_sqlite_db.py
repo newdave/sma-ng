@@ -686,3 +686,32 @@ class TestJobDedupe:
     db.complete_job(done, input_size=1, output_size=1)
     assert db.add_job("/m/b.mkv", "/c.yml", kind="preview", dedupe_window_seconds=3600) is not None
     db.close()
+
+
+class TestSQLiteStartupRequeue:
+  def test_startup_requeues_running_rows_of_any_node_id(self, tmp_path):
+    """A node id that was not persisted changes on restart; its old running rows must still be requeued."""
+    db = _db(tmp_path)
+    old = db.add_job("/m/old.mkv", "/c.yml")
+    db.claim_next_job(worker_id=1, node_id="previous-run-node")
+    assert db.get_job(old)["status"] == STATUS_RUNNING
+    db.close()
+
+    db = _db(tmp_path)
+    row = db.get_job(old)
+    assert row["status"] == STATUS_PENDING
+    assert row["node_id"] is None and row["worker_id"] is None and row["started_at"] is None
+    # The path is free for dedupe again: no running duplicate blocks it.
+    assert db.find_active_job("/m/old.mkv")["id"] == old
+    db.close()
+
+  def test_mark_node_offline_still_requeues_only_that_node(self, tmp_path):
+    db = _db(tmp_path)
+    a = db.add_job("/m/a.mkv", "/c.yml")
+    db.claim_next_job(worker_id=1, node_id="node-a")
+    b = db.add_job("/m/b.mkv", "/c.yml")
+    db.claim_next_job(worker_id=2, node_id="node-b")
+    assert db._requeue_running_jobs_for_node("node-a") == 1
+    assert db.get_job(a)["status"] == STATUS_PENDING
+    assert db.get_job(b)["status"] == STATUS_RUNNING
+    db.close()

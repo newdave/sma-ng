@@ -769,9 +769,26 @@ class SQLiteJobDatabase:
     self._reset_running_jobs()
 
   def _reset_running_jobs(self):
-    count = self._requeue_running_jobs_for_node(self._node_id)
+    """Requeue every running row at startup, whatever node_id claimed it.
+
+    SQLite serves a single daemon, so no other node can own a running row.
+    When the node id is not persisted (for example a read-only config mount),
+    each restart gets a new id; filtering by it would leave the old rows
+    running forever and block dedupe for their paths.
+    """
+    with self._conn() as conn:
+      count = conn.execute(
+        """
+        UPDATE jobs
+        SET status = ?, worker_id = NULL, node_id = NULL, started_at = NULL
+        WHERE status = ?
+        """,
+        (STATUS_PENDING, STATUS_RUNNING),
+      ).rowcount
+      if count > 0:
+        _backfill_request_profile(conn, is_sqlite=True)
     if count > 0:
-      self.log.info("Reset %d interrupted jobs to pending on this node" % count)
+      self.log.info("Reset %d interrupted jobs to pending" % count)
 
   def _requeue_running_jobs_for_node(self, node_id):
     with self._conn() as conn:

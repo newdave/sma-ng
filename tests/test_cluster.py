@@ -974,3 +974,22 @@ class TestConfigMerge:
 
     mgr.load_config(cfg_path, job_db=db)
     db.get_cluster_config.assert_not_called()
+
+
+class TestPostgreSQLStartupRequeue:
+  """PostgreSQL is shared by many nodes: startup only requeues this node's running rows."""
+
+  def test_startup_leaves_other_nodes_running_rows(self, job_db):
+    from daemon import PostgreSQLJobDatabase
+
+    path = "/m/startup-%s.mkv" % uuid.uuid4().hex[:8]
+    jid = job_db.add_job(path, "/c.yml")
+    with job_db._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("UPDATE jobs SET status = 'running', node_id = %s, started_at = NOW() WHERE id = %s", ("other-node-" + uuid.uuid4().hex[:8], jid))
+    second = PostgreSQLJobDatabase(job_db.db_url)
+    try:
+      assert second.get_job(jid)["status"] == "running"
+    finally:
+      second.delete_jobs([jid])
+      second.close()
