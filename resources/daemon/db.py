@@ -903,7 +903,6 @@ class SQLiteJobDatabase:
     self,
     worker_id,
     node_id,
-    exclude_configs=None,
     profile_caps=None,
     profile_costs=None,
     profile_weights=None,
@@ -922,10 +921,6 @@ class SQLiteJobDatabase:
         SELECT id FROM jobs
         WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
       """
-      if exclude_configs:
-        placeholders = ", ".join("?" for _ in exclude_configs)
-        sql += " AND config NOT IN (%s)" % placeholders
-        params.extend(list(exclude_configs))
       if skip_profiles:
         placeholders = ", ".join("?" for _ in skip_profiles)
         sql += " AND (request_profile IS NULL OR request_profile NOT IN (%s))" % placeholders
@@ -1976,7 +1971,6 @@ class PostgreSQLJobDatabase:
     self,
     worker_id,
     node_id,
-    exclude_configs=None,
     profile_caps=None,
     profile_costs=None,
     profile_weights=None,
@@ -1984,10 +1978,6 @@ class PostgreSQLJobDatabase:
     kinds=None,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
-
-    exclude_configs: set of config paths already held by a running job —
-    jobs for those configs are skipped so a free worker can pick up work
-    for a different config rather than blocking on a locked one.
 
     profile_caps: optional ``{profile_name: max_concurrent}`` map. Pending
     jobs whose ``request_profile`` already has cap-many running peers
@@ -2050,9 +2040,6 @@ class PostgreSQLJobDatabase:
         priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=False)
         clauses = ["status = %s", "(next_attempt_at IS NULL OR next_attempt_at <= NOW())"]
         params: list = [STATUS_PENDING]
-        if exclude_configs:
-          clauses.append("config != ALL(%s)")
-          params.append(list(exclude_configs))
         if skip_profiles:
           clauses.append("(request_profile IS NULL OR request_profile != ALL(%s))")
           params.append(list(skip_profiles))

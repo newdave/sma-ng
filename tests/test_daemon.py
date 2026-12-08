@@ -1338,17 +1338,6 @@ class TestPostgreSQLJobDatabase:
       mock_get.assert_called_once_with(7)
       assert result == full_row
 
-  def test_claim_next_job_uses_exclude_configs(self):
-    from unittest.mock import MagicMock
-
-    cur = MagicMock()
-    cur.fetchone.return_value = None
-    db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
-    db.claim_next_job(worker_id=1, node_id="node1", exclude_configs={"/cfg/tv.ini"})
-    # The SQL should include the exclude clause
-    sql_called = cur.execute.call_args[0][0]
-    assert "ALL" in sql_called or "!=" in sql_called
-
   def test_claim_next_job_takes_advisory_lock_when_costs_set(self):
     """profile_costs (the weighted-budget gate) must also acquire the
     pg_advisory_xact_lock so the cost-sum can't race two concurrent
