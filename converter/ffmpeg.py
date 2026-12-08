@@ -586,6 +586,23 @@ class MediaInfo:
     return self._of_type("attachment")
 
 
+def file_url(path):
+  """Return *path* as an absolute ``file:`` URL ffmpeg/ffprobe treat strictly as a file.
+
+  A bare name containing ``:`` can be read as a protocol (``concat:``, ``http:``)
+  and one starting with ``-`` as an option. ``file:`` plus an absolute path is
+  neither. Already-prefixed values pass through, so the call is idempotent.
+  """
+  path = str(path)
+  if path.startswith("file:"):
+    return path
+  return "file:" + os.path.abspath(path)
+
+
+def _strip_file_prefix(path):
+  return path[len("file:") :] if str(path).startswith("file:") else path
+
+
 class FFMpeg:
   """
   FFMPeg wrapper object, takes care of calling the ffmpeg binaries,
@@ -804,7 +821,7 @@ class FFMpeg:
           "-analyzeduration",
           "100M",
           "-i",
-          fname,
+          file_url(fname),
         ]
       )
       return json.loads(stdout_data)["frames"][0]
@@ -849,7 +866,7 @@ class FFMpeg:
 
     # check=False: a damaged file makes ffprobe exit non-zero with empty output,
     # which stays the documented "not a valid media file" (None) result.
-    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", fname], check=False)
+    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", file_url(fname)], check=False)
     info.parse_ffprobe(stdout_data)
 
     if not info.format.format and len(info.streams) == 0:
@@ -872,11 +889,13 @@ class FFMpeg:
     deduplication, then appends ['-y', outfile] for a real output file or
     ['-f', 'null', '-'] for a null sink (when outfile is falsy).
     """
-    cmds = [self.ffmpeg_path]
+    # -nostdin: the child never reads the (unused) stdin pipe, so it cannot
+    # block on or react to stray terminal input. Inputs become file: URLs.
+    cmds = [self.ffmpeg_path, "-nostdin"]
     if preopts:
       cmds.extend(preopts)
 
-    cmds.extend(FFMpeg._ensure_cuda_frames(preopts, opts))
+    cmds.extend(FFMpeg._file_inputs(FFMpeg._ensure_cuda_frames(preopts, opts)))
     if postopts:
       cmds.extend(postopts)
 
@@ -887,6 +906,15 @@ class FFMpeg:
     else:
       cmds.extend(["-f", "null", "-"])
     return cmds
+
+  @staticmethod
+  def _file_inputs(opts):
+    """Rewrite every ``-i <path>`` input in *opts* to an absolute ``file:`` URL."""
+    opts = list(opts)
+    for i, tok in enumerate(opts[:-1]):
+      if tok == "-i":
+        opts[i + 1] = file_url(opts[i + 1])
+    return opts
 
   @staticmethod
   def _ensure_cuda_frames(preopts, opts):
@@ -962,7 +990,7 @@ class FFMpeg:
 
     infile = opts[opts.index("-i") + 1]
 
-    if not os.path.exists(infile):
+    if not os.path.exists(_strip_file_prefix(infile)):
       raise FFMpegError("Input file doesn't exist: " + infile)
 
     cmds = self.generateCommands(outfile, opts, preopts, postopts)
