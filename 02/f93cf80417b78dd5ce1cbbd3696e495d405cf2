@@ -1,0 +1,40 @@
+resources/daemon/handler.py
+  s_98a439840fd088::t_be408180512ea3 1326-1328,1333,1345-1354
+tests/test_handler.py
+  s_98a439840fd088::t_41c6f566d2e140 2785-2786,2797-2798,2808
+  s_98a439840fd088::t_faa506cff31a21 1752-1753,1759-1761,1766-1767,1775-1776,1781,1785-1786,1790,1794-1795,1802,1814
+docs/daemon.md
+  s_98a439840fd088::t_127cc4c3348228 222-223
+docs/openapi.yaml
+  s_98a439840fd088::t_a03db4b6f082bc 619
+tests/test_handler_perf.py
+  s_98a439840fd088::t_c57ece9e26f6ab 43-57
+resources/daemon/db.py
+  s_98a439840fd088::t_63e4d79ec2a317 212-216,1206-1207,2358-2359
+  s_98a439840fd088::t_8d2dc89966336d 217-224,1422-1444,1446-1472,3115-3168
+  s_98a439840fd088::t_cd28a2e232747e 1445
+  s_98a439840fd088::t_386e590775a882 1473-1474,3169-3170
+resources/daemon/server.py
+  s_98a439840fd088::t_be408180512ea3 409-425,427
+tests/test_db_job_kinds.py
+  s_98a439840fd088::t_41c6f566d2e140 375-376
+  s_98a439840fd088::t_faa506cff31a21 164-183,371-374,377-383
+  s_98a439840fd088::t_978f00568d02a7 415-435
+  s_98a439840fd088::t_407761d8e25792 384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "02f93cf80417b78dd5ce1cbbd3696e495d405cf2",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
