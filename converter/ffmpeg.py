@@ -474,6 +474,8 @@ class MediaInfo:
     self.streams = []
     self.framedata = []
     self.path = None
+    # Chapter count, only when probe() was called with chapters=True; None otherwise.
+    self.chapters: int | None = None
 
   @property
   def json(self):
@@ -861,7 +863,7 @@ class FFMpeg:
     except Exception:
       raise FFMpegError("Unable to obtain FFMPEG framedata")
 
-  def probe(self, fname, posters_as_video=True, framedata=True):
+  def probe(self, fname, posters_as_video=True, framedata=True, chapters=False):
     """
     Examine the media file and determine its format and media streams.
     Returns the MediaInfo object, or None if the specified file is
@@ -887,6 +889,9 @@ class FFMpeg:
     :param framedata: Read the primary video stream's first-frame side data
         (HDR mastering/light levels) with a second ffprobe pass. Callers that
         only need the stream layout (repair, library audit) pass False.
+    :param chapters: Also fetch the chapter count (``info.chapters``) in the
+        same ffprobe pass. Callers that don't need it (most of them) leave
+        this False to skip the extra output.
     """
 
     if not os.path.exists(fname):
@@ -895,10 +900,16 @@ class FFMpeg:
     info = MediaInfo(posters_as_video)
     info.path = fname
 
+    cmd = [self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags"]
+    if chapters:
+      cmd.append("-show_chapters")
+    cmd.append(file_url(fname))
     # check=False: a damaged file makes ffprobe exit non-zero with empty output,
     # which stays the documented "not a valid media file" (None) result.
-    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", file_url(fname)], check=False)
+    stdout_data = self._get_stdout(cmd, check=False)
     info.parse_ffprobe(stdout_data)
+    if chapters:
+      info.chapters = stdout_data.count("[CHAPTER]")
 
     if not info.format.format and len(info.streams) == 0:
       return None

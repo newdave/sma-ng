@@ -1141,6 +1141,7 @@ class MediaProcessor(FileOpsMixin):
       options["title"] = tagdata.title
 
     bypassed = False
+    verified_info = None
     if self.canBypassConvert(inputfile, info, options):
       bypassed = True
       outputfile = inputfile
@@ -1155,7 +1156,7 @@ class MediaProcessor(FileOpsMixin):
         return None
       # ffmpeg exit 0 is not proof of a complete file: refuse to hand a truncated or
       # stream-less output to the caller, which would then delete or recycle the source.
-      problem = self._verify_output(info, outputfile)
+      problem, verified_info = self._verify_output(info, outputfile)
       if problem:
         failed = self._quarantine_failed_output(outputfile)
         # A same-name conversion renamed the source to name.original: put it back.
@@ -1171,7 +1172,9 @@ class MediaProcessor(FileOpsMixin):
         return None
       # Only a verified re-encode may be swapped for a smaller stream copy; the
       # fallback verifies the copy itself before it replaces the re-encode.
-      outputfile, inputfile, ripped_subs = self._fallback_to_copy_if_larger(outputfile, inputfile, ripped_subs, info, options, preopts, postopts, downloaded_subs, reportProgress, progressOutput)
+      outputfile, inputfile, ripped_subs, verified_info = self._fallback_to_copy_if_larger(
+        outputfile, inputfile, ripped_subs, info, options, preopts, postopts, downloaded_subs, reportProgress, progressOutput, verified_info
+      )
 
     self.log.debug("%s created from %s successfully." % (outputfile, inputfile))
 
@@ -1227,6 +1230,10 @@ class MediaProcessor(FileOpsMixin):
       "x": dim["x"],
       "y": dim["y"],
       "cues_to_front": self.settings.output_format in ["mkv"] and self.settings.relocate_moov,
+      # The output was already probed for verification; callers that report on it
+      # (the job summary) reuse this instead of probing again. None when bypassed:
+      # there was no new output to verify.
+      "output_info": verified_info,
     }
 
   # video.debug markers for re-encodes that only chase a lower or capped
@@ -1236,35 +1243,38 @@ class MediaProcessor(FileOpsMixin):
   # Video codecs that stream-copy cleanly into MP4.
   _MP4_COPYABLE_VIDEO_CODECS = frozenset({"h264", "hevc", "av1", "vp9"})
 
-  def _fallback_to_copy_if_larger(self, outputfile, inputfile, ripped_subs, info, options, preopts, postopts, downloaded_subs, reportProgress, progressOutput):
+  def _fallback_to_copy_if_larger(self, outputfile, inputfile, ripped_subs, info, options, preopts, postopts, downloaded_subs, reportProgress, progressOutput, verified_info=None):
     """Re-run as a video stream copy when an optional video re-encode came out larger than its source.
 
     Audio and subtitle plans are kept. The larger output is moved aside (never
     overwritten) while the copy runs; the smaller of copy and re-encode is
     kept under the re-encode's name, so a usable output always exists.
-    Returns (outputfile, inputfile, ripped_subs).
+    Returns (outputfile, inputfile, ripped_subs, out_info). ``out_info`` is the
+    caller's already-probed ``verified_info`` for the re-encode when the copy
+    fallback does not run or does not replace it, otherwise the copy's own
+    probe from its own verification.
     """
     video = options.get("video") or {}
     if video.get("codec") in (None, "copy") or video.get("map") is None:
-      return outputfile, inputfile, ripped_subs
+      return outputfile, inputfile, ripped_subs, verified_info
     try:
       if os.path.abspath(outputfile) == os.path.abspath(inputfile):
-        return outputfile, inputfile, ripped_subs
+        return outputfile, inputfile, ripped_subs, verified_info
       out_size = os.path.getsize(outputfile)
       in_size = os.path.getsize(inputfile)
     except OSError:
-      return outputfile, inputfile, ripped_subs
+      return outputfile, inputfile, ripped_subs, verified_info
     if out_size <= in_size:
-      return outputfile, inputfile, ripped_subs
+      return outputfile, inputfile, ripped_subs, verified_info
 
     blocker = self._copy_fallback_blocker(info, video, options.get("format"))
     if blocker:
       self.log.warning("Re-encoded output %d bytes is larger than input %d bytes; keeping it because %s [output-larger-than-input]." % (out_size, in_size, blocker))
-      return outputfile, inputfile, ripped_subs
+      return outputfile, inputfile, ripped_subs, verified_info
     self.log.warning("Re-encoded output %d bytes is larger than input %d bytes; falling back to video stream copy [output-larger-than-input]." % (out_size, in_size))
     aside = self._move_aside(outputfile)
     if not aside:
-      return outputfile, inputfile, ripped_subs
+      return outputfile, inputfile, ripped_subs, verified_info
 
     copy_options, copy_preopts, copy_postopts = self._copy_fallback_options(info, options, postopts, inputfile)
     copy_output = None
@@ -1291,15 +1301,15 @@ class MediaProcessor(FileOpsMixin):
           self._remove_copy_fallback_sidecar()
     if not copy_output:
       self.log.warning("Video copy fallback produced no output; keeping the larger re-encode [output-larger-than-input].")
-      return restored, inputfile, ripped_subs
+      return restored, inputfile, ripped_subs, verified_info
 
     # The re-encode was verified before this fallback ran; the copy must pass the
     # same check before it may replace it. A bad copy is quarantined, never kept.
-    problem = self._verify_output(info, copy_output)
+    problem, copy_info = self._verify_output(info, copy_output)
     if problem:
       failed = self._quarantine_failed_output(copy_output)
       self.log.warning("Video copy fallback output failed verification (%s), moved it to %s; keeping the larger re-encode [output-larger-than-input]." % (problem, failed))
-      return self._restore_aside(aside, outputfile), inputfile, ripped_subs
+      return self._restore_aside(aside, outputfile), inputfile, ripped_subs, verified_info
 
     try:
       copy_size = os.path.getsize(copy_output)
@@ -1307,7 +1317,7 @@ class MediaProcessor(FileOpsMixin):
       copy_size = out_size + 1
     if copy_size > out_size and self.removeFile(copy_output):
       self.log.warning("Video copy %d bytes and re-encode %d bytes are both larger than input %d bytes; keeping the smaller re-encode [output-larger-than-input]." % (copy_size, out_size, in_size))
-      return self._restore_aside(aside, outputfile), inputfile, ripped_subs
+      return self._restore_aside(aside, outputfile), inputfile, ripped_subs, verified_info
     if copy_size > out_size:
       self.log.warning("Unable to remove the larger video copy %s (%d bytes, re-encode %d bytes, input %d bytes); keeping it [output-larger-than-input]." % (copy_output, copy_size, out_size, in_size))
     elif copy_size > in_size:
@@ -1327,7 +1337,7 @@ class MediaProcessor(FileOpsMixin):
     options.update(copy_options)
     preopts[:] = copy_preopts
     postopts[:] = copy_postopts
-    return copy_output, inputfile, ripped_subs
+    return copy_output, inputfile, ripped_subs, copy_info
 
   def _copy_fallback_blocker(self, info, video, output_format):
     """Why the video must stay re-encoded, or None when a stream copy honours the configuration."""
@@ -1496,36 +1506,40 @@ class MediaProcessor(FileOpsMixin):
   def _verify_output(self, source_info, outputfile):
     """Probe a converted output and compare it with the source.
 
-    Returns None when the output looks complete, otherwise a single-line
-    description of the mismatch. The checks are the output duration (within
-    OUTPUT_DURATION_TOLERANCE, at least OUTPUT_DURATION_MIN_SLACK seconds) and
-    the number of picture video streams. Conversion maps exactly one video
-    stream and drops cover art and unknown/data streams on purpose, so the
-    expected count is 1 and only real video streams are counted. A duration is
-    only compared when both the source and the output report a numeric one.
+    Returns ``(problem, out_info)``. ``problem`` is None when the output looks
+    complete, otherwise a single-line description of the mismatch. ``out_info``
+    is the probed MediaInfo (callers that need to report on the output, such as
+    the job summary, reuse it instead of probing again), or None when the
+    output could not be probed at all. The checks are the output duration
+    (within OUTPUT_DURATION_TOLERANCE, at least OUTPUT_DURATION_MIN_SLACK
+    seconds) and the number of picture video streams. Conversion maps exactly
+    one video stream and drops cover art and unknown/data streams on purpose,
+    so the expected count is 1 and only real video streams are counted. A
+    duration is only compared when both the source and the output report a
+    numeric one.
     """
     try:
       out_info = self.converter.probe(outputfile, posters_as_video=False)
     except KeyboardInterrupt:
       raise
-    except Exception as e:
-      return "output could not be probed"
+    except Exception:
+      return "output could not be probed", None
     if not out_info:
-      return "output could not be probed"
+      return "output could not be probed", None
 
     out_videos = [s for s in out_info.streams if s.type == "video" and not is_unknown_stream(s) and s not in out_info.cover_art and not s.attached_pic]
     if len(out_videos) != OUTPUT_EXPECTED_VIDEO_STREAMS:
-      return "video streams %d vs %d" % (len(out_videos), OUTPUT_EXPECTED_VIDEO_STREAMS)
+      return "video streams %d vs %d" % (len(out_videos), OUTPUT_EXPECTED_VIDEO_STREAMS), out_info
 
     src_duration = getattr(getattr(source_info, "format", None), "duration", None)
     out_duration = getattr(getattr(out_info, "format", None), "duration", None)
     if isinstance(src_duration, (int, float)) and src_duration > 0:
       if not isinstance(out_duration, (int, float)) or out_duration <= 0:
-        return "no output duration vs %.0fs" % src_duration
+        return "no output duration vs %.0fs" % src_duration, out_info
       slack = max(src_duration * OUTPUT_DURATION_TOLERANCE, OUTPUT_DURATION_MIN_SLACK)
       if abs(out_duration - src_duration) > slack:
-        return "duration %.0fs vs %.0fs" % (out_duration, src_duration)
-    return None
+        return "duration %.0fs vs %.0fs" % (out_duration, src_duration), out_info
+    return None, out_info
 
   def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=None, tagdata=None):
     """Log options, rip external subs, run FFmpeg conversion.

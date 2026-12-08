@@ -52,3 +52,15 @@ def test_odd_pad_target_encodes(ff, clip, tmp_path):
   _drain(ff.convert(str(out), ["-i", str(clip), "-map", "0:v:0"] + opts))
   info = ff.probe(str(out), framedata=False)
   assert info.video.video_width % 2 == 0 and info.video.video_height % 2 == 0
+
+
+def test_probe_chapters_counts_real_chapters(ff, clip, tmp_path):
+  meta = tmp_path / "chapters.txt"
+  meta.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=500\nEND=1000\ntitle=Two\n")
+  out = tmp_path / "chaptered.mkv"
+  subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(clip), "-i", str(meta), "-map_metadata", "1", "-map_chapters", "1", "-c", "copy", str(out)], check=True)
+  assert ff.probe(str(out), framedata=False, chapters=True).chapters == 2
+
+
+def test_probe_chapters_defaults_to_none(ff, clip):
+  assert ff.probe(str(clip), framedata=False).chapters is None

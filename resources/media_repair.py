@@ -444,20 +444,10 @@ class RepairProcessor(FileOpsMixin):
       self.ffmpeg = FFMpeg(ffmpeg_path=settings.ffmpeg, ffprobe_path=settings.ffprobe)
 
   def probe(self, path: str):
-    info = self.ffmpeg.probe(path, posters_as_video=False, framedata=False)
+    info = self.ffmpeg.probe(path, posters_as_video=False, framedata=False, chapters=True)
     if info is None or not info.streams:
       raise RepairError("ffprobe found no streams")
-    info.chapters = self.count_chapters(path)
     return info
-
-  def count_chapters(self, path: str) -> int | None:
-    """Chapters FFprobe reads from *path*, or None when it cannot tell."""
-    try:
-      out = self.ffmpeg._get_stdout([self.ffmpeg.ffprobe_path, "-v", "error", "-show_chapters", path])
-    except Exception:
-      self.log.debug("Unable to count chapters of %s." % path, exc_info=True)
-      return None
-    return out.count("[CHAPTER]")
 
   def _rewrite_in_place(self, tmp: str, path: str) -> None:
     """Copy *tmp* over the contents of *path*, keeping its inode so every

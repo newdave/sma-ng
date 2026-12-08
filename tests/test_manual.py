@@ -602,6 +602,31 @@ class TestProcessFile:
     assert emit.call_args_list[1].kwargs["dest_info"] is out_info
     mp.converter.probe.assert_called_once_with("/out/file.mp4")
 
+  def test_reuses_output_probe_for_job_summary(self):
+    """When mp.process() already probed the output for verification, processFile must not probe it again."""
+    mp = self._make_mp()
+    out_info = TestJobSummaryEvent._info(codec="h264", transfer="bt709", duration=60.0)
+    mp.process.return_value = {
+      "output": "/out/file.mp4",
+      "input": "/file.mp4",
+      "input_deleted": False,
+      "delete": False,
+      "external_subs": [],
+      "options": {},
+      "x": 1920,
+      "y": 1080,
+      "cues_to_front": False,
+      "output_info": out_info,
+    }
+    mp.replicate.return_value = ["/out/file.mp4"]
+    mp.getDefaultAudioLanguage.return_value = None
+    mp.restoreFromOutput.return_value = "/out/file.mp4"
+    with patch("manual.getInfo", return_value=None), patch("manual.find_arr_instance", return_value=(None, None)), patch("manual.triggerRescan", return_value=None):
+      with patch("manual.emit_job_summary") as emit:
+        processFile("/file.mp4", mp, info=TestJobSummaryEvent._info())
+    assert emit.call_args_list[1].kwargs["dest_info"] is out_info
+    mp.converter.probe.assert_not_called()
+
   def test_failed_conversion_still_emits_source_summary(self):
     mp = self._make_mp()
     mp.process.return_value = None

@@ -386,22 +386,19 @@ class FakeFFMpeg:
     self.source = source
     self.output = output
     self.convert_error = convert_error
-    self.chapters = chapters  # (source, output) chapter counts; an Exception fails the count
+    self.chapters = chapters  # (source, output) chapter counts, folded into probe()
     self.calls = []
 
-  def _get_stdout(self, cmds):
-    if isinstance(self.chapters, Exception):
-      raise self.chapters
-    assert cmds[:4] == [self.ffprobe_path, "-v", "error", "-show_chapters"]
-    count = self.chapters[1] if cmds[-1].endswith(".sma") else self.chapters[0]
-    return "[CHAPTER]\nid=0\n[/CHAPTER]\n" * count
-
-  def probe(self, path, posters_as_video=True, framedata=True):
-    assert posters_as_video is False and framedata is False
+  def probe(self, path, posters_as_video=True, framedata=True, chapters=False):
+    assert posters_as_video is False and framedata is False and chapters is True
     streams = self.output if path.endswith(".sma") else self.source
     if isinstance(streams, Exception):
       raise streams
-    return _info(streams, path=path) if streams is not None else None
+    if streams is None:
+      return None
+    info = _info(streams, path=path)
+    info.chapters = self.chapters[1] if path.endswith(".sma") else self.chapters[0]
+    return info
 
   def convert(self, outfile, opts, timeout=None):
     self.calls.append((outfile, list(opts), timeout))
@@ -594,10 +591,6 @@ class TestRepairProcessor:
     assert result.detail.startswith("repaired file has 0 chapters, source has 8")
     assert media.read_bytes() == b"original"
     assert not (tmp_path / "a.sma").exists()
-
-  def test_chapter_count_error_skips_the_comparison(self, media):
-    result = _processor(FakeFFMpeg(DAMAGED, REPAIRED, chapters=RuntimeError("ffprobe died"))).repair_file(str(media))
-    assert result.status == mr.STATUS_REPAIRED
 
   def test_hardlinked_original_is_rewritten_in_place(self, media, tmp_path):
     link = tmp_path / "seed.mp4"

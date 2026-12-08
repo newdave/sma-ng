@@ -73,9 +73,35 @@ class TestCopyEncoder:
     mp.generateOptions = MagicMock(return_value=({"video": {}, "audio": [{"map": 1, "codec": "aac"}]}, [], [], [], []))
     mp.canBypassConvert = MagicMock(return_value=False)
     mp._run_ffmpeg = MagicMock(return_value=("/fake/out.mp4", "/fake/input.mkv", []))
-    mp._verify_output = MagicMock(return_value=None)
+    mp._verify_output = MagicMock(return_value=(None, None))
     mp.getDimensions = MagicMock(return_value={"x": 1, "y": 1})
     assert mp.process("/fake/input.mkv", info=info)["bypassed"] is False
+
+  def test_process_reuses_verified_output_probe(self):
+    """The output probe done for verification is handed back, not re-probed by the caller."""
+    mp = TestProcess()._make_mp()
+    info = MagicMock()
+    out_info = MagicMock()
+    mp.isValidSource = MagicMock(return_value=info)
+    mp.outputDirHasFreeSpace = MagicMock(return_value=True)
+    mp.generateOptions = MagicMock(return_value=({"video": {}, "audio": [{"map": 1, "codec": "aac"}]}, [], [], [], []))
+    mp.canBypassConvert = MagicMock(return_value=False)
+    mp._run_ffmpeg = MagicMock(return_value=("/fake/out.mp4", "/fake/input.mkv", []))
+    mp._verify_output = MagicMock(return_value=(None, out_info))
+    mp.getDimensions = MagicMock(return_value={"x": 1, "y": 1})
+    result = mp.process("/fake/input.mkv", info=info)
+    assert result["output_info"] is out_info
+
+  def test_process_bypass_has_no_output_probe(self):
+    mp = TestProcess()._make_mp()
+    info = MagicMock()
+    mp.isValidSource = MagicMock(return_value=info)
+    mp.outputDirHasFreeSpace = MagicMock(return_value=True)
+    mp.generateOptions = MagicMock(return_value=({"video": {}, "audio": []}, [], [], [], []))
+    mp.canBypassConvert = MagicMock(return_value=True)
+    mp.getDimensions = MagicMock(return_value={"x": 1, "y": 1})
+    result = mp.process("/fake/movie.mp4", info=info)
+    assert result["output_info"] is None
 
   def test_emit_job_summary_carries_encoder(self):
     with patch("manual.log") as log:

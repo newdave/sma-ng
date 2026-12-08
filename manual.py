@@ -708,7 +708,8 @@ def processFile(
   output = mp.process(inputfile, True, info=info, original=original, tagdata=tagdata)
   if output:
     try:
-      emit_job_summary(dest_info=mp.converter.probe(output["output"]), encoder=("copy", "copy") if output.get("bypassed") else None)
+      dest_info = output.get("output_info") or mp.converter.probe(output["output"])
+      emit_job_summary(dest_info=dest_info, encoder=("copy", "copy") if output.get("bypassed") else None)
     except Exception:
       log.debug("Could not probe output for the job summary event", exc_info=True)
     if not language:
