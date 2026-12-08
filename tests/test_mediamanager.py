@@ -236,6 +236,7 @@ class TestRenameViaArr:
   def test_sonarr_no_series_found(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"series": None}),
+      _make_response([]),
     ]
     log = MagicMock()
     result = rename_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Show/S01E01.mp4", log)
@@ -342,6 +343,47 @@ class TestRenameViaArr:
     log = MagicMock()
     assert rename_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Show/S01E01.mp4", log) == "/tv/Show/Show - S01E01.mp4"
     log.exception.assert_not_called()
+
+
+class TestRenameViaArrNumericTitle:
+  """rename_via_arr must use the full id fallback chain, not the title parser alone (SMANG-98)."""
+
+  @patch("resources.mediamanager.wait_for_command", return_value=True)
+  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager.requests.get")
+  def test_numeric_title_resolved_by_library_path(self, mock_get, mock_post, mock_wait):
+    ep = "/tv/Blade Runner 2099 (2026)/Season 01/Blade Runner 2099 (2026) - S01E01.mp4"
+    new = "/tv/Blade Runner 2099 (2026)/Season 01/Blade Runner 2099 - S01E01 - Hades.mp4"
+    routes = {
+      "/api/v3/parse": {"series": None, "episodes": []},
+      "/api/v3/series": [{"id": 1, "path": "/tv/Blade Runner"}, {"id": 2116, "path": "/tv/Blade Runner 2099 (2026)"}],
+      "/api/v3/episodefile/55": {"id": 55, "path": new},
+      "/api/v3/episodefile": [{"id": 55, "path": ep}],
+    }
+
+    def _get(url, headers=None, params=None, timeout=None):
+      for key, data in routes.items():
+        if url.endswith(key):
+          return _make_response(data)
+      raise AssertionError(url)
+
+    mock_get.side_effect = _get
+    mock_post.return_value = _make_response({"id": 9})
+    assert rename_via_arr("http://h", {}, "sonarr", ep, MagicMock()) == new
+    assert mock_post.call_args.kwargs["json"] == {"name": "RenameFiles", "seriesId": 2116, "files": [55]}
+
+  @patch("resources.mediamanager.wait_for_command", return_value=True)
+  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager.requests.get")
+  def test_external_id_passed_through(self, mock_get, mock_post, mock_wait):
+    mock_get.side_effect = [
+      _make_response([{"id": 2116}]),
+      _make_response([{"id": 55, "path": "/tv/S/e.mp4"}]),
+      _make_response({"id": 55, "path": "/tv/S/new.mp4"}),
+    ]
+    mock_post.return_value = _make_response({"id": 9})
+    assert rename_via_arr("http://h", {}, "sonarr", "/tv/S/e.mp4", MagicMock(), tvdbid="424855") == "/tv/S/new.mp4"
+    assert mock_get.call_args_list[0].kwargs["params"] == {"tvdbId": "424855"}
 
 
 class TestRescanViaArr:

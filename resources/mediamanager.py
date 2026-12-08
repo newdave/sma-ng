@@ -285,10 +285,12 @@ _ARR_RENAME_SPECS = {
 }
 
 
-def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=None):
+def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=None, tvdbid=None, tmdbid=None):
   """Trigger Sonarr/Radarr's built-in RenameFiles command for a specific file.
 
-  Looks up the file record by matching *file_path* against the path field in
+  Resolves the series/movie id with :func:`resolve_arr_media_id` (external id,
+  title parse, then library path) so numeric titles that the parser rejects still
+  rename. Looks up the file record by matching *file_path* against the path field in
   the episodefile (Sonarr) or moviefile (Radarr) list, then issues a
   RenameFiles command for that file ID.  Polls until the command completes.
 
@@ -298,17 +300,9 @@ def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=Non
   spec = _ARR_RENAME_SPECS["sonarr" if arr_type == "sonarr" else "radarr"]
   label, files_endpoint, id_field = spec["label"], spec["files_endpoint"], spec["id_field"]
   try:
-    parse_resp = requests.get(
-      base_url + "/api/v3/parse",
-      headers=headers,
-      params={"title": os.path.basename(file_path)},
-      timeout=REQUEST_TIMEOUT,
-    )
-    parse_data = parse_resp.json()
-    media = parse_data.get(spec["parse_key"]) or {}
-    media_id = media.get("id")
+    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid)
     if not media_id:
-      log.warning("rename_via_arr: %s could not parse %s for %s" % (label, spec["parse_key"], file_path))
+      log.warning("rename_via_arr: %s could not resolve %s for %s" % (label, spec["parse_key"], file_path))
       return None
 
     files_resp = requests.get(
