@@ -141,8 +141,7 @@ class HeartbeatThread(_StoppableThread):
     # Stamp before running so a failing sweep is retried next hour, not every tick.
     self._last_maintenance = now
     try:
-      if self.log_ttl_days > 0:
-        self.job_db.cleanup_old_logs(self.log_ttl_days)
+      archiving = False
       if self.job_db.is_distributed:
         expiry_days = self.server.path_config_manager.node_expiry_days
         if expiry_days > 0:
@@ -152,8 +151,13 @@ class HeartbeatThread(_StoppableThread):
         archive_after = self.server.path_config_manager.log_archive_after_days
         delete_after = self.server.path_config_manager.log_delete_after_days
         if archive_dir and archive_after > 0:
+          archiving = True
           archiver = LogArchiver(archive_dir, archive_after, delete_after, self.log)
           archiver.run(self.job_db)
+      # With archiving on, the archiver is the only thing that removes log rows:
+      # a TTL delete could remove rows it has not written (or failed to write).
+      if self.log_ttl_days > 0 and not archiving:
+        self.job_db.cleanup_old_logs(self.log_ttl_days)
     except Exception:
       self.log.exception("Heartbeat maintenance error")
     try:
