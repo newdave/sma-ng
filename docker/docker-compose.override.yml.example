@@ -1,5 +1,39 @@
 # docker-compose.override.yml.example
 #
 # Put local changes to the base compose file in docker-compose.override.yml
-# next to it. This example is intentionally empty so copying it has no
-# effect beyond documenting that behavior.
+# next to docker-compose.yml. Compose merges it automatically, and
+# `mise run deploy:docker` never overwrites it. Copy this file, then keep only
+# the services and settings you need.
+#
+# apparmor=unconfined (opt-in)
+# ----------------------------
+# The base compose file keeps the default AppArmor profile. Add the block below
+# ONLY on hosts where dockerd runs nested inside an LXC container: there the
+# host's AppArmor `docker-default` profile denies AF_UNIX socket creation, which
+# breaks pgsql (cannot create /var/run/postgresql/.s.PGSQL.5432) and python
+# AF_UNIX users in the sma daemon. It removes AppArmor confinement from the
+# container, so do not add it on bare-metal or VM hosts that do not need it.
+#
+# To enable it, replace `services: {}` below with the uncommented block, keeping
+# the entry for the service your docker_profile selects (services whose profile
+# is not active are ignored).
+services: {}
+# services:
+#   sma-software:
+#     security_opt:
+#       - apparmor=unconfined
+#   sma-software-pg:
+#     security_opt:
+#       - apparmor=unconfined
+#   sma-intel:
+#     security_opt:
+#       - apparmor=unconfined
+#   sma-intel-pg:
+#     security_opt:
+#       - apparmor=unconfined
+#   sma-nvidia:
+#     security_opt:
+#       - apparmor=unconfined
+#   sma-nvidia-pg:
+#     security_opt:
+#       - apparmor=unconfined

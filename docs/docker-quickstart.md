@@ -367,6 +367,13 @@ The installer writes `sma-ng.yml` only when it does not exist, and existing conf
 container writes fresh copies of the shipped samples to `/opt/sma/config/defaults/` every time it starts, so you can
 diff your config against them.
 
+The entrypoint changes only what it created itself: files it seeds and `defaults/` are handed to the container user
+(`ubuntu`, UID 1000), and it rewrites `sma-ng.yml` in place (keeping inode, mode and owner) only to replace a bare
+`ffmpeg` or `ffprobe` default with the image's path. A config that is already patched, read-only or a single-file bind
+mount is left as it is, with a warning in the container log if a needed rewrite fails. Files you place in
+`/opt/sma/config` keep their host owner, so UID 1000 must be able to read them, and to write any the daemon must
+change.
+
 ### Configure the daemon
 
 Set the basics in `/opt/sma/config/sma-ng.yml`. YAML keys use kebab-case, and the file paths below are paths inside

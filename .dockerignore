@@ -1,64 +1,48 @@
-# Version control
-.git
-.gitignore
-.github
+# Allow-list: the build context holds only what the Dockerfile COPYs, `pip install /app`
+# packages, or the runtime executes. Everything else (dev tooling, agent dirs, local
+# worktrees, staged deploy config, secrets) stays out, even in a dirty dev checkout.
+# `*` matches top-level entries only; each directory below is re-included whole.
+*
 
-# Python artefacts
-__pycache__
-*.py[cod]
-*.pyo
-*.pyd
-.Python
-*.egg-info
-dist/
-build/
-.eggs/
+# Python entry points and packages (pyproject.toml [tool.setuptools] packages)
+!daemon.py
+!manual.py
+!rename.py
+!repair.py
+!autoprocess/
+!converter/
+!resources/
+!triggers/
 
-# Virtual environment
-venv/
-.venv/
-env/
+# Packaging metadata read by `pip install /app` (readme = docs/README.md, license = license.md)
+!pyproject.toml
+!mise.toml
+!README.md
+!license.md
 
-# Tests
-tests/
-.pytest_cache/
-.coverage
-coverage.xml
-htmlcov/
+# Runtime files: samples seeded by the entrypoint, helper scripts, entrypoint, host CLI,
+# the scan webhook, and the favicon served by the daemon.
+!setup/
+!scripts/
+!docker/docker-entrypoint.sh
+!sma-webhook.sh
+!logo.png
 
-# Coverage / build reports
-cov.json
-.coverage.*
+# Operator docs and changelog ship in the image: the daemon renders them at /docs
+# (see resources/daemon/docs_ui.py). Planning docs stay out.
+!docs/
+!CHANGELOG.md
+docs/prps/
+docs/tasks/
 
-# Dev tooling
-.pre-commit-config.yaml
-.ruff_cache/
-.claude/
-.codex/
+# Excluded again inside the allowed directories
+**/__pycache__
+**/*.py[cod]
+**/*.pyo
+**/*.pyd
+**/*.egg-info
+setup/requirements-dev.txt
 
 # Operator-local deploy overrides (never bake into the image)
 setup/local.yml
 setup/.local.*
-
-# Runtime state (injected via volume mounts)
-config/
-logs/
-
-# Docs / plans. Operator docs (docs/*.md) and CHANGELOG.md ship in the
-# image: the daemon renders them at /docs — see resources/daemon/docs_ui.py.
-# Planning docs stay out.
-docs/prps/
-docs/tasks/
-*.md
-!README.md
-!CHANGELOG.md
-!license.md
-
-# Editor
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# macOS
-.DS_Store
