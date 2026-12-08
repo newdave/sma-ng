@@ -397,3 +397,42 @@ class TestWorkerPoolLiveness:
     pool._workers[2].current_job_id = 3
     assert pool.abort_all(ABORT_SHUTDOWN) == 2
     assert pool._workers[1]._abort_reason is None
+
+
+@posix_only
+class TestOutputLoopFailure:
+  def test_invalid_utf8_output_completes_normally(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    worker.job_timeout_seconds = 0
+    body = "import sys\nsys.stdout.buffer.write(b'name \\xff\\xfe bad\\n')\nprint('SMA_FINAL_OUTPUT: /out.mp4', flush=True)\n"
+    worker.script_path = _write_script(tmp_path, body)
+    success, final_output, _ = worker._run_conversion_inner(21, str(media), "/cfg.ini", [])
+    assert success is True
+    assert final_output == "/out.mp4"
+
+  def test_exception_in_output_loop_kills_and_reaps_child(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    worker.job_timeout_seconds = 0
+    worker.script_path = _write_script(tmp_path, "import time\nprint('sma.job.summary {}', flush=True)\ntime.sleep(120)\n")
+    real_popen = worker_mod.subprocess.Popen
+    spawned = []
+
+    def _popen(*args, **kwargs):
+      proc = real_popen(*args, **kwargs)
+      spawned.append(proc)
+      return proc
+
+    started = time.monotonic()
+    with (
+      mock.patch.object(worker_mod.subprocess, "Popen", side_effect=_popen),
+      mock.patch.object(worker, "_record_job_summary", side_effect=RuntimeError("boom")),
+    ):
+      success, _, _ = worker._run_conversion_inner(22, str(media), "/cfg.ini", [])
+    assert success is False
+    assert time.monotonic() - started < 20
+    assert spawned and spawned[0].returncode is not None
+    assert 22 not in worker._job_processes

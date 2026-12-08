@@ -998,12 +998,17 @@ class ConversionWorker(threading.Thread):
     line_level = logging.INFO
 
     watchdog = None
+    process = None
     try:
       process = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Tool output is not guaranteed UTF-8 (filenames, ffmpeg metadata);
+        # a strict decode error would abort the read loop mid-job.
+        encoding="utf-8",
+        errors="replace",
         env=env,
         # Own process group so timeout/cancel can kill manual.py *and*
         # the ffmpeg it spawns (which inherits and holds the stdout pipe).
@@ -1019,8 +1024,6 @@ class ConversionWorker(threading.Thread):
         self._watchdog = watchdog
       watchdog.start()
 
-      if process.stdout is None:
-        return None
       for line in process.stdout:
         line = line.strip()
         if not line:
@@ -1108,6 +1111,16 @@ class ConversionWorker(threading.Thread):
 
     except Exception as e:
       config_logger.exception("Job %d failed: %s" % (job_id, e))
+      # The finally block drops the process from _job_processes and stops
+      # the watchdog, so nothing else could kill it: an orphaned child
+      # would keep converting (and block on a full pipe) while the job is
+      # retried. Kill the whole tree and reap it before giving up.
+      if process is not None:
+        kill_process_tree(process, own_group=(os.name == "posix"))
+        try:
+          process.wait(timeout=KILL_GRACE_SECONDS)
+        except Exception:
+          self.log.warning("Conversion process for job %d did not exit after kill" % job_id)
       return False, final_output, total_duration_secs
     finally:
       output.flush()
