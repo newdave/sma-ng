@@ -209,6 +209,40 @@ def _output_from_chunks(legacy, chunks, dropped):
   return _append_output_tail("".join([legacy or "", *chunks]), "", dropped)
 
 
+def _plan_output_read(dropped, legacy_len, chunk_sizes, offset):
+  """Plan an incremental read of a job's output stream from byte *offset*.
+
+  *chunk_sizes* are the stored chunk byte sizes oldest first. Returns ``(eff_dropped, total, need_from, first_chunk,
+  use_legacy, piece_start)``: ``eff_dropped`` is what get_job_output reports as dropped (the stored tail is capped at
+  _JOB_OUTPUT_MAX_BYTES), ``total`` the stream length, ``need_from`` the first byte to return, ``first_chunk`` the
+  index of the first chunk to fetch and ``piece_start`` the stream position where the fetched data begins.
+  """
+  dropped = int(dropped or 0)
+  full_len = legacy_len + sum(chunk_sizes)
+  eff_dropped = dropped + max(0, full_len - _JOB_OUTPUT_MAX_BYTES)
+  total = dropped + full_len
+  need_from = max(offset, eff_dropped)
+  if need_from >= total:
+    return eff_dropped, total, total, len(chunk_sizes), False, total
+  pos = dropped
+  use_legacy = need_from < pos + legacy_len
+  if use_legacy:
+    return eff_dropped, total, need_from, 0, True, pos
+  pos += legacy_len
+  for index, size in enumerate(chunk_sizes):
+    if need_from < pos + size:
+      return eff_dropped, total, need_from, index, False, pos
+    pos += size
+  return eff_dropped, total, total, len(chunk_sizes), False, total
+
+
+def _slice_output(text, piece_start, need_from):
+  """Cut *text* (which begins at stream byte *piece_start*) to start at *need_from*; return (text, start)."""
+  sliced = text.encode("utf-8", errors="replace")[max(need_from - piece_start, 0) :]
+  kept = sliced.decode("utf-8", errors="ignore")
+  return kept, need_from + len(sliced) - len(kept.encode("utf-8"))
+
+
 def _chunks_to_trim(sizes):
   """Return how many leading chunk sizes can go while >= the cap remains."""
   remaining = sum(sizes)
@@ -968,6 +1002,26 @@ class SQLiteJobDatabase:
         cut = rows[:count]
         conn.execute("DELETE FROM job_output_chunks WHERE job_id = ? AND id <= ?", (job_id, cut[-1]["id"]))
         conn.execute("UPDATE jobs SET output_dropped = COALESCE(output_dropped, 0) + ? WHERE id = ?", (sum(r["size"] for r in cut), job_id))
+
+  def get_job_output_since(self, job_id, offset):
+    """Return ``(text, start, dropped)`` for output at/after byte *offset*, or None when the job is missing.
+
+    Only the chunks that cover the requested range are read, so polling a running job does not re-join the
+    whole stored tail. *start* is the stream byte offset where *text* begins.
+    """
+    with self._conn() as conn:
+      row = conn.execute("SELECT output_dropped, LENGTH(CAST(COALESCE(output, '') AS BLOB)) AS legacy_len, output FROM jobs WHERE id = ?", (job_id,)).fetchone()
+      if row is None:
+        return None
+      metas = conn.execute("SELECT id, size FROM job_output_chunks WHERE job_id = ? ORDER BY id", (job_id,)).fetchall()
+      eff_dropped, total, need_from, first, use_legacy, piece_start = _plan_output_read(row["output_dropped"], row["legacy_len"], [m["size"] for m in metas], offset)
+      if need_from >= total:
+        return "", total, eff_dropped
+      parts = [row["output"] or ""] if use_legacy else []
+      if first < len(metas):
+        parts.extend(r["text"] for r in conn.execute("SELECT text FROM job_output_chunks WHERE job_id = ? AND id >= ? ORDER BY id", (job_id, metas[first]["id"])))
+      text, start = _slice_output("".join(parts), piece_start, need_from)
+      return text, start, eff_dropped
 
   def get_job_output(self, job_id):
     """Return (output, dropped_bytes) for *job_id*, or None when the job does not exist."""
@@ -2018,6 +2072,26 @@ class PostgreSQLJobDatabase:
           cut = rows[:count]
           cur.execute("DELETE FROM job_output_chunks WHERE job_id = %s AND id <= %s", (job_id, cut[-1]["id"]))
           cur.execute("UPDATE jobs SET output_dropped = COALESCE(output_dropped, 0) + %s WHERE id = %s", (sum(r["size"] for r in cut), job_id))
+
+  def get_job_output_since(self, job_id, offset):
+    """Return ``(text, start, dropped)`` for output at/after byte *offset*, or None when the job is missing."""
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("SELECT output_dropped, octet_length(COALESCE(output, '')) AS legacy_len, output FROM jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+        if row is None:
+          return None
+        cur.execute("SELECT id, size FROM job_output_chunks WHERE job_id = %s ORDER BY id", (job_id,))
+        metas = cur.fetchall()
+        eff_dropped, total, need_from, first, use_legacy, piece_start = _plan_output_read(row["output_dropped"], row["legacy_len"], [m["size"] for m in metas], offset)
+        if need_from >= total:
+          return "", total, eff_dropped
+        parts = [row["output"] or ""] if use_legacy else []
+        if first < len(metas):
+          cur.execute("SELECT text FROM job_output_chunks WHERE job_id = %s AND id >= %s ORDER BY id", (job_id, metas[first]["id"]))
+          parts.extend(r["text"] for r in cur.fetchall())
+        text, start = _slice_output("".join(parts), piece_start, need_from)
+        return text, start, eff_dropped
 
   def get_job_output(self, job_id):
     """Return (output, dropped_bytes) for *job_id*, or None when the job does not exist."""

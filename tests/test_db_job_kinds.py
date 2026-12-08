@@ -128,6 +128,39 @@ class TestOutputTail:
     db.append_job_output(job, "new\n")
     assert db.get_job_output(job) == ("old\nnew\n", 3)
 
+  @pytest.mark.parametrize("cap", [10, 1000])
+  def test_since_matches_full_read_for_every_offset(self, tmp_path, monkeypatch, cap):
+    monkeypatch.setattr(dbmod, "_JOB_OUTPUT_MAX_BYTES", cap)
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    with db._conn() as conn:
+      conn.execute("UPDATE jobs SET output = 'old\n', output_dropped = 3 WHERE id = ?", (job,))
+    for n in range(12):
+      db.append_job_output(job, "%02d,\n" % n)
+    text, dropped = db.get_job_output(job)
+    data = text.encode()
+    for offset in range(0, dropped + len(data) + 3):
+      got, start, got_dropped = db.get_job_output_since(job, offset)
+      body = got.encode()[max(offset - start, 0) :]
+      assert got_dropped == dropped
+      assert start + len(got.encode()) == dropped + len(data)
+      assert body == data[max(offset - dropped, 0) :]
+    assert db.get_job_output_since(9999, 0) is None
+
+  def test_plan_skips_chunks_before_offset(self):
+    # legacy 4 bytes, chunks 7,7,7; offset inside the last chunk: neither legacy nor earlier chunks are fetched
+    plan = dbmod._plan_output_read(0, 4, [7, 7, 7], 4 + 14 + 2)
+    eff_dropped, total, need_from, first, use_legacy, piece_start = plan
+    assert (first, use_legacy, piece_start, need_from, total) == (2, False, 18, 20, 25)
+
+  def test_since_returns_only_new_tail(self, tmp_path):
+    db = _db(tmp_path)
+    job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
+    for n in range(5):
+      db.append_job_output(job, "chunk%d\n" % n)
+    got, start, _ = db.get_job_output_since(job, len("chunk0\nchunk1\nchunk2\nchunk3\n"))
+    assert (got, start) == ("chunk4\n", 28)
+
   def test_get_job_status_narrow(self, tmp_path):
     db = _db(tmp_path)
     job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
@@ -303,6 +336,17 @@ class TestPostgreSQL:
     assert db.get_job_output(4) == ("abc", 2)
     cur.fetchone.return_value = None
     assert db.get_job_output(4) is None
+
+  def test_get_output_since_fetches_only_new_chunks(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.fetchone.return_value = {"output": None, "output_dropped": 2, "legacy_len": 0}
+    cur.fetchall.side_effect = [[{"id": 7, "size": 1}, {"id": 8, "size": 1}, {"id": 9, "size": 1}], [{"text": "c"}]]
+    assert db.get_job_output_since(4, 4) == ("c", 4, 2)
+    fetch = cur.execute.call_args_list[-1]
+    assert "id >= %s" in fetch.args[0] and fetch.args[1] == (4, 9)
+    cur.fetchone.return_value = None
+    assert db.get_job_output_since(4, 0) is None
 
   def test_get_job_status_selects_narrow_columns(self):
     cur, modules = _pg()

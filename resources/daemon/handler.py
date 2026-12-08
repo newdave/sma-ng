@@ -716,17 +716,17 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if offset < 0:
       self.send_json_response(400, {"error": "offset must be a non-negative integer"})
       return
-    stored = self.server.job_db.get_job_output(job_id)
+    stored = self.server.job_db.get_job_output_since(job_id, offset)
     if stored is None:
       self.send_json_response(404, {"error": "Job not found"})
       return
-    text, dropped = stored
+    text, start, dropped = stored
     data = text.encode("utf-8")
-    body = data[max(offset - dropped, 0) :]
+    body = data[max(offset - start, 0) :]
     self.send_response(200)
     self.send_header("Content-Type", "text/plain; charset=utf-8")
     self.send_header("Content-Length", str(len(body)))
-    self.send_header("X-Next-Offset", str(dropped + len(data)))
+    self.send_header("X-Next-Offset", str(start + len(data)))
     self.send_header("X-Output-Dropped", str(dropped))
     self.end_headers()
     self.wfile.write(body)
