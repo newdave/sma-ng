@@ -315,6 +315,90 @@ class TestTrustedNetworks:
     assert h.check_auth() is True
 
 
+class TestCrossSiteAndHostChecks:
+  """SMANG-91: keyless requests are refused for cross-site browsers and, with allowed-hosts, unknown Host names."""
+
+  @staticmethod
+  def _handler(method="POST", path="/admin/delete-all-jobs", headers=None, allowed_hosts=None, api_key=None, trusted=None, client_ip="10.30.10.5"):
+    import ipaddress
+
+    h = _make_handler(method=method, path=path, headers=headers or {}, api_key=api_key)
+    h.server.allowed_hosts = list(allowed_hosts or [])
+    h.server.trusted_networks = [ipaddress.ip_network(n) for n in (trusted or [])]
+    h.client_address = (client_ip, 51000)
+    return h
+
+  def test_auth_off_cross_origin_post_is_rejected(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "https://evil.example"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+    assert _get_response_body(h)["message"] == "Cross-origin request rejected"
+
+  def test_auth_off_sec_fetch_cross_site_is_rejected_without_origin(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Sec-Fetch-Site": "cross-site"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_auth_off_null_origin_post_is_rejected(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "null"})
+    assert h.check_auth() is False
+
+  def test_auth_off_post_without_origin_is_allowed(self):
+    """curl, sma, Sonarr/Radarr and the trigger scripts send no Origin."""
+    h = self._handler(headers={"Host": "sma-ng:8585"})
+    assert h.check_auth() is True
+    assert h._response_code is None
+
+  def test_auth_off_same_origin_post_is_allowed(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "http://10.30.10.40:8585"})
+    assert h.check_auth() is True
+
+  def test_auth_off_sec_fetch_same_origin_behind_host_rewriting_proxy_is_allowed(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "https://sma.example.lan", "Sec-Fetch-Site": "same-origin"})
+    assert h.check_auth() is True
+
+  def test_auth_off_cross_origin_get_is_allowed(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "10.30.10.40:8585", "Origin": "https://evil.example"})
+    assert h.check_auth() is True
+
+  def test_trusted_sec_fetch_cross_site_is_rejected(self):
+    h = self._handler(api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "10.30.10.40:8585", "Sec-Fetch-Site": "cross-site"})
+    assert h.check_auth() is False
+    assert _get_response_body(h)["message"] == "Cross-origin request rejected; send the API key instead"
+
+  def test_unknown_host_is_rejected_when_allow_list_set(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "rebind.evil.example:8585"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+    assert _get_response_body(h)["message"] == "Host not allowed"
+
+  def test_unknown_host_is_rejected_for_trusted_client(self):
+    h = self._handler(method="GET", path="/jobs", api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "rebind.evil.example"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_unknown_host_gets_minimal_status_for_trusted_client(self):
+    h = self._handler(method="GET", path="/status", api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "rebind.evil.example"}, allowed_hosts=["sma.example.lan"])
+    assert h._is_authenticated() is False
+
+  def test_unknown_host_with_valid_key_is_allowed(self):
+    h = self._handler(method="GET", path="/jobs", api_key="secret", headers={"Host": "rebind.evil.example", "X-API-Key": "secret"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is True
+
+  @pytest.mark.parametrize(
+    "host",
+    ["sma.example.lan", "SMA.example.lan:8585", "sma.example.lan.", "10.30.10.40:8585", "[::1]:8585", "localhost:8585", "127.0.0.1", ""],
+  )
+  def test_allowed_hosts_accept_listed_names_ip_literals_and_localhost(self, host):
+    headers = {"Host": host} if host else {}
+    h = self._handler(method="GET", path="/jobs", headers=headers, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is True
+
+  def test_empty_allow_list_checks_no_host(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "anything.example"})
+    assert h.check_auth() is True
+
+
 # ---------------------------------------------------------------------------
 # TestIsPublicEndpoint
 # ---------------------------------------------------------------------------

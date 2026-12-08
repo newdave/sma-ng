@@ -342,8 +342,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
     basic_auth = self.server.basic_auth  # (username, password) tuple or None
 
     if not api_key and not basic_auth:
-      # No authentication configured, allow all requests
-      return True
+      # No authentication configured: allow the request unless a browser was
+      # steered here by another site (cross-site POST or DNS rebinding).
+      return self._keyless_request_allowed()
 
     # Check X-API-Key header
     request_key = self.headers.get("X-API-Key")
@@ -351,14 +352,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if self._client_is_trusted() and not request_key and not self.headers.get("Authorization"):
       # Trusted by network only: a browser on that network could be driven by a
       # hostile page, so state-changing requests must come from this origin.
-      if self.command in ("GET", "HEAD", "OPTIONS") or self._origin_matches_host():
-        return True
-      self.server.logger.warning("Cross-origin %s from trusted client %s rejected (Origin %s)" % (self.command, self.address_string(), self.headers.get("Origin")))
-      self.send_response(403)
-      self.send_header("Content-Type", "application/json")
-      self.end_headers()
-      self.wfile.write(json.dumps({"error": "Forbidden", "message": "Cross-origin request rejected; send the API key instead"}).encode("utf-8"))
-      return False
+      return self._keyless_request_allowed()
 
     # Also check Authorization header (Bearer token or Basic auth)
     if not request_key:
@@ -412,6 +406,70 @@ class WebhookHandler(BaseHTTPRequestHandler):
       candidates.append(mapped)
     return any(c.version == n.version and c in n for c in candidates for n in networks)
 
+  def _send_forbidden(self, message):
+    self.send_response(403)
+    self.send_header("Content-Type", "application/json")
+    self.end_headers()
+    self.wfile.write(json.dumps({"error": "Forbidden", "message": message}).encode("utf-8"))
+
+  def _keyless_request_allowed(self):
+    """Gate a request that carries no credentials but needs none (auth off or trusted network).
+
+    Rejects with 403 a ``Host`` outside ``daemon.allowed-hosts`` (when that list is set) and a
+    state-changing request that a browser sent on behalf of another site. Non-browser clients
+    (curl, ``sma``, Sonarr/Radarr, triggers) send no ``Origin`` and pass.
+    """
+    hint = "" if not (self.server.api_key or self.server.basic_auth) else "; send the API key instead"
+    if not self._host_allowed():
+      self.server.logger.warning("%s from %s rejected: Host header not in daemon.allowed-hosts" % (self.command, self.address_string()))
+      self._send_forbidden("Host not allowed%s" % hint)
+      return False
+    if self.command in ("GET", "HEAD", "OPTIONS") or self._same_origin_request():
+      return True
+    self.server.logger.warning("Cross-origin %s from %s rejected" % (self.command, self.address_string()))
+    self._send_forbidden("Cross-origin request rejected%s" % hint)
+    return False
+
+  def _same_origin_request(self):
+    """Return True unless a browser marked the request as coming from another site.
+
+    ``Sec-Fetch-Site`` is set by the browser and cannot be forged by page script, so ``same-origin`` (or ``none``,
+    typed by the user) is trusted even behind a proxy that rewrites ``Host``. Without it, ``Origin`` must name the
+    ``Host``.
+    """
+    site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site in ("same-origin", "none"):
+      return True
+    if site == "cross-site":
+      return False
+    return self._origin_matches_host()
+
+  def _host_allowed(self):
+    """Return True when ``daemon.allowed-hosts`` is empty, or the ``Host`` header names an allowed host.
+
+    IP literals and ``localhost`` are always allowed: DNS rebinding needs a host name the attacker controls. A request
+    without ``Host`` (HTTP/1.0 clients) is allowed.
+    """
+    allowed = getattr(self.server, "allowed_hosts", None)
+    if not isinstance(allowed, (list, tuple)) or not allowed:
+      return True
+    host = (self.headers.get("Host") or "").strip().lower()
+    if not host:
+      return True
+    if host.startswith("["):
+      name = host[1 : host.find("]")] if "]" in host else host[1:]
+    elif host.count(":") == 1:
+      name = host.rsplit(":", 1)[0]
+    else:
+      name = host
+    name = name.rstrip(".")
+    try:
+      ipaddress.ip_address(name.split("%", 1)[0])
+      return True
+    except ValueError:
+      pass
+    return name == "localhost" or name in allowed
+
   def _origin_matches_host(self):
     """Return True when the request has no ``Origin`` header (non-browser client) or it names this daemon's ``Host``."""
     origin = self.headers.get("Origin")
@@ -427,8 +485,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
   def _is_authenticated(self):
     """Return True if the request carries valid credentials (or none are required). Sends no response."""
     if not self.server.api_key and not self.server.basic_auth:
-      return True
-    if self._client_is_trusted():
+      return self._host_allowed()
+    if self._client_is_trusted() and self._host_allowed():
       return True
     if not self.headers.get("X-API-Key") and not self.headers.get("Authorization"):
       return False  # keyless probe (Docker HEALTHCHECK): minimal view, no Unauthorized warning

@@ -978,6 +978,11 @@ class DaemonConfig(_Base):
   # without the API key, e.g. a home LAN so the web UI never asks for it.
   # Empty (default) means every client needs the key when one is configured.
   trusted_networks: list[str] = Field(default_factory=list)
+  # Host names browsers may use to reach the daemon (DNS-rebinding guard).
+  # Empty (default) checks no Host header. When set, a request allowed without
+  # a key (auth off or trusted network) must name one of these, an IP address
+  # or localhost in its Host header.
+  allowed_hosts: list[str] = Field(default_factory=list)
   job_timeout_seconds: int = 7200
   # Longest shutdown/restart waits for in-flight conversions before killing and
   # requeuing them. Keep it below the compose stop_grace_period (default 2m) so
@@ -1054,6 +1059,24 @@ class DaemonConfig(_Base):
         out.append(str(ipaddress.ip_network(str(raw).strip(), strict=False)))
       except ValueError as e:
         raise ValueError("trusted-networks entry %r is not an IP network or address: %s" % (raw, e)) from e
+    return out
+
+  @field_validator("allowed_hosts", mode="before")
+  @classmethod
+  def _validate_allowed_hosts(cls, value: Any) -> list[str]:
+    """Lower-case each host name; a scalar is one entry. Entries are bare names: no scheme, port or path."""
+    if value is None:
+      return []
+    if isinstance(value, str):
+      value = [value]
+    if not isinstance(value, (list, tuple)):
+      raise ValueError("allowed-hosts must be a list of host names")
+    out = []
+    for raw in value:
+      host = str(raw).strip().lower().rstrip(".")
+      if not host or any(c in host for c in "/:@ []"):
+        raise ValueError("allowed-hosts entry %r must be a bare host name such as sma.example.lan (no scheme, port or path)" % raw)
+      out.append(host)
     return out
 
 

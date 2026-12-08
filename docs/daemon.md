@@ -124,7 +124,9 @@ page opens a single in-page dialog asking for the key.
 - **Cancel.** Cancel (or Escape) stops asking and shows an "API key required: enter key" button in the corner, which
   reopens the dialog.
 - **No key configured.** When the daemon has no API key, or the browser is inside `daemon.trusted-networks`,
-  the pages work without a dialog.
+  the pages work without a dialog. Their actions still have to be same-origin, and, when `daemon.allowed-hosts` is
+  set, reach the daemon by a listed name; see
+  [Cross-site and DNS-rebinding protection](#cross-site-and-dns-rebinding-protection).
 
 To forget a stored key, clear the site data for the daemon's address in your browser.
 
@@ -431,9 +433,7 @@ daemon:
 Trust comes with three caveats:
 
 - A browser on a trusted network could be driven by a hostile page. Requests that are allowed only because of the
-  network therefore must be same-origin: a `POST`, `PUT`, `PATCH` or `DELETE` whose `Origin` header names another
-  host gets `403 Cross-origin request rejected`. Requests that carry the key are not subject to this check, and
-  non-browser clients send no `Origin`.
+  network therefore must be same-origin; see [Cross-site and DNS-rebinding protection](#cross-site-and-dns-rebinding-protection).
 - Inside Docker with `ports:` publishing (the bundled compose file), connections that pass through docker-proxy,
   such as host-loopback and IPv6 clients when the daemon binds IPv4, arrive with the bridge gateway (for example
   `172.17.0.1`) as the peer address. Trusting that address or `172.16.0.0/12` trusts every such client, and
@@ -454,6 +454,35 @@ client that keeps sending, such as a 1 MiB upload over a poor link, is not cut o
 `503 Service Unavailable` with `Retry-After: 1` and is closed, and the log shows `HTTP connection limit (64) reached`
 at most once a minute. Clients that poll (`sma`, the dashboard, log tails) open a new connection per request, so
 they retry on the next poll.
+
+### Cross-site and DNS-rebinding protection
+
+A request that needs no key, because no API key or Basic credentials are configured or because the client is in
+`daemon.trusted-networks`, passes two extra checks. Requests that carry a valid key or Basic credentials skip both.
+
+- **Cross-site requests.** A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sent on behalf of another site gets
+  `403 Cross-origin request rejected`. The daemon treats a request as cross-site when the browser's `Sec-Fetch-Site`
+  header says `cross-site`, or, without that header, when the `Origin` header names a host other than `Host` (or is
+  `null`). `Sec-Fetch-Site: same-origin` is accepted even when a reverse proxy rewrites `Host`. `curl`, `sma`,
+  Sonarr, Radarr and the trigger scripts send no `Origin`, so they are not affected. `GET` requests are not checked.
+- **Unknown host names.** A hostile page can point its own DNS name at your daemon (DNS rebinding) and then read and
+  write through the browser as if it were same-origin. To block that, list the names you reach the daemon by in
+  `daemon.allowed-hosts`. A keyless request whose `Host` header names anything else gets `403 Host not allowed`, and
+  keyless `/health` and `/status` calls get the minimal view. IP addresses, `localhost` and requests without a `Host`
+  header always pass. Names are matched without the port and case-insensitively. Include every name clients use,
+  such as the Docker service name (`sma-ng`) that Sonarr or Radarr call and the name a reverse proxy forwards.
+
+```yaml
+daemon:
+  trusted-networks:
+    - 10.30.0.0/16
+  allowed-hosts:
+    - sma.example.lan
+    - sma-ng
+```
+
+The default `allowed-hosts: []` checks no `Host`. Without it, a keyless daemon is open to DNS rebinding from any page
+a browser on the network visits; set `allowed-hosts`, or require an API key and leave `trusted-networks` empty.
 
 ---
 
@@ -546,6 +575,7 @@ shown here.
 | `username` / `password` | Optional HTTP Basic credentials, accepted on the same routes as the API key (default: empty). |
 | `db-url` | SQLite (`sqlite:////data/sma-ng.db`) or PostgreSQL URL for job persistence. Required; the daemon refuses to start without it. It is read only from `sma-ng.yml`. |
 | `trusted-networks` | Client networks (CIDR or address) exempt from the API key, by TCP peer address (default: `[]`). See [Authentication](#authentication) |
+| `allowed-hosts` | Host names allowed in the `Host` header of keyless requests; IP addresses and `localhost` always pass (default: `[]`, no check). See [Authentication](#authentication) |
 | `ffmpeg-dir` | Directory containing `ffmpeg`/`ffprobe` binaries, prepended to PATH for each conversion |
 | `node-id` | Stable identity in cluster mode (auto-generated UUID on first start; override for human-readable identity) |
 | `media-extensions` | File extensions treated as media for directory submission, scanning and `/browse` (default: `.mkv`, `.m4v`, `.avi`, `.mov`, `.wmv`, `.ts`, `.flv`, `.webm`) |
