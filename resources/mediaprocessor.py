@@ -3872,7 +3872,7 @@ class MediaProcessor(FileOpsMixin):
       return
 
     try:
-      image_based = self.isImageBasedSubtitle(inputfile, s.index)
+      image_based = self.isImageBasedSubtitle(inputfile, s.index, codec=s.codec, info=info)
       self.log.info("Stream %s is %s-based subtitle for codec %s." % (s.index, "image" if image_based else "text", s.codec))
     except KeyboardInterrupt:
       raise
@@ -5312,23 +5312,33 @@ class MediaProcessor(FileOpsMixin):
       return bit_depth >= 10
 
   # Run test conversion of subtitle to see if its image based, does not appear to be any other way to tell dynamically
-  def isImageBasedSubtitle(self, inputfile, map, sub_encoding=None):
-    """
-    Test whether a subtitle track is image-based by attempting a short SRT conversion.
+  IMAGE_SUBTITLE_CODECS = frozenset({"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"})
+  TEXT_SUBTITLE_CODECS = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"})
 
-    Runs FFmpeg for up to 1 second attempting to convert the track to SRT.
-    Returns True (image-based) if FFmpeg raises an FFMpegConvertError, or
-    False if the conversion succeeds (text-based). sub_encoding is passed
-    through as -sub_charenc so non-UTF-8 text sidecars are not misread as
-    image-based when their decode fails.
+  def isImageBasedSubtitle(self, inputfile, map, sub_encoding=None, codec=None, info=None):
     """
+    Test whether a subtitle track is image-based.
+
+    A known codec name decides without spawning a process: PGS, DVD, DVB and
+    XSUB are image-based; SubRip, ASS/SSA, mov_text, WebVTT and plain text are
+    text-based. Only an unknown codec is test-converted: FFmpeg runs for up to
+    1 second attempting a conversion to SRT, and an FFMpegConvertError means
+    image-based. ``info`` (the already-probed source) spares the converter its
+    own probe. sub_encoding is passed through as -sub_charenc so non-UTF-8
+    text sidecars are not misread as image-based when their decode fails.
+    """
+    codec = (codec or "").lower()
+    if codec in self.IMAGE_SUBTITLE_CODECS:
+      return True
+    if codec in self.TEXT_SUBTITLE_CODECS:
+      return False
     ripsub = [{"map": map, "codec": "srt"}]
     options = {"source": [inputfile], "format": "srt", "subtitle": ripsub}
     if sub_encoding:
       options["sub-encoding"] = sub_encoding
     postopts = ["-t", "00:00:01"]
     try:
-      conv = self.converter.convert(None, options, timeout=30, postopts=postopts)
+      conv = self.converter.convert(None, options, timeout=30, postopts=postopts, info=info)
       _, cmds = next(conv)
       self.log.debug("isImageBasedSubtitle FFmpeg command:")
       self.log.debug(self.printableFFMPEGCommand(cmds))
