@@ -525,6 +525,33 @@ class TestLogsDB:
     rows = job_db.get_logs(node_id=node)
     assert rows == []
 
+  def _age_logs(self, job_db, node, days):
+    with job_db._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("UPDATE logs SET timestamp = NOW() - make_interval(days => %s) WHERE node_id = %s", (days, node))
+
+  def test_archive_runs_keep_every_row_and_delete_only_archived(self, job_db, tmp_path):
+    import gzip
+
+    from resources.daemon.log_archiver import LogArchiver
+
+    node = self._unique_node()
+    archiver = LogArchiver(str(tmp_path), archive_after_days=5, delete_after_days=0, logger=mock.MagicMock())
+    job_db.insert_logs([self._insert_record(node, message="run-1")])
+    self._age_logs(job_db, node, 10)
+    archiver.run(job_db)
+    job_db.insert_logs([self._insert_record(node, message="run-2")])
+    self._age_logs(job_db, node, 10)
+    job_db.insert_logs([self._insert_record(node, message="fresh")])
+    archiver.run(job_db)
+
+    archived = []
+    for path in (tmp_path / node).glob("*.jsonl.gz"):
+      with gzip.open(path, "rt") as f:
+        archived.extend(json.loads(line)["message"] for line in f if line.strip())
+    assert sorted(archived) == ["run-1", "run-2"]
+    assert [r["message"] for r in job_db.get_logs(node_id=node)] == ["fresh"]
+
 
 # ---------------------------------------------------------------------------
 # TestClusterNodesVersionHwaccel  (requires TEST_DB_URL)
@@ -747,8 +774,7 @@ class TestLogArchivalUnit:
     records = [self._fake_record()]
     ok = archiver._write_archive("node-1", date(2025, 1, 15), records)
     assert ok is True
-    gz_path = tmp_path / "node-1" / "2025-01-15.jsonl.gz"
-    assert gz_path.exists()
+    assert len(list((tmp_path / "node-1").glob("2025-01-15.*.jsonl.gz"))) == 1
 
   def test_write_archive_content_is_valid_jsonl(self, tmp_path):
     import gzip
@@ -757,7 +783,7 @@ class TestLogArchivalUnit:
     archiver = self._make_archiver(tmp_path)
     records = [self._fake_record(message="hello"), self._fake_record(message="world")]
     archiver._write_archive("node-1", date(2025, 1, 15), records)
-    gz_path = tmp_path / "node-1" / "2025-01-15.jsonl.gz"
+    (gz_path,) = (tmp_path / "node-1").glob("2025-01-15.*.jsonl.gz")
     with gzip.open(str(gz_path), "rt", encoding="utf-8") as f:
       lines = [json.loads(line) for line in f if line.strip()]
     assert len(lines) == 2
@@ -818,16 +844,16 @@ class TestLogArchivalUnit:
 
     archiver = LogArchiver(str(tmp_path), archive_after_days=7, delete_after_days=0, logger=mock.MagicMock())
     db = mock.MagicMock()
-    db.get_logs_for_archival.return_value = []
-    archiver.run(db)
-    db.delete_logs_before.assert_not_called()
+    db.archive_logs.return_value = 0
+    with mock.patch.object(archiver, "_prune_old_files") as mock_prune:
+      archiver.run(db)
+    mock_prune.assert_not_called()
 
   def test_run_calls_archive_then_prune(self, tmp_path):
     from resources.daemon.log_archiver import LogArchiver
 
     archiver = LogArchiver(str(tmp_path), archive_after_days=7, delete_after_days=30, logger=mock.MagicMock())
     db = mock.MagicMock()
-    db.get_logs_for_archival.return_value = []
     with mock.patch.object(archiver, "_archive_from_db", return_value=0) as mock_archive:
       with mock.patch.object(archiver, "_prune_old_files", return_value=0) as mock_prune:
         archiver.run(db)
@@ -841,13 +867,12 @@ class TestLogArchivalUnit:
 
     archiver = LogArchiver(str(tmp_path), archive_after_days=7, delete_after_days=30, logger=mock.MagicMock())
     ts = datetime(2025, 1, 10, 10, 0, 0, tzinfo=UTC)
-    records = [{"node_id": "node-1", "level": "INFO", "logger": "test", "message": "msg", "timestamp": ts}]
+    records = [{"id": 5, "node_id": "node-1", "level": "INFO", "logger": "test", "message": "msg", "timestamp": ts}]
     db = mock.MagicMock()
-    db.get_logs_for_archival.return_value = records
-    db.delete_logs_before.return_value = 1
+    db.archive_logs.side_effect = lambda days, write_batch: len(write_batch(records))
     count = archiver._archive_from_db(db)
     assert count == 1
-    db.delete_logs_before.assert_called_once_with(7)
+    assert db.archive_logs.call_args[0][0] == 7
 
   def test_archive_from_db_skips_delete_on_write_failure(self, tmp_path):
     from datetime import datetime
@@ -856,13 +881,12 @@ class TestLogArchivalUnit:
 
     archiver = LogArchiver(str(tmp_path), archive_after_days=7, delete_after_days=30, logger=mock.MagicMock())
     ts = datetime(2025, 1, 10, 10, 0, 0, tzinfo=UTC)
-    records = [{"node_id": "node-1", "level": "INFO", "logger": "test", "message": "msg", "timestamp": ts}]
+    records = [{"id": 5, "node_id": "node-1", "level": "INFO", "logger": "test", "message": "msg", "timestamp": ts}]
     db = mock.MagicMock()
-    db.get_logs_for_archival.return_value = records
+    db.archive_logs.side_effect = lambda days, write_batch: len(write_batch(records))
     with mock.patch.object(archiver, "_write_archive", return_value=False):
       count = archiver._archive_from_db(db)
     assert count == 0
-    db.delete_logs_before.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

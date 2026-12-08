@@ -1317,10 +1317,7 @@ class SQLiteJobDatabase:
   def cleanup_orphaned_commands(self, node_ids):
     return 0
 
-  def get_logs_for_archival(self, before_days):
-    return []
-
-  def delete_logs_before(self, before_days):
+  def archive_logs(self, before_days, write_batch):
     return 0
 
   def requeue_job(self, job_id):
@@ -2943,8 +2940,16 @@ class PostgreSQLJobDatabase:
         cur.execute("DELETE FROM node_commands WHERE node_id = ANY(%s)", (node_ids,))
         return cur.rowcount
 
-  def get_logs_for_archival(self, before_days):
-    """Return log rows older than before_days, ordered by node_id then timestamp."""
+  def archive_logs(self, before_days, write_batch):
+    """Move log rows older than *before_days* out of the DB through *write_batch*.
+
+    In one transaction: lock the aged rows (``FOR UPDATE SKIP LOCKED``, so
+    nodes archiving at the same time never write the same row twice), pass
+    them to ``write_batch(rows)``, then delete exactly the ids it returns,
+    i.e. the rows it wrote to an archive. Rows that cross the cutoff while
+    this runs are not selected, so they are never deleted unarchived.
+    Returns the number of rows deleted.
+    """
     with self._conn() as conn:
       with conn.cursor() as cur:
         cur.execute(
@@ -2953,19 +2958,17 @@ class PostgreSQLJobDatabase:
           FROM logs
           WHERE timestamp < NOW() - make_interval(days => %s)
           ORDER BY node_id, timestamp
+          FOR UPDATE SKIP LOCKED
           """,
           (before_days,),
         )
-        return [dict(r) for r in cur.fetchall()]
-
-  def delete_logs_before(self, before_days):
-    """Delete log rows older than before_days. Returns count deleted."""
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute(
-          "DELETE FROM logs WHERE timestamp < NOW() - make_interval(days => %s)",
-          (before_days,),
-        )
+        rows = [dict(r) for r in cur.fetchall()]
+        if not rows:
+          return 0
+        archived_ids = sorted(set(write_batch(rows) or ()))
+        if not archived_ids:
+          return 0
+        cur.execute("DELETE FROM logs WHERE id = ANY(%s)", (archived_ids,))
         return cur.rowcount
 
   def requeue_job(self, job_id):

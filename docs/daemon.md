@@ -1396,7 +1396,7 @@ Configure archival in `sma-ng.yml`:
 
 ```yaml
 daemon:
-  # Directory for archived cluster log files (gzipped JSONL, one per node per day).
+  # Directory for archived cluster log files (gzipped JSONL, per node and day).
   # Set to null to disable log archival.
   log-archive-dir: /mnt/logs/sma-archive
 
@@ -1414,27 +1414,29 @@ daemon:
 ```text
 log_archive_dir/
   <node_id>/
-    2025-01-14.jsonl.gz   # one file per node per day
-    2025-01-15.jsonl.gz
+    2025-01-14.20250121T090012Z-3f9c1a2b.jsonl.gz   # <log day>.<run time>-<random>
+    2025-01-14.20250121T100015Z-81d0e7c4.jsonl.gz   # a later run, same log day
+    2025-01-15.20250122T090010Z-5a2e44f0.jsonl.gz
   <other-node-id>/
-    2025-01-14.jsonl.gz
+    2025-01-14.20250121T090013Z-c07b9e11.jsonl.gz
 ```
 
-Each `.jsonl.gz` file contains newline-delimited JSON records with fields `node_id`, `level`,
-`logger`, `message`, and `timestamp`.
+The cutoff rolls forward every hour, so one log day reaches the archive over several runs. Each run writes new
+files and never replaces an earlier one; read every file whose name starts with the day to get all its records.
+Each `.jsonl.gz` file contains newline-delimited JSON records with fields `id`, `node_id`, `level`, `logger`,
+`message`, and `timestamp`.
 
 **Archival guarantees:**
 
-- Files are written atomically (`.tmp` + `os.replace`). A partial write never replaces an
-  existing archive.
-- DB rows are only deleted after all files for the same archival batch have been successfully
-  written. If any write fails, the DB rows are kept and the next run retries.
-- Pruning old archive files (`log-delete-after-days`) runs independently and only after
-  archival succeeds for the current batch.
+- Files are written atomically (a uniquely named temporary file, then `os.replace`). A partial write never
+  leaves a truncated archive.
+- A DB row is deleted only after the file holding it has been written, and only that exact row (by id). If a
+  file fails to write, its rows stay in the DB and the next run retries them.
+- Rows that pass the cutoff while a run is writing are left for the next run, never deleted unarchived.
+- Pruning old archive files (`log-delete-after-days`) runs independently of archival.
 
-Archival runs on the first heartbeat after startup and then at most once an hour on every node. Because
-the DB deletion is idempotent
-(`DELETE WHERE timestamp < cutoff`), concurrent archival across nodes produces no data loss.
+Archival runs on the first heartbeat after startup and then at most once an hour on every node. Each run locks the
+rows it archives (`FOR UPDATE SKIP LOCKED`), so nodes archiving at the same time never write the same row twice.
 
 ### Cluster Configuration Reference
 
@@ -1461,7 +1463,7 @@ daemon:
   # Days after which offline nodes are hard-deleted from the registry.
   # Set to 0 to disable automatic node expiry.
   node-expiry-days: 7
-  # Directory for archived cluster log files (gzipped JSONL, one per node per day).
+  # Directory for archived cluster log files (gzipped JSONL, per node and day).
   # Leave empty to disable log archival.
   log-archive-dir: ''
   # Move cluster logs older than this many days from DB to log-archive-dir.

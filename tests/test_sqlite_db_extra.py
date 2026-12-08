@@ -315,8 +315,7 @@ class TestSQLiteHelpers:
     assert db.set_cluster_config({"x": 1}) is None
     assert db.expire_offline_nodes(7) == []
     assert db.cleanup_orphaned_commands(["n"]) == 0
-    assert db.get_logs_for_archival(7) == []
-    assert db.delete_logs_before(7) == 0
+    assert db.archive_logs(7, lambda rows: [r["id"] for r in rows]) == 0
     assert db.list_audit_runs() == []
     assert db.get_audit_run(1) is None
     assert db.get_findings() == []

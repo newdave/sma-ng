@@ -3612,16 +3612,38 @@ class TestPGExtendedMocked:
     params = cur.execute.call_args[0][1]
     assert params == ["n1", "ERROR", 10, 5]
 
-  def test_get_logs_for_archival(self):
+  def test_archive_logs_locks_rows_and_deletes_only_written_ids(self):
+    db, _, _, cur = _make_db_with_mock_pool()
+    cur.fetchall.return_value = [{"id": 1, "node_id": "n1"}, {"id": 2, "node_id": "n1"}, {"id": 3, "node_id": "n2"}]
+    cur.rowcount = 2
+    seen = []
+
+    def write_batch(rows):
+      seen.extend(r["id"] for r in rows)
+      return [3, 1]  # row 2's group failed to write
+
+    assert db.archive_logs(30, write_batch) == 2
+    assert seen == [1, 2, 3]
+    select_sql, select_params = cur.execute.call_args_list[0][0]
+    assert "FOR UPDATE SKIP LOCKED" in select_sql
+    assert select_params == (30,)
+    delete_sql, delete_params = cur.execute.call_args_list[1][0]
+    # Deletes by id, never by a recomputed timestamp cutoff.
+    assert delete_sql == "DELETE FROM logs WHERE id = ANY(%s)"
+    assert delete_params == ([1, 3],)
+
+  def test_archive_logs_skips_delete_when_nothing_written(self):
     db, _, _, cur = _make_db_with_mock_pool()
     cur.fetchall.return_value = [{"id": 1, "node_id": "n1"}]
-    out = db.get_logs_for_archival(30)
-    assert len(out) == 1
+    assert db.archive_logs(30, lambda rows: []) == 0
+    assert cur.execute.call_count == 1
 
-  def test_delete_logs_before_returns_rowcount(self):
+  def test_archive_logs_no_rows_never_calls_writer(self):
     db, _, _, cur = _make_db_with_mock_pool()
-    cur.rowcount = 99
-    assert db.delete_logs_before(30) == 99
+    cur.fetchall.return_value = []
+    writer = MagicMock()
+    assert db.archive_logs(30, writer) == 0
+    writer.assert_not_called()
 
   # ------------------------------------------------------------------
   # cluster_config
