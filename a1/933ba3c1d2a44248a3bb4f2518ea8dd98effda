@@ -1,0 +1,24 @@
+.github/workflows/renovate-lock.yml
+  s_f1f6fc3326658c::t_fd95291c41c80a 1-52,54-67
+  s_f1f6fc3326658c::t_d3d5d3c6c657b1 53
+docs/deployment.md
+  s_f1f6fc3326658c::t_9f86834e2f75c0 495-503
+renovate.json
+  s_f1f6fc3326658c::t_c0f85bec963a82 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a1933ba3c1d2a44248a3bb4f2518ea8dd98effda",
+  "prompts": {},
+  "sessions": {
+    "s_f1f6fc3326658c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a649448-44f6-42c4-b247-aacdc4ab0459",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
