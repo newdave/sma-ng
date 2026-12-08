@@ -8,7 +8,7 @@ import time
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 import requests
@@ -49,7 +49,7 @@ from resources.daemon.queueing import (
 )
 from resources.log import LOG_BACKUP_COUNT
 
-__all__ = ["WebhookHandler", "_inline"]
+__all__ = ["AuthSettings", "WebhookHandler", "_inline"]
 from resources.daemon import job_kinds
 from resources.daemon.db import JOB_OUTPUT_COLUMNS
 from resources.daemon.routes import dispatch_get, dispatch_post, dispatch_post_job_action
@@ -118,6 +118,15 @@ def _json_default(value):
       return value.isoformat(timespec="seconds")
     return value.astimezone(_LOCAL_TIMEZONE).isoformat(timespec="seconds")
   raise TypeError("Object of type %s is not JSON serializable" % type(value).__name__)
+
+
+class AuthSettings(NamedTuple):
+  """Authentication settings, swapped as one object on reload so a request never sees a mix of old and new."""
+
+  api_key: str | None
+  basic_auth: tuple | None
+  trusted_networks: list
+  allowed_hosts: list
 
 
 class _BadRequest(Exception):
@@ -352,6 +361,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
   # authenticated APIs (/dashboard/metrics reads /api/metrics).
   PUBLIC_ENDPOINTS = ["/", "/dashboard", "/dashboard/metrics", "/admin", "/health", "/status", "/docs", "/favicon.png"]
 
+  # Socket timeout (seconds) for each read or write on the connection. A client that sends nothing for this
+  # long (idle, a stalled header or a stalled body) is dropped; a slow client that keeps sending is not.
+  timeout = 30
+
   def log_message(self, format, *args):
     self.server.logger.debug("%s - %s" % (self.address_string(), format % args))
 
@@ -381,12 +394,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
     Returns True if authenticated or no API key is configured.
     Returns False and sends 401 response if authentication fails.
     """
-    api_key = self.server.api_key
-    basic_auth = self.server.basic_auth  # (username, password) tuple or None
+    auth = self._auth()
+    api_key = auth.api_key
+    basic_auth = auth.basic_auth  # (username, password) tuple or None
 
     if not api_key and not basic_auth:
-      # No authentication configured, allow all requests
-      return True
+      # No authentication configured: allow the request unless a browser was
+      # steered here by another site (cross-site POST or DNS rebinding).
+      return self._keyless_request_allowed()
 
     # Check X-API-Key header
     request_key = self.headers.get("X-API-Key")
@@ -394,14 +409,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if self._client_is_trusted() and not request_key and not self.headers.get("Authorization"):
       # Trusted by network only: a browser on that network could be driven by a
       # hostile page, so state-changing requests must come from this origin.
-      if self.command in ("GET", "HEAD", "OPTIONS") or self._origin_matches_host():
-        return True
-      self.server.logger.warning("Cross-origin %s from trusted client %s rejected (Origin %s)" % (self.command, self.address_string(), self.headers.get("Origin")))
-      self.send_response(403)
-      self.send_header("Content-Type", "application/json")
-      self.end_headers()
-      self.wfile.write(json.dumps({"error": "Forbidden", "message": "Cross-origin request rejected; send the API key instead"}).encode("utf-8"))
-      return False
+      return self._keyless_request_allowed()
 
     # Also check Authorization header (Bearer token or Basic auth)
     if not request_key:
@@ -435,13 +443,29 @@ class WebhookHandler(BaseHTTPRequestHandler):
     self.wfile.write(json.dumps({"error": "Unauthorized", "message": "Valid API key required"}).encode("utf-8"))
     return False
 
+  def _auth(self):
+    """Return this request's AuthSettings, read once from the server so a concurrent reload cannot mix them."""
+    snapshot = self.__dict__.get("_auth_snapshot")
+    if snapshot is None:
+      snapshot = getattr(self.server, "auth", None)
+      if not isinstance(snapshot, AuthSettings):
+        # Servers built without a snapshot (tests, embedders): read the individual attributes.
+        snapshot = AuthSettings(
+          getattr(self.server, "api_key", None),
+          getattr(self.server, "basic_auth", None),
+          getattr(self.server, "trusted_networks", None),
+          getattr(self.server, "allowed_hosts", None),
+        )
+      self._auth_snapshot = snapshot
+    return snapshot
+
   def _client_is_trusted(self):
     """Return True when the client address lies inside ``daemon.trusted-networks``.
 
     Uses the TCP peer address only; forwarded-for headers are never consulted, so a
     reverse proxy inside a trusted network makes every client it forwards trusted.
     """
-    networks = [n for n in (getattr(self.server, "trusted_networks", None) or []) if isinstance(n, (ipaddress.IPv4Network, ipaddress.IPv6Network))]
+    networks = [n for n in (self._auth().trusted_networks or []) if isinstance(n, (ipaddress.IPv4Network, ipaddress.IPv6Network))]
     if not networks:
       return False
     try:
@@ -455,23 +479,96 @@ class WebhookHandler(BaseHTTPRequestHandler):
       candidates.append(mapped)
     return any(c.version == n.version and c in n for c in candidates for n in networks)
 
+  def _send_forbidden(self, message):
+    self.send_response(403)
+    self.send_header("Content-Type", "application/json")
+    self.end_headers()
+    self.wfile.write(json.dumps({"error": "Forbidden", "message": message}).encode("utf-8"))
+
+  def _keyless_request_allowed(self):
+    """Gate a request that carries no credentials but needs none (auth off or trusted network).
+
+    Rejects with 403 a ``Host`` outside ``daemon.allowed-hosts`` (when that list is set) and a
+    state-changing request that a browser sent on behalf of another site. Non-browser clients
+    (curl, ``sma``, Sonarr/Radarr, triggers) send no ``Origin`` and pass.
+    """
+    auth = self._auth()
+    hint = "" if not (auth.api_key or auth.basic_auth) else "; send the API key instead"
+    if not self._host_allowed():
+      self.server.logger.warning("%s from %s rejected: Host header not in daemon.allowed-hosts" % (self.command, self.address_string()))
+      self._send_forbidden("Host not allowed%s" % hint)
+      return False
+    if self.command in ("GET", "HEAD", "OPTIONS") or self._same_origin_request():
+      return True
+    self.server.logger.warning("Cross-origin %s from %s rejected" % (self.command, self.address_string()))
+    self._send_forbidden("Cross-origin request rejected%s" % hint)
+    return False
+
+  def _same_origin_request(self):
+    """Return True unless a browser marked the request as coming from another site.
+
+    ``Sec-Fetch-Site`` is set by the browser and cannot be forged by page script, so ``same-origin`` (or ``none``,
+    typed by the user) is trusted even behind a proxy that rewrites ``Host``. Without it, ``Origin`` must name the
+    ``Host``.
+    """
+    site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site in ("same-origin", "none"):
+      return True
+    if site == "cross-site":
+      return False
+    return self._origin_matches_host()
+
+  def _host_allowed(self):
+    """Return True when ``daemon.allowed-hosts`` is empty, or the ``Host`` header names an allowed host.
+
+    IP literals and ``localhost`` are always allowed: DNS rebinding needs a host name the attacker controls. A request
+    without ``Host`` (HTTP/1.0 clients) is allowed.
+    """
+    allowed = self._auth().allowed_hosts
+    if not isinstance(allowed, (list, tuple)) or not allowed:
+      return True
+    host = (self.headers.get("Host") or "").strip().lower()
+    if not host:
+      return True
+    if host.startswith("["):
+      name = host[1 : host.find("]")] if "]" in host else host[1:]
+    elif host.count(":") == 1:
+      name = host.rsplit(":", 1)[0]
+    else:
+      name = host
+    name = name.rstrip(".")
+    try:
+      ipaddress.ip_address(name.split("%", 1)[0])
+      return True
+    except ValueError:
+      pass
+    return name == "localhost" or name in allowed
+
   def _origin_matches_host(self):
-    """Return True when the request has no ``Origin`` header (non-browser client) or it names this daemon's ``Host``."""
+    """Return True when the request has no ``Origin`` header (non-browser client) or it names this daemon's ``Host``.
+
+    ``X-Forwarded-Host`` also counts: a reverse proxy that rewrites ``Host`` sets it, and a cross-site page cannot,
+    because it is not a CORS-safelisted header and the daemon answers no CORS preflight.
+    """
     origin = self.headers.get("Origin")
     if not origin:
       return True
-    host = (self.headers.get("Host") or "").strip().lower()
     try:
       netloc = urlsplit(origin.strip()).netloc.lower()
     except ValueError:
       return False
-    return bool(host) and netloc == host
+    if not netloc:
+      return False
+    hosts = {(self.headers.get("Host") or "").strip().lower()}
+    hosts.update(h.strip().lower() for h in (self.headers.get("X-Forwarded-Host") or "").split(","))
+    return netloc in hosts
 
   def _is_authenticated(self):
     """Return True if the request carries valid credentials (or none are required). Sends no response."""
-    if not self.server.api_key and not self.server.basic_auth:
-      return True
-    if self._client_is_trusted():
+    auth = self._auth()
+    if not auth.api_key and not auth.basic_auth:
+      return self._host_allowed()
+    if self._client_is_trusted() and self._host_allowed():
       return True
     if not self.headers.get("X-API-Key") and not self.headers.get("Authorization"):
       return False  # keyless probe (Docker HEALTHCHECK): minimal view, no Unauthorized warning
@@ -509,6 +606,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if minimum is not None and value < minimum:
       raise _BadRequest(400, "Invalid '%s' parameter: must be >= %d" % (name, minimum))
     return value
+
+  def _read_body_text(self):
+    """Read the request body as stripped UTF-8 text; raise _BadRequest(400) when it is not valid UTF-8."""
+    raw = self.rfile.read(self._content_length())
+    try:
+      return raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+      raise _BadRequest(400, "Request body is not valid UTF-8")
 
   def _guarded(self, func):
     try:
@@ -1203,6 +1308,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
     self.send_json_response(200, {"deleted": deleted})
 
   def _post_admin_delete_all_jobs(self):
+    # Cancel running jobs first, as bulk delete does, so their conversions stop
+    # now instead of running on until the watchdog notices the missing row.
+    for job in self.server.job_db.get_running_jobs() or []:
+      try:
+        self.server.cancel_job(job["id"])
+      except Exception as e:
+        self.server.logger.error("Delete all jobs: failed to cancel running job %s before delete: %s" % (job.get("id"), type(e).__name__))
     deleted = self.server.job_db.delete_all_jobs()
     self.send_json_response(200, {"deleted": deleted})
 
@@ -1226,9 +1338,15 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if content_length:
         try:
           body = json.loads(self.rfile.read(content_length))
-          note = body.get("note")
         except (json.JSONDecodeError, ValueError):
           self.send_json_response(400, {"error": "Invalid JSON body"})
+          return
+        if not isinstance(body, dict):
+          self.send_json_response(400, {"error": "Body must be a JSON object"})
+          return
+        note = body.get("note")
+        if note is not None and not isinstance(note, str):
+          self.send_json_response(400, {"error": "'note' must be a string"})
           return
 
       updated = self.server.job_db.set_node_approval(
@@ -1382,6 +1500,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
       body = json.loads(self.rfile.read(content_length) if content_length else b"{}")
     except (json.JSONDecodeError, ValueError):
       self.send_json_response(400, {"error": "Invalid JSON body"})
+      return
+    if not isinstance(body, dict):
+      self.send_json_response(400, {"error": "Body must be a JSON object"})
       return
     if "priority" not in body:
       self.send_json_response(400, {"error": "Missing 'priority' field"})
@@ -1668,8 +1789,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     Returns (None, [], None, 0) with an error response already sent on failure.
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     path, extra_args, config_override, max_retries = parse_generic_webhook_body(body, self.headers.get("Content-Type", ""), self.send_json_response)
     if path is not None and config_override and not self._is_known_config(config_override):
       self.server.logger.warning("Rejected webhook config override: not a configured daemon config")
@@ -1893,8 +2013,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       "episodeFile": { "path": "/mnt/unionfs/Media/TV/Show/S03E10.mkv" }
     }
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     return parse_sonarr_body(body, self.send_json_response, forward_event=lambda data: self._forward_arr_event("sonarr", data))
 
   def _parse_radarr_body(self):
@@ -1912,8 +2031,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       "movieFile": { "path": "/mnt/unionfs/Media/Movies/The Matrix.mkv" }
     }
     """
-    content_length = self._content_length()
-    body = self.rfile.read(content_length).decode("utf-8").strip()
+    body = self._read_body_text()
     return parse_radarr_body(body, self.send_json_response, forward_event=lambda data: self._forward_arr_event("radarr", data))
 
   def _autoscan_targets_for_paths(self, paths):
@@ -1998,11 +2116,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if profile_override:
         extra_args = self._merge_profile_arg(extra_args, profile_override)
       self._dispatch_path(path, extra_args, request_source="sonarr")
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling Sonarr webhook: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling Sonarr webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})
 
   def _handle_radarr_webhook(self):
     try:
@@ -2014,11 +2132,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if profile_override:
         extra_args = self._merge_profile_arg(extra_args, profile_override)
       self._dispatch_path(path, extra_args, request_source="radarr")
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling Radarr webhook: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling Radarr webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})
 
   def _post_jobs(self):
     """Queue a job of any kind: POST /jobs {"kind", "path", "args", "profile", "priority"}.
@@ -2032,7 +2150,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
     """
     try:
       self._queue_jobs_request()
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
       self.server.logger.error("Job submit failed: %s", type(e).__name__)
@@ -2040,7 +2158,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
   def _queue_jobs_request(self):
     """Body of POST /jobs; see ``_post_jobs``."""
-    body = self.rfile.read(self._content_length()).decode("utf-8").strip()
+    body = self._read_body_text()
     req = parse_jobs_body(body, self.send_json_response)
     if req is None:
       return
@@ -2053,6 +2171,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if bad:
       self.send_json_response(400, {"error": "Argument %s is set by the daemon and cannot be passed" % bad})
       return
+    if req["profile"]:
+      # Same rule as ConfigLoader.apply_profile, which the job would fail on later.
+      # None (no config loaded yet) leaves the check to the job.
+      known = self.server.path_config_manager.known_profiles()
+      if isinstance(known, (set, frozenset, list, tuple)) and req["profile"] not in known:
+        self.send_json_response(400, {"error": "Unknown profile: not defined under profiles: in sma-ng.yml", "profiles": sorted(known)})
+        return
     override = (self.headers.get("X-SMA-Request-Source") or "").strip().lower()
     request_source = override if override in metrics_prom.REQUEST_SOURCES else "cli"
     args = list(req["args"])
@@ -2127,8 +2252,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
       override = override.strip().lower()
       request_source = override if override in metrics_prom.REQUEST_SOURCES else "webhook"
       self._dispatch_path(path, extra_args, config_override, max_retries, request_source=request_source)
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling request: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})

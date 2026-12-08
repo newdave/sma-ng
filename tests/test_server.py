@@ -650,6 +650,26 @@ class TestDaemonServerReloadConfig:
       server.reload_config()
     assert server.trusted_networks == [ipaddress.ip_network("10.30.0.0/16")]
 
+  def test_reload_applies_allowed_hosts(self, tmp_path):
+    server, pcm, _ = self._make_reloadable_server(tmp_path)
+    pcm.allowed_hosts = ["sma.example.lan"]
+    with patch("resources.daemon.server.ScannerThread"), patch("resources.daemon.server.RecycleBinCleanerThread"):
+      server.reload_config()
+    assert server.allowed_hosts == ["sma.example.lan"]
+
+  def test_reload_swaps_auth_snapshot_as_one_object(self, tmp_path):
+    from resources.daemon.handler import AuthSettings
+
+    server, pcm, _ = self._make_reloadable_server(tmp_path)
+    before = server.auth
+    pcm.api_key = "new-key"
+    pcm.trusted_networks = []
+    pcm.allowed_hosts = ["sma-ng"]
+    with patch("resources.daemon.server.ScannerThread"), patch("resources.daemon.server.RecycleBinCleanerThread"), patch.dict("os.environ", {}, clear=True):
+      server.reload_config()
+    assert isinstance(server.auth, AuthSettings) and server.auth is not before
+    assert server.auth == AuthSettings("new-key", None, [], ["sma-ng"])
+
   def test_reload_ignores_env_api_key_when_no_cli_key(self, tmp_path):
     server, pcm, _ = self._make_reloadable_server(tmp_path)
     server._cli_api_key = None
@@ -689,7 +709,7 @@ class TestDaemonServerReloadConfig:
 
 
 class TestDaemonServerConcurrency:
-  def _make_live_server(self):
+  def _make_live_server(self, handler_class=_BlockingHealthHandler):
     job_db = MagicMock()
     job_db.pending_count.return_value = 0
     job_db.is_distributed = False
@@ -712,7 +732,7 @@ class TestDaemonServerConcurrency:
 
       server = DaemonServer(
         server_address=("127.0.0.1", 0),
-        handler_class=_BlockingHealthHandler,
+        handler_class=handler_class,
         job_db=job_db,
         path_config_manager=pcm,
         config_log_manager=MagicMock(),
@@ -753,6 +773,164 @@ class TestDaemonServerConcurrency:
       server.shutdown()
       server.server_close()
       thread.join(timeout=2)
+
+
+class TestHttpTimeoutsAndConnectionCap:
+  """SMANG-90: stalled clients are dropped, slow-but-progressing ones are not, and connections are capped."""
+
+  @pytest.fixture
+  def live(self, monkeypatch):
+    from resources.daemon.handler import WebhookHandler
+
+    monkeypatch.setattr(WebhookHandler, "timeout", 0.5)
+    try:
+      server, thread = TestDaemonServerConcurrency()._make_live_server(WebhookHandler)
+    except PermissionError as exc:
+      pytest.skip("socket bind not permitted in this environment: %s" % exc)
+    yield server
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+  @staticmethod
+  def _connect(server):
+    import socket
+
+    sock = socket.create_connection(server.server_address[:2], timeout=5)
+    return sock
+
+  @staticmethod
+  def _read_all(sock):
+    chunks = []
+    while True:
+      data = sock.recv(65536)
+      if not data:
+        return b"".join(chunks)
+      chunks.append(data)
+
+  def test_stalled_body_is_dropped_after_timeout(self, live):
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"POST /webhook/generic HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\n\r\npartial")
+      started = time.monotonic()
+      data = self._read_all(sock)
+      elapsed = time.monotonic() - started
+    finally:
+      sock.close()
+    assert data == b""  # closed without a response
+    assert elapsed < 3
+    live.logger.exception.assert_not_called()
+
+  def test_stalled_headers_are_dropped_after_timeout(self, live):
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"GET /health HTTP/1.0\r\nHost: x")
+      started = time.monotonic()
+      self._read_all(sock)
+      assert time.monotonic() - started < 3
+    finally:
+      sock.close()
+
+  def test_slow_but_progressing_client_is_not_cut_off(self, live):
+    body = b'{"kind": "convert"}'
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body))
+      # Total send time (about 1.2 s) exceeds the 0.5 s timeout; each gap stays below it.
+      for i in range(0, len(body), 3):
+        time.sleep(0.2)
+        sock.sendall(body[i : i + 3])
+      data = self._read_all(sock)
+    finally:
+      sock.close()
+    assert data.startswith(b"HTTP/1.0 400")
+    assert b"No path provided" in data
+
+  @staticmethod
+  def _set_cap(server, cap):
+    server.max_connections = cap
+    server._connection_slots = threading.BoundedSemaphore(cap)
+
+  def test_connections_beyond_cap_get_503_and_slots_recover(self, live, monkeypatch):
+    from resources.daemon.handler import WebhookHandler
+
+    monkeypatch.setattr(WebhookHandler, "timeout", 5)
+    self._set_cap(live, 2)
+    holders = [self._connect(live) for _ in range(2)]  # occupy both slots until closed
+    try:
+      time.sleep(0.1)
+      refused = []
+      for _ in range(3):
+        extra = self._connect(live)
+        try:
+          refused.append(self._read_all(extra))  # answered at accept time, before any request bytes
+        except ConnectionResetError:
+          refused.append(b"reset")
+        finally:
+          extra.close()
+    finally:
+      for sock in holders:
+        sock.close()
+    assert all(r.startswith(b"HTTP/1.0 503 Service Unavailable") or r == b"reset" for r in refused)
+    assert any(r.startswith(b"HTTP/1.0 503") for r in refused)
+    live.logger.warning.assert_called_with("HTTP connection limit (2) reached; refusing new connections with 503")
+    limit_logs = [c for c in live.logger.warning.call_args_list if "connection limit" in c.args[0]]
+    assert len(limit_logs) == 1, live.logger.warning.call_args_list  # rate-limited to once a minute
+
+    # Closing the holders frees their slots: requests are served again.
+    deadline = time.monotonic() + 3
+    while True:
+      sock = self._connect(live)
+      try:
+        sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Length: 0\r\n\r\n")
+        data = self._read_all(sock)
+      except ConnectionResetError:
+        data = b""
+      finally:
+        sock.close()
+      if data.startswith(b"HTTP/1.0 400") or time.monotonic() > deadline:
+        break
+      time.sleep(0.05)
+    assert data.startswith(b"HTTP/1.0 400")
+    assert live._connection_slots.acquire(blocking=False) and live._connection_slots.acquire(blocking=False)
+
+  def test_slot_is_released_after_request(self, live):
+    live._connection_slots = threading.BoundedSemaphore(1)
+    for _ in range(3):
+      sock = self._connect(live)
+      try:
+        sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Length: 0\r\n\r\n")
+        assert self._read_all(sock).startswith(b"HTTP/1.0 400")
+      finally:
+        sock.close()
+
+
+class TestProcessRequestCap:
+  def test_over_cap_request_is_refused_without_a_thread(self):
+    import socket
+
+    server = _make_server()
+    server.logger = MagicMock()
+    server._connection_slots = threading.BoundedSemaphore(1)
+    server._last_connection_limit_log = 0.0
+    server.max_connections = 1
+    server._connection_slots.acquire()
+    a, b = socket.socketpair()
+    try:
+      with patch("threading.Thread") as MockThread:
+        server.process_request(a, ("10.0.0.1", 1))
+      MockThread.assert_not_called()
+      assert b.recv(1024).startswith(b"HTTP/1.0 503 Service Unavailable")
+    finally:
+      b.close()
+
+  def test_slot_released_when_thread_start_fails(self):
+    server = _make_server()
+    server._connection_slots = threading.BoundedSemaphore(1)
+    with patch("socketserver.ThreadingMixIn.process_request", side_effect=RuntimeError("can't start new thread")):
+      with pytest.raises(RuntimeError):
+        server.process_request(MagicMock(), ("10.0.0.1", 1))
+    assert server._connection_slots.acquire(blocking=False) is True
 
 
 # ---------------------------------------------------------------------------
@@ -828,11 +1006,12 @@ class TestDaemonServerShutdown:
     server = self._make_shutdown_server()
     server.job_db.is_distributed = True
     server.node_id = "node-id-xyz"
-    server.job_db.mark_node_offline.side_effect = RuntimeError("db gone")
+    server.job_db.mark_node_offline.side_effect = RuntimeError("connection to dbuser@db.internal failed")
     with patch("http.server.HTTPServer.shutdown"):
       server.shutdown()
     warnings = [c.args[0] for c in server.logger.warning.call_args_list]
-    assert any("Could not mark this node offline" in w and "db gone" in w for w in warnings)
+    assert any("Could not mark this node offline" in w and w.endswith(": RuntimeError") for w in warnings)
+    assert all("dbuser" not in w and "db.internal" not in w for w in warnings)
     assert all("node-id-xyz" not in w for w in warnings)
 
   def test_drain_deadline_kills_in_flight_jobs(self):

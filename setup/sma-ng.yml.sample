@@ -12,6 +12,7 @@ daemon:
   username: ''
   password: ''
   trusted-networks: []
+  allowed-hosts: []
   job-timeout-seconds: 7200
   shutdown-grace-seconds: 100
   heartbeat-interval: 30

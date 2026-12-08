@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.80](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.79...sma-ng-v3.2.80) (2026-12-08)
+
+
+### Bug Fixes
+
+* **daemon:** harden the HTTP server (timeouts, connection cap, cross-site/rebinding, malformed bodies, leaks) ([#355](https://github.com/newdave/sma-ng/issues/355)) ([c479829](https://github.com/newdave/sma-ng/commit/c47982927757c0113ed7f073f90e4134e589c51e))
+
 ## [3.2.79](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.78...sma-ng-v3.2.79) (2026-12-08)
 
 

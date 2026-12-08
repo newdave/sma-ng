@@ -96,6 +96,8 @@ def _make_server(
   # default output extension). Individual tests override this when they need
   # the gate active.
   server.path_config_manager.should_skip_same_extension.return_value = False
+  # Profiles named in sma-ng.yml (POST /jobs rejects any other explicit profile).
+  server.path_config_manager.known_profiles.return_value = {"hq", "lq", "rq"}
 
   # server methods
   server.notify_workers.return_value = None
@@ -312,6 +314,132 @@ class TestTrustedNetworks:
 
   def test_foreign_origin_with_valid_key_still_allowed(self):
     h = self._handler("10.30.10.5", ["10.30.0.0/16"], method="POST", path="/jobs", headers={"Host": "h:1", "Origin": "https://evil.example", "X-API-Key": "secret"})
+    assert h.check_auth() is True
+
+
+class TestCrossSiteAndHostChecks:
+  """SMANG-91: keyless requests are refused for cross-site browsers and, with allowed-hosts, unknown Host names."""
+
+  @staticmethod
+  def _handler(method="POST", path="/admin/delete-all-jobs", headers=None, allowed_hosts=None, api_key=None, trusted=None, client_ip="10.30.10.5"):
+    import ipaddress
+
+    h = _make_handler(method=method, path=path, headers=headers or {}, api_key=api_key)
+    h.server.allowed_hosts = list(allowed_hosts or [])
+    h.server.trusted_networks = [ipaddress.ip_network(n) for n in (trusted or [])]
+    h.client_address = (client_ip, 51000)
+    return h
+
+  def test_auth_off_cross_origin_post_is_rejected(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "https://evil.example"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+    assert _get_response_body(h)["message"] == "Cross-origin request rejected"
+
+  def test_auth_off_sec_fetch_cross_site_is_rejected_without_origin(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Sec-Fetch-Site": "cross-site"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_auth_off_null_origin_post_is_rejected(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "null"})
+    assert h.check_auth() is False
+
+  def test_auth_off_post_without_origin_is_allowed(self):
+    """curl, sma, Sonarr/Radarr and the trigger scripts send no Origin."""
+    h = self._handler(headers={"Host": "sma-ng:8585"})
+    assert h.check_auth() is True
+    assert h._response_code is None
+
+  def test_auth_off_same_origin_post_is_allowed(self):
+    h = self._handler(headers={"Host": "10.30.10.40:8585", "Origin": "http://10.30.10.40:8585"})
+    assert h.check_auth() is True
+
+  def test_auth_off_sec_fetch_same_origin_behind_host_rewriting_proxy_is_allowed(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "https://sma.example.lan", "Sec-Fetch-Site": "same-origin"})
+    assert h.check_auth() is True
+
+  def test_auth_off_cross_origin_get_is_allowed(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "10.30.10.40:8585", "Origin": "https://evil.example"})
+    assert h.check_auth() is True
+
+  def test_trusted_sec_fetch_cross_site_is_rejected(self):
+    h = self._handler(api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "10.30.10.40:8585", "Sec-Fetch-Site": "cross-site"})
+    assert h.check_auth() is False
+    assert _get_response_body(h)["message"] == "Cross-origin request rejected; send the API key instead"
+
+  def test_unknown_host_is_rejected_when_allow_list_set(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "rebind.evil.example:8585"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+    assert _get_response_body(h)["message"] == "Host not allowed"
+
+  def test_unknown_host_is_rejected_for_trusted_client(self):
+    h = self._handler(method="GET", path="/jobs", api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "rebind.evil.example"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_unknown_host_gets_minimal_status_for_trusted_client(self):
+    h = self._handler(method="GET", path="/status", api_key="secret", trusted=["10.30.0.0/16"], headers={"Host": "rebind.evil.example"}, allowed_hosts=["sma.example.lan"])
+    assert h._is_authenticated() is False
+
+  def test_unknown_host_with_valid_key_is_allowed(self):
+    h = self._handler(method="GET", path="/jobs", api_key="secret", headers={"Host": "rebind.evil.example", "X-API-Key": "secret"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is True
+
+  @pytest.mark.parametrize(
+    "host",
+    ["sma.example.lan", "SMA.example.lan:8585", "sma.example.lan.", "10.30.10.40:8585", "[::1]:8585", "localhost:8585", "127.0.0.1", ""],
+  )
+  def test_allowed_hosts_accept_listed_names_ip_literals_and_localhost(self, host):
+    headers = {"Host": host} if host else {}
+    h = self._handler(method="GET", path="/jobs", headers=headers, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is True
+
+  def test_auth_off_plain_http_proxy_post_matches_forwarded_host(self):
+    """nginx default: Host rewritten to the upstream, no Sec-Fetch-* over plain HTTP, X-Forwarded-Host set."""
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "http://sma.example.lan", "X-Forwarded-Host": "sma.example.lan"})
+    assert h.check_auth() is True
+
+  def test_auth_off_proxy_without_forwarded_host_is_rejected(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "http://sma.example.lan"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_auth_off_cross_site_origin_behind_proxy_is_rejected(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "https://evil.example", "X-Forwarded-Host": "sma.example.lan"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_service_name_listed_in_allow_list_passes(self):
+    h = self._handler(path="/webhook/sonarr", headers={"Host": "sma-ng:8585"}, allowed_hosts=["sma-ng"])
+    assert h.check_auth() is True
+
+  def test_service_name_not_listed_is_rejected(self):
+    h = self._handler(path="/webhook/sonarr", headers={"Host": "sma-ng:8585"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_server_auth_snapshot_wins_over_individual_attributes(self):
+    from resources.daemon.handler import AuthSettings
+
+    h = self._handler(method="GET", path="/jobs", headers={})
+    h.server.api_key = None
+    h.server.auth = AuthSettings("secret", None, [], [])
+    assert h.check_auth() is False
+    assert h._response_code == 401
+
+  def test_snapshot_is_read_once_per_request(self):
+    from resources.daemon.handler import AuthSettings
+
+    h = self._handler(method="GET", path="/jobs", headers={"X-API-Key": "old"})
+    h.server.auth = AuthSettings("old", None, [], [])
+    assert h.check_auth() is True
+    h.server.auth = AuthSettings("new", None, [], [])  # a reload mid-request
+    assert h.check_auth() is True
+
+  def test_empty_allow_list_checks_no_host(self):
+    h = self._handler(method="GET", path="/jobs", headers={"Host": "anything.example"})
     assert h.check_auth() is True
 
 
@@ -1226,6 +1354,31 @@ class TestParseWebhookBody:
     path, args, config, retries = h._parse_webhook_body()
     assert retries == 3
 
+  @pytest.mark.parametrize("requested,expected", [(-5, 0), (10, 10), (11, 10), (10**9, 10)])
+  def test_max_retries_is_clamped(self, requested, expected):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": requested}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[3] == expected
+
+  @pytest.mark.parametrize("bad", ["abc", "2.5", "+-5", "²", 2.5, True, [1], {"n": 1}, None])
+  def test_non_integer_max_retries_returns_400(self, bad):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": bad}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[0] is None
+    assert h._response_code == 400
+    assert _get_response_body(h) == {"error": "max_retries must be an integer"}
+
+  def test_huge_float_max_retries_is_400_not_500(self):
+    data = b'{"path": "/mnt/movie.mkv", "max_retries": 1e400}'
+    h = _make_handler(method="POST", path="/webhook/generic", body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    h.do_POST()
+    assert h._response_code == 400
+
+  def test_numeric_string_max_retries_is_accepted(self):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": " 3 "}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[3] == 3
+
   def test_json_string_body(self):
     data = json.dumps("/mnt/movie.mkv").encode()
     h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
@@ -2038,6 +2191,24 @@ class TestPostAdminEndpoints:
     body = _get_response_body(h)
     assert body["deleted"] == 50
 
+  def test_delete_all_jobs_cancels_running_jobs_before_deleting(self):
+    h = _make_handler(method="POST")
+    calls = []
+    h.server.job_db.get_running_jobs.return_value = [{"id": 7}, {"id": 9}]
+    h.server.cancel_job.side_effect = lambda jid: calls.append(("cancel", jid)) or True
+    h.server.job_db.delete_all_jobs.side_effect = lambda: calls.append(("delete",)) or 2
+    h._post_admin_delete_all_jobs()
+    assert calls == [("cancel", 7), ("cancel", 9), ("delete",)]
+    assert _get_response_body(h)["deleted"] == 2
+
+  def test_delete_all_jobs_still_deletes_when_a_cancel_fails(self):
+    h = _make_handler(method="POST")
+    h.server.job_db.get_running_jobs.return_value = [{"id": 7}]
+    h.server.cancel_job.side_effect = OSError("/secret/path gone")
+    h._post_admin_delete_all_jobs()
+    h.server.job_db.delete_all_jobs.assert_called_once()
+    h.server.logger.error.assert_called_once_with("Delete all jobs: failed to cancel running job 7 before delete: OSError")
+
 
 # ---------------------------------------------------------------------------
 # TestPostJobsRequeueBulk
@@ -2214,6 +2385,95 @@ class TestDoPostRouting:
     h = _make_handler(method="POST", path="/admin/delete-failed")
     h.do_POST()
     assert h._response_code == 200
+
+
+_JSON_BODY_ENDPOINTS = [
+  "/scan/filter",
+  "/scan/record",
+  "/admin/nodes/node-a/approve",
+  "/jobs/1/priority",
+  "/stats/archive",
+  "/jobs/bulk",
+  "/library/audit",
+  "/webhook/generic",
+  "/convert",
+  "/webhook/sonarr",
+  "/webhook/radarr",
+  "/jobs",
+]
+
+
+class TestMalformedBodies:
+  """SMANG-119: a body that is not a JSON object, or not UTF-8, is a 400 on every endpoint that reads one."""
+
+  @pytest.mark.parametrize("path", _JSON_BODY_ENDPOINTS)
+  @pytest.mark.parametrize("body", [b"[1, 2]", b"5", b'{"path": "\xff\xfe"}', b"\xff\xfe"], ids=["list", "number", "bad-utf8-json", "bad-utf8"])
+  def test_malformed_body_returns_400(self, path, body):
+    h = _make_handler(method="POST", path=path, body=body, headers={"Content-Type": "application/json", "Content-Length": str(len(body))}, is_distributed=True)
+    h.do_POST()
+    assert h._response_code == 400, _get_response_bytes(h)
+    assert "error" in _get_response_body(h)
+
+  @pytest.mark.parametrize("path", ["/webhook/sonarr", "/webhook/radarr"])
+  @pytest.mark.parametrize(
+    "payload",
+    [
+      {"eventType": "Download", "episodeFile": [], "movieFile": [], "series": [], "movie": []},
+      {"eventType": "Download", "episodeFile": {"path": 5}, "movieFile": {"path": 5}},
+    ],
+  )
+  def test_malformed_nested_arr_payload_returns_400(self, path, payload):
+    body = json.dumps(payload).encode()
+    h = _make_handler(method="POST", path=path, body=body, headers={"Content-Type": "application/json", "Content-Length": str(len(body))})
+    h.do_POST()
+    assert h._response_code == 400
+
+  def test_sonarr_non_list_tags_and_episodes_are_ignored(self, tmp_path):
+    media = tmp_path / "show.mkv"
+    media.write_bytes(b"x")
+    payload = {"eventType": "Download", "episodeFile": {"path": str(media)}, "series": {"tvdbId": 1, "tags": 7}, "episodes": {"a": 1}}
+    from resources.daemon.webhook_parsing import parse_sonarr_body
+
+    path, args, profile, tag_ids = parse_sonarr_body(json.dumps(payload), MagicMock())
+    assert path == str(media)
+    assert args == ["--tv", "-tvdb", "1"]
+    assert tag_ids == []
+
+  def test_node_note_must_be_a_string(self):
+    body = b'{"note": 5}'
+    h = _make_handler(method="POST", path="/admin/nodes/node-a/approve", body=body, headers={"Content-Length": str(len(body))})
+    h.do_POST()
+    assert h._response_code == 400
+
+
+class TestHandleErrorLogging:
+  """SMANG-119: an unhandled handler exception is logged as one line, never a traceback on stderr."""
+
+  @staticmethod
+  def _server():
+    from resources.daemon.server import DaemonServer
+
+    server = object.__new__(DaemonServer)
+    server.logger = MagicMock()
+    return server
+
+  def test_logs_class_name_only_and_writes_nothing_to_stderr(self, capsys):
+    server = self._server()
+    try:
+      raise AttributeError("'list' object has no attribute 'get' /secret/path")
+    except AttributeError:
+      server.handle_error(MagicMock(), ("10.0.0.9", 5000))
+    server.logger.error.assert_called_once_with("HTTP request from 10.0.0.9 failed: AttributeError")
+    assert capsys.readouterr().err == ""
+
+  def test_dropped_connection_is_debug_only(self):
+    server = self._server()
+    try:
+      raise BrokenPipeError("pipe")
+    except BrokenPipeError:
+      server.handle_error(MagicMock(), ("10.0.0.9", 5000))
+    server.logger.error.assert_not_called()
+    server.logger.debug.assert_called_once_with("HTTP connection from 10.0.0.9 ended early: BrokenPipeError")
 
 
 # ---------------------------------------------------------------------------
@@ -2470,6 +2730,9 @@ class TestHandleWebhook:
     h._handle_webhook()
     assert h._response_code == 500
     h.server.job_db.add_job.assert_not_called()
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
 
 class TestHandleSonarrWebhook:
@@ -2490,10 +2753,13 @@ class TestHandleSonarrWebhook:
       body=body,
       headers={"Content-Length": str(len(body)), "Content-Type": "application/json"},
     )
-    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom")
+    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom /secret/db-host")
     with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=False):
       h._handle_sonarr_webhook()
     assert h._response_code == 500
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling Sonarr webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
   def test_applies_profile_override_from_arr_tag_lookup(self, tmp_path):
     media = tmp_path / "ep.mkv"
@@ -2549,10 +2815,13 @@ class TestHandleRadarrWebhook:
       body=body,
       headers={"Content-Length": str(len(body)), "Content-Type": "application/json"},
     )
-    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom")
+    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom /secret/db-host")
     with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=False):
       h._handle_radarr_webhook()
     assert h._response_code == 500
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling Radarr webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
   def test_applies_profile_override_from_movie_tag_label(self, tmp_path):
     media = tmp_path / "film.mkv"
@@ -3581,6 +3850,40 @@ class TestPathContainment:
     h._post_jobs()
     assert "outside configured media roots" in _get_response_body(h)["error"]
     h.server.job_db.add_job.assert_not_called()
+
+  @staticmethod
+  def _post(h_factory, root, path, payload_extra=None):
+    payload = {"path": path, **(payload_extra or {})}
+    data = json.dumps(payload).encode()
+    h = h_factory(root, method="POST", body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    h.server.job_db.is_distributed = False
+    return h
+
+  @pytest.mark.parametrize("endpoint,extra", [("/jobs", {"kind": "repair"}), ("/jobs", {}), ("/webhook/generic", {}), ("/convert", {})])
+  @pytest.mark.parametrize("case", ["dotdot", "absolute", "symlink"])
+  def test_endpoints_refuse_paths_outside_roots(self, tmp_path, endpoint, extra, case):
+    root, outside = self._setup(tmp_path)
+    if case == "dotdot":
+      path = str(root / ".." / "outside" / "a.mkv")
+    elif case == "absolute":
+      path = str(outside / "a.mkv")
+    else:
+      (root / "esc").symlink_to(outside)
+      path = str(root / "esc" / "a.mkv")
+    h = self._post(self._handler, root, path, extra)
+    h.path = endpoint
+    h.do_POST()
+    assert h._response_code == 403
+    assert "outside configured media roots" in _get_response_body(h)["error"]
+    h.server.job_db.add_job.assert_not_called()
+
+  def test_endpoint_accepts_path_inside_root(self, tmp_path):
+    root, _ = self._setup(tmp_path)
+    (root / "b.mkv").write_text("")
+    h = self._post(self._handler, root, str(root / "b.mkv"), {"kind": "repair"})
+    h.path = "/jobs"
+    h.do_POST()
+    assert h._response_code == 202
 
 
 class TestPublicJobSizeChange:

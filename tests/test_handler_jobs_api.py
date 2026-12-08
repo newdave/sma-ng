@@ -82,6 +82,58 @@ class TestPostJobs:
     args, kwargs = server.job_db.add_job.call_args
     assert args[2] == [] and kwargs["priority"] == 5 and kwargs["request_profile"] == "hq"
 
+  @pytest.mark.parametrize("kind", ["convert", "audit"])
+  def test_unknown_profile_is_rejected(self, server, tmp_path, kind):
+    h = _post(server, {"kind": kind, "path": str(tmp_path), "profile": "x" * 200})
+    assert h._response_code == 400
+    assert _get_response_body(h)["profiles"] == ["hq", "lq", "rq"]
+    server.job_db.add_job.assert_not_called()
+
+  def test_profile_rejected_when_none_configured(self, server, tmp_path):
+    # apply_profile would raise "Unknown profile" for this job too.
+    server.path_config_manager.known_profiles.return_value = set()
+    h = _post(server, {"kind": "audit", "path": str(tmp_path), "profile": "hq"})
+    assert h._response_code == 400
+
+  def test_profile_not_checked_before_config_is_loaded(self, server, tmp_path):
+    server.path_config_manager.known_profiles.return_value = None
+    h = _post(server, {"kind": "audit", "path": str(tmp_path), "profile": "hq"})
+    assert h._response_code == 202
+
+
+class TestKnownProfiles:
+  """known_profiles() follows ConfigLoader.apply_profile: exact names under profiles:."""
+
+  def _pcm(self, tmp_path, profiles):
+    from ruamel.yaml import YAML
+
+    from resources.daemon.config import PathConfigManager
+
+    cfg = tmp_path / "sma-ng.yml"
+    data = {"daemon": {}} if profiles is None else {"daemon": {}, "profiles": profiles}
+    with open(cfg, "w") as f:
+      YAML().dump(data, f)
+    return PathConfigManager(str(cfg))
+
+  def test_names_match_apply_profile(self, tmp_path):
+    from resources.config_loader import ConfigError, ConfigLoader
+
+    pcm = self._pcm(tmp_path, {"hq": {"video": {"crf": 20}}, "lq": {}})
+    assert pcm.known_profiles() == {"hq", "lq"}
+    loader = ConfigLoader()
+    for name in pcm.known_profiles():
+      loader.apply_profile(pcm._cfg, name)
+    with pytest.raises(ConfigError):
+      loader.apply_profile(pcm._cfg, "missing")
+
+  def test_no_profiles_section_is_empty(self, tmp_path):
+    assert self._pcm(tmp_path, None).known_profiles() == set()
+
+  def test_unloaded_config_returns_none(self, tmp_path):
+    pcm = self._pcm(tmp_path, None)
+    pcm._cfg = None
+    assert pcm.known_profiles() is None
+
   def test_duplicate(self, server, tmp_path):
     server.job_db.add_job.return_value = None
     server.job_db.find_active_job.return_value = {"id": 4}

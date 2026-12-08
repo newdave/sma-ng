@@ -466,3 +466,25 @@ class TestDaemonMainArgParsing:
     if mock_ds.call_args:
       kwargs = mock_ds.call_args[1]
       assert kwargs.get("job_timeout_seconds") == 3600
+
+
+class TestLogHostAllowList:
+  """SMANG-91: the start log states the Host allow-list, or warns that keyless access is open to DNS rebinding."""
+
+  def test_allow_list_count_is_logged(self):
+    log = MagicMock()
+    daemon_entry._log_host_allow_list(log, ["sma-ng", "sma.lan"], True)
+    log.info.assert_called_once_with("Host allow-list: 2 name(s)")
+    log.warning.assert_not_called()
+
+  def test_keyless_and_empty_list_warns_once(self):
+    log = MagicMock()
+    daemon_entry._log_host_allow_list(log, [], True)
+    log.warning.assert_called_once()
+    assert "DNS rebinding" in log.warning.call_args.args[0] and "daemon.allowed-hosts" in log.warning.call_args.args[0]
+
+  def test_key_required_without_trusted_networks_is_silent(self):
+    log = MagicMock()
+    daemon_entry._log_host_allow_list(log, [], False)
+    log.info.assert_not_called()
+    log.warning.assert_not_called()

@@ -44,8 +44,7 @@ MAX_REQUEST_BODY_BYTES = 1024 * 1024
 
 SECRET_KEYS: frozenset = frozenset({"api_key", "db_url", "username", "password", "node_id"})
 
-# Per-instance service secret fields. _strip_secrets walks
-# data["services"][<type>][<instance>] and redacts each of these.
+# Per-instance service secret fields (redacted from logs).
 SERVICE_SECRET_FIELDS: frozenset = frozenset({"apikey", "token", "password"})
 
 

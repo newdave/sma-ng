@@ -39,7 +39,16 @@ def _write_node_id_to_yaml(config_file: str, node_id: str) -> None:
       data["daemon"] = {}
     data["daemon"]["node_id"] = node_id
     tmp = config_file + ".tmp"
-    with open(tmp, "w") as f:
+    # The config holds the API key and database URL: give the temp file the
+    # original's permissions (0600 for a new file) before it replaces it. The
+    # chmod also covers a stale .tmp left with wider permissions.
+    try:
+      mode = os.stat(config_file).st_mode & 0o7777
+    except FileNotFoundError:
+      mode = 0o600
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+      os.chmod(tmp, mode)
       yaml.dump(data, f)
     os.replace(tmp, config_file)
   except Exception:
@@ -290,6 +299,7 @@ class PathConfigManager:
     self.api_key = d.api_key
     self.basic_auth = (d.username, d.password) if d.username and d.password else None
     self.trusted_networks = [ipaddress.ip_network(n, strict=False) for n in d.trusted_networks]
+    self.allowed_hosts = list(d.allowed_hosts)
     self.db_url = d.db_url
     self.ffmpeg_dir = d.ffmpeg_dir
     self.workers = d.workers
@@ -538,6 +548,12 @@ class PathConfigManager:
       if cap and cap > 0:
         caps[name] = int(cap)
     return caps
+
+  def known_profiles(self) -> set[str] | None:
+    """Return the profile names ``ConfigLoader.apply_profile`` accepts, or None before a config is loaded."""
+    if self._cfg is None:
+      return None
+    return set(self._cfg.profiles or {})
 
   def profile_concurrency_costs(self) -> dict[str, int]:
     """Return ``{profile_name: concurrency_cost}`` for every profile.

@@ -3436,6 +3436,11 @@ class TestPathConfigManagerExtendedYaml:
       ipaddress.ip_network("fd00::/8"),
     ]
 
+  def test_allowed_hosts_default_empty_and_parsed(self, tmp_path):
+    assert PathConfigManager(self._yaml(tmp_path, {})).allowed_hosts == []
+    pcm = PathConfigManager(self._yaml(tmp_path, {"allowed_hosts": ["SMA.example.lan", "sma-ng"]}))
+    assert pcm.allowed_hosts == ["sma.example.lan", "sma-ng"]
+
 
 class TestParseArgsList:
   def test_string_input_split_with_shlex(self):

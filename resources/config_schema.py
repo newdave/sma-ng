@@ -1039,6 +1039,11 @@ class DaemonConfig(_Base):
   # without the API key, e.g. a home LAN so the web UI never asks for it.
   # Empty (default) means every client needs the key when one is configured.
   trusted_networks: list[str] = Field(default_factory=list)
+  # Host names browsers may use to reach the daemon (DNS-rebinding guard).
+  # Empty (default) checks no Host header. When set, a request allowed without
+  # a key (auth off or trusted network) must name one of these, an IP address
+  # or localhost in its Host header.
+  allowed_hosts: list[str] = Field(default_factory=list)
   # 0 disables the per-job timeout.
   job_timeout_seconds: int = Field(default=7200, ge=0)
   # Longest shutdown/restart waits for in-flight conversions before killing and
@@ -1119,6 +1124,37 @@ class DaemonConfig(_Base):
       if net.prefixlen == 0:
         raise ValueError("trusted-networks entry %r (/0) would trust every client and disable API-key auth; list your real networks instead, e.g. trusted-networks: [192.168.1.0/24]" % (raw,))
       out.append(str(net))
+    return out
+
+  @field_validator("allowed_hosts", mode="before")
+  @classmethod
+  def _validate_allowed_hosts(cls, value: Any) -> list[str]:
+    """Lower-case each host name; a scalar is one entry. Entries are bare names: no scheme, port or path."""
+    if value is None:
+      return []
+    if isinstance(value, str):
+      value = [value]
+    if not isinstance(value, (list, tuple)):
+      raise ValueError("allowed-hosts must be a list of host names")
+    out = []
+    for raw in value:
+      host = str(raw).strip().lower().rstrip(".")
+      if "*" in host:
+        raise ValueError("allowed-hosts entry %r: wildcards are not supported; list each host name" % raw)
+      try:
+        ipaddress.ip_address(host.strip("[]"))
+      except ValueError:
+        pass
+      else:
+        raise ValueError("allowed-hosts entry %r is an IP address; IP addresses always pass, list host names only" % raw)
+      if not host or any(c in host for c in "/:@ []"):
+        raise ValueError("allowed-hosts entry %r must be a bare host name such as sma.example.lan (no scheme, port or path)" % raw)
+      try:
+        # Browsers send internationalised names in their ASCII (punycode) form.
+        host = host.encode("idna").decode("ascii")
+      except UnicodeError as e:
+        raise ValueError("allowed-hosts entry %r is not a valid host name: %s" % (raw, e)) from e
+      out.append(host)
     return out
 
 
