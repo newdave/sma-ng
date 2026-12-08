@@ -123,7 +123,8 @@ class DaemonServer(ThreadingHTTPServer):
     progress_log_interval=60,
   ):
     super().__init__(server_address, handler_class)
-    self._connection_slots = threading.BoundedSemaphore(MAX_CONCURRENT_CONNECTIONS)
+    self.max_connections = MAX_CONCURRENT_CONNECTIONS
+    self._connection_slots = threading.BoundedSemaphore(self.max_connections)
     self._last_connection_limit_log = 0.0
     self.job_db = job_db
     self.path_config_manager = path_config_manager
@@ -444,7 +445,7 @@ class DaemonServer(ThreadingHTTPServer):
     now = time.monotonic()
     if now - self._last_connection_limit_log >= CONNECTION_LIMIT_LOG_SECONDS:
       self._last_connection_limit_log = now
-      self.logger.warning("HTTP connection limit (%d) reached; refusing new connections with 503" % MAX_CONCURRENT_CONNECTIONS)
+      self.logger.warning("HTTP connection limit (%d) reached; refusing new connections with 503" % self.max_connections)
     try:
       request.setblocking(False)
       request.send(_BUSY_RESPONSE)

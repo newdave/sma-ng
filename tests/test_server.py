@@ -833,26 +833,53 @@ class TestHttpTimeoutsAndConnectionCap:
     assert data.startswith(b"HTTP/1.0 400")
     assert b"No path provided" in data
 
-  def test_connections_beyond_cap_get_503(self, live, monkeypatch):
+  @staticmethod
+  def _set_cap(server, cap):
+    server.max_connections = cap
+    server._connection_slots = threading.BoundedSemaphore(cap)
+
+  def test_connections_beyond_cap_get_503_and_slots_recover(self, live, monkeypatch):
     from resources.daemon.handler import WebhookHandler
 
     monkeypatch.setattr(WebhookHandler, "timeout", 5)
-    live._connection_slots = threading.BoundedSemaphore(1)
-    holder = self._connect(live)  # occupies the only slot until it closes
+    self._set_cap(live, 2)
+    holders = [self._connect(live) for _ in range(2)]  # occupy both slots until closed
     try:
       time.sleep(0.1)
-      extra = self._connect(live)
-      try:
-        extra.sendall(b"GET /health HTTP/1.0\r\n\r\n")
-        data = self._read_all(extra)
-      except ConnectionResetError:
-        data = b"reset"
-      finally:
-        extra.close()
+      refused = []
+      for _ in range(3):
+        extra = self._connect(live)
+        try:
+          refused.append(self._read_all(extra))  # answered at accept time, before any request bytes
+        except ConnectionResetError:
+          refused.append(b"reset")
+        finally:
+          extra.close()
     finally:
-      holder.close()
-    assert data.startswith(b"HTTP/1.0 503") or data == b"reset"
-    live.logger.warning.assert_any_call("HTTP connection limit (64) reached; refusing new connections with 503")
+      for sock in holders:
+        sock.close()
+    assert all(r.startswith(b"HTTP/1.0 503 Service Unavailable") or r == b"reset" for r in refused)
+    assert any(r.startswith(b"HTTP/1.0 503") for r in refused)
+    live.logger.warning.assert_called_with("HTTP connection limit (2) reached; refusing new connections with 503")
+    limit_logs = [c for c in live.logger.warning.call_args_list if "connection limit" in c.args[0]]
+    assert len(limit_logs) == 1, live.logger.warning.call_args_list  # rate-limited to once a minute
+
+    # Closing the holders frees their slots: requests are served again.
+    deadline = time.monotonic() + 3
+    while True:
+      sock = self._connect(live)
+      try:
+        sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Length: 0\r\n\r\n")
+        data = self._read_all(sock)
+      except ConnectionResetError:
+        data = b""
+      finally:
+        sock.close()
+      if data.startswith(b"HTTP/1.0 400") or time.monotonic() > deadline:
+        break
+      time.sleep(0.05)
+    assert data.startswith(b"HTTP/1.0 400")
+    assert live._connection_slots.acquire(blocking=False) and live._connection_slots.acquire(blocking=False)
 
   def test_slot_is_released_after_request(self, live):
     live._connection_slots = threading.BoundedSemaphore(1)
@@ -873,6 +900,7 @@ class TestProcessRequestCap:
     server.logger = MagicMock()
     server._connection_slots = threading.BoundedSemaphore(1)
     server._last_connection_limit_log = 0.0
+    server.max_connections = 1
     server._connection_slots.acquire()
     a, b = socket.socketpair()
     try:
