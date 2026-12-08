@@ -265,6 +265,53 @@ class TestFFmpegPatching:
     assert "/my/custom/ffprobe" in config
 
 
+class TestConfigNotRewrittenNeedlessly:
+  """SMANG-114: an already-patched config keeps its inode, mode and content across restarts."""
+
+  def _patched_config(self, config_dir, mode=0o640):
+    path = os.path.join(config_dir, "sma-ng.yml")
+    with open(path, "w") as fh:
+      fh.write("base:\n  converter:\n    ffmpeg: /usr/local/bin/ffmpeg\n    ffprobe: /usr/local/bin/ffprobe\n")
+    os.chmod(path, mode)
+    return path
+
+  def test_patched_config_inode_mode_unchanged(self, populated_config):
+    path = self._patched_config(populated_config)
+    before = os.stat(path)
+    rc, _, _ = _run(populated_config)
+    after = os.stat(path)
+    assert rc == 0
+    assert (after.st_ino, after.st_mode, after.st_mtime_ns) == (before.st_ino, before.st_mode, before.st_mtime_ns)
+
+  def test_patch_keeps_inode_and_mode(self, populated_config):
+    path = os.path.join(populated_config, "sma-ng.yml")
+    with open(path, "w") as fh:
+      fh.write("base:\n  converter:\n    ffmpeg: ffmpeg\n    ffprobe: ffprobe\n")
+    os.chmod(path, 0o640)
+    before = os.stat(path)
+    _run(populated_config)
+    after = os.stat(path)
+    assert after.st_ino == before.st_ino
+    assert after.st_mode == before.st_mode
+    assert "    ffmpeg: /usr/local/bin/ffmpeg" in open(path).read()
+
+  @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+  def test_unwritable_config_does_not_abort_container(self, populated_config):
+    path = os.path.join(populated_config, "sma-ng.yml")
+    with open(path, "w") as fh:
+      fh.write("base:\n  converter:\n    ffmpeg: ffmpeg\n    ffprobe: ffprobe\n")
+    os.chmod(path, 0o444)
+    rc, _, stderr = _run(populated_config)
+    assert rc == 0
+    assert "left unpatched" in stderr
+    assert "    ffmpeg: ffmpeg" in open(path).read()
+
+  def test_no_recursive_chown_of_config_dir(self):
+    script = open(ENTRYPOINT).read()
+    assert "chown -R" not in script
+    assert "mv " not in script.split("_rewrite_config()", 1)[1].split("_patch_yaml()", 1)[0]
+
+
 # ── exec hand-off ─────────────────────────────────────────────────────────────
 
 
