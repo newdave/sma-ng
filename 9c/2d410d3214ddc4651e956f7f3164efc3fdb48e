@@ -1,0 +1,40 @@
+resources/daemon/handler.py
+  s_98a439840fd088::t_cfd9ca273a0e85 10,76-84,350-352,399-414,421,448-449,480,521-522
+  s_98a439840fd088::t_289fab8f0e214c 51
+  s_98a439840fd088::t_c5d26fefff56c6 501-505,513-517
+resources/config_schema.py
+  s_98a439840fd088::t_b58e32102f186c 1077-1079,1081-1084,1087-1091
+  s_98a439840fd088::t_00f428d63a3c8e 1080
+tests/test_server.py
+  s_98a439840fd088::t_5faa30ef56bb6d 660-672
+tests/test_daemon_entry.py
+  s_98a439840fd088::t_dfb1ecec9a3927 420-453
+daemon.py
+  s_98a439840fd088::t_502f6e5dd4375c 82-98,269
+resources/daemon/server.py
+  s_98a439840fd088::t_289fab8f0e214c 21,140,525-526
+tests/test_handler.py
+  s_98a439840fd088::t_ffdfa46b416401 399-440
+docs/configuration.md
+  s_98a439840fd088::t_ca546004537611 79
+docs/daemon.md
+  s_98a439840fd088::t_3857454ecaa5bb 467-471,476-482,494-511
+tests/test_config_schema.py
+  s_98a439840fd088::t_710240482c9f91 55-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9c2d410d3214ddc4651e956f7f3164efc3fdb48e",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
