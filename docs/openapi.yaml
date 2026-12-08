@@ -11,8 +11,15 @@ info:
     `Authorization: Bearer <key>`. Clients whose TCP peer address lies inside
     `daemon.trusted-networks` are exempt from the key.
 
+    A request allowed without a key (no authentication configured, or a trusted network) gets `403` when a
+    browser sent a `POST`, `PUT`, `PATCH` or `DELETE` on behalf of another site (`Sec-Fetch-Site: cross-site`, or
+    an `Origin` that does not match `Host`), and, when `daemon.allowed-hosts` is set, when its `Host` header names
+    an unlisted host (IP addresses and `localhost` always pass). Requests with a valid key skip both checks.
+
     Request bodies larger than 1 MiB are rejected with `413`. A non-integer or negative `limit`, `offset`, `days`
-    or `lines` value returns `400`. Any unknown path returns `404`.
+    or `lines` value returns `400`, as does a body that is not valid UTF-8 or not a JSON object where one is
+    expected. Any unknown path returns `404`. A connection idle for 30 seconds is closed without a response, and
+    a connection beyond the daemon's limit of 64 at once gets `503` with `Retry-After: 1`.
   version: "1.0.0"
 
 servers:
