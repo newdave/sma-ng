@@ -1,0 +1,21 @@
+tests/test_handler_perf.py
+  s_98a439840fd088::t_e79b0ac86fe1e2 58-73
+resources/daemon/handler.py
+  s_98a439840fd088::t_eb00afbf6e9739 926,928,997,1000-1002,1006-1011
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d96f969f9192d27e672e31c25c9b3d0783f52058",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
