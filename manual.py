@@ -411,11 +411,13 @@ def triggerRescan(filepath, settings, tvdbid=None, tmdbid=None):
   base_url = protocol + instance["host"] + ":" + str(instance["port"]) + instance["webroot"]
   headers = {"X-Api-Key": instance["apikey"], "User-Agent": "SMA-NG - manual"}
 
+  path_mapping = instance.get("path-mapping") or None
+
   try:
     from resources.mediamanager import downloaded_scan_via_arr, rename_via_arr, rescan_via_arr, wait_for_command
 
     log.info("Requesting %s [%s] to rescan library for '%s'." % (arr_type.title(), instance["section"], os.path.basename(filepath)))
-    rescan_id = rescan_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid)
+    rescan_id = rescan_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid, path_mapping=path_mapping)
 
     # Wait for the rescan to settle before importing — Rescan* unlinks the
     # old file path (gone after in-place conversion), and we need that to
@@ -429,7 +431,7 @@ def triggerRescan(filepath, settings, tvdbid=None, tmdbid=None):
       # after a short pause normally lands once the other move has finished.
       log.info("%s [%s] rescan command did not complete; retrying in %ss." % (arr_type.title(), instance["section"], RESCAN_RETRY_DELAY))
       time.sleep(RESCAN_RETRY_DELAY)
-      rescan_id = rescan_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid)
+      rescan_id = rescan_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid, path_mapping=path_mapping)
       if not rescan_id or not wait_for_command(base_url, headers, rescan_id, log):
         # Still import: skipping leaves the file unlinked and Sonarr/Radarr re-grabs the release.
         log.warning("%s [%s] rescan command did not complete after retry; importing anyway." % (arr_type.title(), instance["section"]))
@@ -440,7 +442,7 @@ def triggerRescan(filepath, settings, tvdbid=None, tmdbid=None):
       return None
 
     if instance.get("rename") and import_id:
-      new_path = rename_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid)
+      new_path = rename_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid, path_mapping=path_mapping)
       if new_path:
         log.info("%s renamed file to: %s" % (arr_type.title(), new_path))
       return new_path

@@ -926,7 +926,7 @@ generated for you (see the
 | ------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `url` | string | required | Full base URL including scheme and port (e.g. `http://sonarr.local:8989`). Must be `http://` or `https://` with a host (`sonarr:8989` is rejected); keep IPv6 hosts in brackets. A missing port falls back to the scheme default, `80` or `443` |
 | `apikey` | string | | API key |
-| `path-mapping` | string | | Map SMA-NG paths to the paths Sonarr/Radarr sees (`local=remote`, comma-separated); used by `--arr-rename` to find the file's record |
+| `path-mapping` | string | | Map SMA-NG paths to the paths Sonarr/Radarr sees (`local=remote`, comma-separated); used to find the series and file record for the rescan and `--arr-rename` |
 | `force-rename` | bool | `false` | After import, trigger Sonarr/Radarr's own RenameFiles command. When enabled, SMA's naming templates are skipped and the arr instance applies its configured naming format instead. Requires `rescan = true`. |
 | `rescan` | bool | `true` | Trigger library rescan after processing |
 | `block-reprocess` | bool | `false` | Prevent reprocessing same-extension files |
