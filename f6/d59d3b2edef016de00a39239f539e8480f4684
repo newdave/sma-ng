@@ -1,0 +1,19 @@
+resources/daemon/handler.py
+  s_98a439840fd088::t_af96a20071e2b7 997,1000,1006-1009,1011,1026
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f6d59d3b2edef016de00a39239f539e8480f4684",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
