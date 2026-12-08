@@ -86,9 +86,8 @@ PAYLOAD=$(python3 "$JSON_TOOL" build-radarr-env)
 
 log "Submitting job to ${DAEMON_BASE}/webhook/radarr..."
 
-HTTP_CODE=$(curl -s -o "$RESPONSE_FILE" --connect-timeout 10 --max-time 60 -w "%{http_code}" -X POST \
+HTTP_CODE=$(sma_curl -s -o "$RESPONSE_FILE" --connect-timeout 10 --max-time 60 -w "%{http_code}" -X POST \
     -H "Content-Type: application/json" \
-    "${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}" \
     -d "$PAYLOAD" \
     "${DAEMON_BASE}/webhook/radarr" 2>/dev/null) || HTTP_CODE="000"
 
@@ -100,14 +99,14 @@ if [[ "$HTTP_CODE" == "000" ]]; then
 elif [[ "$HTTP_CODE" == "401" || "$HTTP_CODE" == "403" ]]; then
     # Show which auth vars are set (mask secrets).
     if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-        _key_hint="DAEMON_API_KEY=(set)"
+        _key_hint="DAEMON_API_KEY=[set]"
     else
-        _key_hint="DAEMON_API_KEY=(not set)"
+        _key_hint="DAEMON_API_KEY=[not set]"
     fi
     if [[ -n "${DAEMON_USERNAME:-}" ]]; then
-        _user_hint="DAEMON_USERNAME=${DAEMON_USERNAME} DAEMON_PASSWORD=$([ -n "${DAEMON_PASSWORD:-}" ] && echo '[set]' || echo '[not set]')"
+        _user_hint="DAEMON_USERNAME=[set] DAEMON_PASSWORD=$([ -n "${DAEMON_PASSWORD:-}" ] && echo '[set]' || echo '[not set]')"
     else
-        _user_hint="DAEMON_USERNAME=(not set)"
+        _user_hint="DAEMON_USERNAME=[not set]"
     fi
     log "ERROR: Daemon rejected request (HTTP ${HTTP_CODE}). Auth state: ${_key_hint}  ${_user_hint}"
     exit 1
