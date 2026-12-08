@@ -1,0 +1,28 @@
+autoprocess/_media_server.py
+  s_98a439840fd088::t_d8aa9d4f03c861 13,17-41,135,139
+autoprocess/autoscan.py
+  s_98a439840fd088::t_9b41bd86d588e5 23
+  s_98a439840fd088::t_d8aa9d4f03c861 83,87,117,124
+tests/test_emby_jellyfin.py
+  s_98a439840fd088::t_113bf0e0a2f432 144-162
+tests/test_autoscan.py
+  s_98a439840fd088::t_fbeb201fe0cca2 45,50,59,74,86,96,106,116,130,140,203,215,224,229,233,238
+  s_98a439840fd088::t_113bf0e0a2f432 6-7,148-194
+  s_98a439840fd088::t_a2077fd534f490 195-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6c4a8a04d72c5e040a1ba4112ba3368ee5f36c64",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
