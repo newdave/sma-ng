@@ -689,7 +689,7 @@ class TestDaemonServerReloadConfig:
 
 
 class TestDaemonServerConcurrency:
-  def _make_live_server(self):
+  def _make_live_server(self, handler_class=_BlockingHealthHandler):
     job_db = MagicMock()
     job_db.pending_count.return_value = 0
     job_db.is_distributed = False
@@ -712,7 +712,7 @@ class TestDaemonServerConcurrency:
 
       server = DaemonServer(
         server_address=("127.0.0.1", 0),
-        handler_class=_BlockingHealthHandler,
+        handler_class=handler_class,
         job_db=job_db,
         path_config_manager=pcm,
         config_log_manager=MagicMock(),
@@ -753,6 +753,133 @@ class TestDaemonServerConcurrency:
       server.shutdown()
       server.server_close()
       thread.join(timeout=2)
+
+
+class TestHttpTimeoutsAndConnectionCap:
+  """SMANG-90: stalled clients are dropped, slow-but-progressing ones are not, and connections are capped."""
+
+  @pytest.fixture
+  def live(self, monkeypatch):
+    from resources.daemon.handler import WebhookHandler
+
+    monkeypatch.setattr(WebhookHandler, "timeout", 0.5)
+    try:
+      server, thread = TestDaemonServerConcurrency()._make_live_server(WebhookHandler)
+    except PermissionError as exc:
+      pytest.skip("socket bind not permitted in this environment: %s" % exc)
+    yield server
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+  @staticmethod
+  def _connect(server):
+    import socket
+
+    sock = socket.create_connection(server.server_address[:2], timeout=5)
+    return sock
+
+  @staticmethod
+  def _read_all(sock):
+    chunks = []
+    while True:
+      data = sock.recv(65536)
+      if not data:
+        return b"".join(chunks)
+      chunks.append(data)
+
+  def test_stalled_body_is_dropped_after_timeout(self, live):
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"POST /webhook/generic HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\n\r\npartial")
+      started = time.monotonic()
+      data = self._read_all(sock)
+      elapsed = time.monotonic() - started
+    finally:
+      sock.close()
+    assert data == b""  # closed without a response
+    assert elapsed < 3
+    live.logger.exception.assert_not_called()
+
+  def test_stalled_headers_are_dropped_after_timeout(self, live):
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"GET /health HTTP/1.0\r\nHost: x")
+      started = time.monotonic()
+      self._read_all(sock)
+      assert time.monotonic() - started < 3
+    finally:
+      sock.close()
+
+  def test_slow_but_progressing_client_is_not_cut_off(self, live):
+    body = b'{"kind": "convert"}'
+    sock = self._connect(live)
+    try:
+      sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body))
+      # Total send time (about 1.2 s) exceeds the 0.5 s timeout; each gap stays below it.
+      for i in range(0, len(body), 3):
+        time.sleep(0.2)
+        sock.sendall(body[i : i + 3])
+      data = self._read_all(sock)
+    finally:
+      sock.close()
+    assert data.startswith(b"HTTP/1.0 400")
+    assert b"No path provided" in data
+
+  def test_connections_beyond_cap_get_503(self, live):
+    live._connection_slots = threading.BoundedSemaphore(1)
+    holder = self._connect(live)  # occupies the only slot until the 0.5 s timeout
+    try:
+      time.sleep(0.1)
+      extra = self._connect(live)
+      try:
+        extra.sendall(b"GET /health HTTP/1.0\r\n\r\n")
+        data = self._read_all(extra)
+      except ConnectionResetError:
+        data = b"reset"
+      finally:
+        extra.close()
+    finally:
+      holder.close()
+    assert data.startswith(b"HTTP/1.0 503") or data == b"reset"
+    live.logger.warning.assert_any_call("HTTP connection limit (64) reached; refusing new connections with 503")
+
+  def test_slot_is_released_after_request(self, live):
+    live._connection_slots = threading.BoundedSemaphore(1)
+    for _ in range(3):
+      sock = self._connect(live)
+      try:
+        sock.sendall(b"POST /jobs HTTP/1.0\r\nContent-Length: 0\r\n\r\n")
+        assert self._read_all(sock).startswith(b"HTTP/1.0 400")
+      finally:
+        sock.close()
+
+
+class TestProcessRequestCap:
+  def test_over_cap_request_is_refused_without_a_thread(self):
+    import socket
+
+    server = _make_server()
+    server.logger = MagicMock()
+    server._connection_slots = threading.BoundedSemaphore(1)
+    server._last_connection_limit_log = 0.0
+    server._connection_slots.acquire()
+    a, b = socket.socketpair()
+    try:
+      with patch("threading.Thread") as MockThread:
+        server.process_request(a, ("10.0.0.1", 1))
+      MockThread.assert_not_called()
+      assert b.recv(1024).startswith(b"HTTP/1.0 503 Service Unavailable")
+    finally:
+      b.close()
+
+  def test_slot_released_when_thread_start_fails(self):
+    server = _make_server()
+    server._connection_slots = threading.BoundedSemaphore(1)
+    with patch("socketserver.ThreadingMixIn.process_request", side_effect=RuntimeError("can't start new thread")):
+      with pytest.raises(RuntimeError):
+        server.process_request(MagicMock(), ("10.0.0.1", 1))
+    assert server._connection_slots.acquire(blocking=False) is True
 
 
 # ---------------------------------------------------------------------------

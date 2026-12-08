@@ -38,6 +38,15 @@ SHUTDOWN_MAX_DRAIN_SECONDS = 24 * 3600
 SHUTDOWN_KILL_WAIT_SECONDS = 30
 # How often serve_forever's service_actions() checks worker-thread liveness.
 WORKER_LIVENESS_CHECK_SECONDS = 30
+# Most HTTP connections handled at once; each holds one thread. Further
+# connections get an immediate 503 instead of a thread, so a flood of idle or
+# stalled clients cannot exhaust threads and memory.
+MAX_CONCURRENT_CONNECTIONS = 64
+# Minimum gap between "connection limit reached" warnings.
+CONNECTION_LIMIT_LOG_SECONDS = 60
+_BUSY_RESPONSE = (
+  b'HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 47\r\n\r\n{"error": "Too many connections, retry later"}\n'
+)
 
 
 def _is_public_ip_address(value):
@@ -114,6 +123,8 @@ class DaemonServer(ThreadingHTTPServer):
     progress_log_interval=60,
   ):
     super().__init__(server_address, handler_class)
+    self._connection_slots = threading.BoundedSemaphore(MAX_CONCURRENT_CONNECTIONS)
+    self._last_connection_limit_log = 0.0
     self.job_db = job_db
     self.path_config_manager = path_config_manager
     self.config_log_manager = config_log_manager
@@ -393,6 +404,39 @@ class DaemonServer(ThreadingHTTPServer):
     """Snapshot of fallback counters for /health rendering."""
     with self._fallback_counters_lock:
       return [{"from": from_tier, "to": to_tier, "reason": reason, "count": count} for (from_tier, to_tier, reason), count in sorted(self.fallback_counters.items())]
+
+  def process_request(self, request, client_address):
+    """Start a handler thread only while a connection slot is free; refuse the rest with 503.
+
+    Runs on the serve_forever thread, so it never blocks waiting for a slot.
+    """
+    if not self._connection_slots.acquire(blocking=False):
+      self._refuse_busy(request)
+      return
+    try:
+      super().process_request(request, client_address)
+    except BaseException:
+      self._connection_slots.release()
+      raise
+
+  def process_request_thread(self, request, client_address):
+    try:
+      super().process_request_thread(request, client_address)
+    finally:
+      self._connection_slots.release()
+
+  def _refuse_busy(self, request):
+    """Answer an over-limit connection with a best-effort 503 and close it at once."""
+    now = time.monotonic()
+    if now - self._last_connection_limit_log >= CONNECTION_LIMIT_LOG_SECONDS:
+      self._last_connection_limit_log = now
+      self.logger.warning("HTTP connection limit (%d) reached; refusing new connections with 503" % MAX_CONCURRENT_CONNECTIONS)
+    try:
+      request.setblocking(False)
+      request.send(_BUSY_RESPONSE)
+    except OSError:
+      pass
+    self.shutdown_request(request)
 
   def notify_workers(self):
     """Wake all worker threads by setting each worker's individual event."""

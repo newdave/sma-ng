@@ -305,6 +305,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
   # authenticated APIs (/dashboard/metrics reads /api/metrics).
   PUBLIC_ENDPOINTS = ["/", "/dashboard", "/dashboard/metrics", "/admin", "/health", "/status", "/docs", "/favicon.png"]
 
+  # Socket timeout (seconds) for each read or write on the connection. A client that sends nothing for this
+  # long (idle, a stalled header or a stalled body) is dropped; a slow client that keeps sending is not.
+  timeout = 30
+
   def log_message(self, format, *args):
     self.server.logger.debug("%s - %s" % (self.address_string(), format % args))
 
@@ -1969,7 +1973,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if profile_override:
         extra_args = self._merge_profile_arg(extra_args, profile_override)
       self._dispatch_path(path, extra_args, request_source="sonarr")
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
       self.server.logger.exception("Error handling Sonarr webhook: %s" % e)
@@ -1985,7 +1989,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if profile_override:
         extra_args = self._merge_profile_arg(extra_args, profile_override)
       self._dispatch_path(path, extra_args, request_source="radarr")
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
       self.server.logger.exception("Error handling Radarr webhook: %s" % e)
@@ -2003,7 +2007,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
     """
     try:
       self._queue_jobs_request()
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
       self.server.logger.error("Job submit failed: %s", type(e).__name__)
@@ -2098,7 +2102,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       override = override.strip().lower()
       request_source = override if override in metrics_prom.REQUEST_SOURCES else "webhook"
       self._dispatch_path(path, extra_args, config_override, max_retries, request_source=request_source)
-    except _BadRequest:
+    except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
       self.server.logger.exception("Error handling request: %s" % e)

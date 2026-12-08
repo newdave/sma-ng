@@ -448,6 +448,13 @@ root.
 Request limits: bodies larger than 1 MiB are rejected with `413`; non-integer or negative `limit`, `offset`, `days`,
 `lines`, or `Content-Length` values return `400` with a JSON error.
 
+Connection limits: a client that sends nothing for 30 seconds (idle, a stalled header or a stalled body) is
+disconnected without a response, and a single response write that takes longer than 30 seconds is abandoned. A slow
+client that keeps sending, such as a 1 MiB upload over a poor link, is not cut off. The daemon serves at most 64 connections at once; a connection beyond that gets an immediate
+`503 Service Unavailable` with `Retry-After: 1` and is closed, and the log shows `HTTP connection limit (64) reached`
+at most once a minute. Clients that poll (`sma`, the dashboard, log tails) open a new connection per request, so
+they retry on the next poll.
+
 ---
 
 ## Path Routing
