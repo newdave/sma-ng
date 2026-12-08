@@ -785,7 +785,10 @@ never prune that table. A file is recorded there when it is queued, already has 
 job complete within `job-dedupe-window-seconds` (`recently_completed`). Files skipped for `strict-routing`, because
 they already match the output extension, because they sit in a recycle bin, or because their routing-profile lookup
 failed stay unrecorded and are re-checked on
-every scan, so a later config or routing change picks them up. Any file whose extension matches `media-extensions`
+every scan, so a later config or routing change picks them up. The one exception: the running scanner remembers
+files it skipped because they already match the output extension and passes over them until the config is reloaded
+or the daemon restarts, so an already-converted library is not re-evaluated file by file on every scan. A reload or
+shutdown stops a scan in progress at the next directory. Any file whose extension matches `media-extensions`
 is eligible for submission. `.mp4` is excluded from the default list to avoid re-processing already-converted
 output; add it explicitly if you want scanning to pick it up.
 
