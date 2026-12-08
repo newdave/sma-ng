@@ -923,9 +923,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
       # Handle log rotation: if offset > file_size, reset to 0
       if offset_param > file_size:
         offset_param = 0
-      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES, logs_dir)
     elif offset_param is not None:
-      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES, logs_dir)
     elif job_id_filter is not None:
       raw_lines = self._iter_job_lines(log_path, job_id_filter)
     else:
@@ -994,12 +994,21 @@ class WebhookHandler(BaseHTTPRequestHandler):
     return data.decode("utf-8", errors="replace").splitlines()[-n:]
 
   @staticmethod
-  def _read_capped(filepath, offset, max_bytes):
+  def _read_capped(filepath, offset, max_bytes, root=None):
     """Read lines from byte *offset*, at most *max_bytes* bytes.
+
+    When *root* is given the resolved path must lie inside it, else nothing is read (defence in depth for the
+    log whitelist in ``_get_log_content``).
 
     Returns ``(lines, next_offset)``. When the cap cuts the read short, the cut is moved back to the last newline
     so no line is split, and ``next_offset`` is where the next poll must resume.
     """
+    if root is not None:
+      resolved = os.path.realpath(filepath)
+      real_root = os.path.realpath(root)
+      if os.path.commonpath([resolved, real_root]) != real_root:
+        return [], offset
+      filepath = resolved
     try:
       with open(filepath, "rb") as f:
         f.seek(offset)

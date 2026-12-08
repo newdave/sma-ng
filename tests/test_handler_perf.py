@@ -55,3 +55,19 @@ def test_server_cancel_jobs_is_one_db_call_and_stops_running_processes():
   server.job_db.cancel_jobs.assert_called_once_with([1, 2, 3, 4])
   server.job_db.cancel_job.assert_not_called()
   assert stopped == [1, 2, 3, 4]
+
+
+def test_read_capped_refuses_paths_outside_root(tmp_path):
+  from resources.daemon.handler import WebhookHandler
+
+  root = tmp_path / "logs"
+  root.mkdir()
+  (root / "a.log").write_text("x\n")
+  outside = tmp_path / "secret.log"
+  outside.write_text("s\n")
+  (root / "link.log").symlink_to(outside)
+  read = WebhookHandler._read_capped
+  assert read(str(root / "a.log"), 0, 100, str(root)) == (["x"], 2)
+  assert read(str(root / ".." / "secret.log"), 0, 100, str(root)) == ([], 0)
+  assert read(str(outside), 0, 100, str(root)) == ([], 0)
+  assert read(str(root / "link.log"), 0, 100, str(root)) == ([], 0)
