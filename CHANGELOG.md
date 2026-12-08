@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.2.82](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.81...sma-ng-v3.2.82) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **daemon:** /admin/config (GET, POST) and /admin/nodes/<node_id>/push-config are removed and return 404.
+
+### Features
+
+* **daemon:** remove unused cluster config push endpoints ([#368](https://github.com/newdave/sma-ng/issues/368)) ([d069880](https://github.com/newdave/sma-ng/commit/d069880dd0fe67f836849c7cb2e46720b0d8e7a7))
+
 ## [3.2.81](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.80...sma-ng-v3.2.81) (2026-12-08)
 
 
