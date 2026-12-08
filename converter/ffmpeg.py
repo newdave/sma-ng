@@ -412,13 +412,13 @@ class MediaStreamInfo:
     metadata_str = ", ".join(metadata_str)
 
     if self.type == "audio":
-      d = "type=%s, codec=%s, channels=%d, rate=%.0f" % (self.type, self.codec, self.audio_channels, self.audio_samplerate)
+      d = "type=%s, codec=%s, channels=%s, rate=%s" % (self.type, self.codec, self.audio_channels, self.audio_samplerate)
     elif self.type == "video":
-      d = "type=%s, codec=%s, width=%d, height=%d, fps=%.1f" % (self.type, self.codec, self.video_width, self.video_height, self.fps)
+      d = "type=%s, codec=%s, width=%s, height=%s, fps=%s" % (self.type, self.codec, self.video_width, self.video_height, self.fps)
     elif self.type == "subtitle":
       d = "type=%s, codec=%s" % (self.type, self.codec)
     if self.bitrate is not None:
-      d += ", bitrate=%d" % self.bitrate
+      d += ", bitrate=%s" % self.bitrate
 
     if self.metadata:
       value = "MediaStreamInfo(%s, %s)" % (d, metadata_str)
@@ -594,7 +594,6 @@ class FFMpeg:
   >>> f = FFMpeg()
   """
 
-  DEFAULT_JPEG_QUALITY = 4
   CODECS_LINE_RE = re.compile(r"^ ([A-Z.]{6}) ([^ \=]+) +(.+)$", re.M)
   CODECS_DECODERS_RE = re.compile(r" \(decoders: ([^)]+)\)")
   CODECS_ENCODERS_RE = re.compile(r" \(encoders: ([^)]+)\)")
@@ -1037,55 +1036,3 @@ class FFMpeg:
       # Use the last non-empty line of output as the error detail.
       last_line = next((l for l in reversed(total_output.split("\n")) if l.strip()), "")
       raise FFMpegConvertError("Exited with code %d" % p.returncode, cmd, total_output, last_line, pid=p.pid, returncode=p.returncode)
-
-  def thumbnail(self, fname, time, outfile, size=None, quality=DEFAULT_JPEG_QUALITY):
-    """
-    Create a thumbnal of media file, and store it to outfile
-    @param time: time point (in seconds) (float or int)
-    @param size: Size, if specified, is WxH of the desired thumbnail.
-        If not specified, the video resolution is used.
-    @param quality: quality of jpeg file in range 2(best)-31(worst)
-        recommended range: 2-6
-
-    >>> FFMpeg().thumbnail('test1.ogg', 5, '/tmp/shot.png', '320x240')
-    """
-    return self.thumbnails(fname, [(time, outfile, size, quality)])
-
-  def thumbnails(self, fname, option_list):
-    """
-    Create one or more thumbnails of video.
-    @param option_list: a list of tuples like:
-        (time, outfile, size=None, quality=DEFAULT_JPEG_QUALITY)
-        see documentation of `converter.FFMpeg.thumbnail()` for details.
-
-    >>> FFMpeg().thumbnails('test1.ogg', [(5, '/tmp/shot.png', '320x240'),
-    >>>                                   (10, '/tmp/shot2.png', None, 5)])
-    """
-    if not os.path.exists(fname):
-      raise OSError("No such file: " + fname)
-
-    cmds = [self.ffmpeg_path, "-i", fname, "-y", "-an"]
-    for thumb in option_list:
-      if len(thumb) > 2 and thumb[2]:
-        cmds.extend(["-s", str(thumb[2])])
-
-      cmds.extend(
-        [
-          "-f",
-          "image2",
-          "-vframes",
-          "1",
-          "-ss",
-          str(thumb[0]),
-          thumb[1],
-          "-q:v",
-          str(FFMpeg.DEFAULT_JPEG_QUALITY if len(thumb) < 4 else str(thumb[3])),
-        ]
-      )
-
-    p = self._spawn(cmds)
-    _, stderr_data = p.communicate()
-    if stderr_data == "":
-      raise FFMpegError("Error while calling ffmpeg binary")
-    if any(not os.path.exists(option[1]) for option in option_list):
-      raise FFMpegError("Error creating thumbnail: %s" % stderr_data)

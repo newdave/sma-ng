@@ -6,6 +6,7 @@ Wraps FFMpeg and codec definitions into the Converter class, which translates
 structured option dicts into FFmpeg command-line arguments and runs conversions.
 """
 
+import logging
 import os
 
 from converter.avcodecs import BaseDecoder, attachment_codec_list, audio_codec_list, decoder_list, subtitle_codec_list, video_codec_list
@@ -13,6 +14,9 @@ from converter.ffmpeg import FFMpeg, FFMpegConvertError, FFMpegError, is_unknown
 from converter.formats import format_list
 
 __all__ = ["Converter", "ConverterError", "FFMpeg", "FFMpegConvertError", "FFMpegError"]
+
+
+log = logging.getLogger(__name__)
 
 
 class ConverterError(Exception):
@@ -102,11 +106,13 @@ class Converter:
     if not isinstance(opt, dict):
       raise ConverterError("Invalid output specification")
 
-    try:
-      f = opt["format"]
-      format_options = self.formats[f]().parse_options(opt)
-    except:
-      format_options = []
+    f = opt.get("format")
+    if f is not None:
+      try:
+        format_options = self.formats[f]().parse_options(opt)
+      except KeyError:
+        log.warning("Unknown output format %r; emitting no format options", f)
+        format_options = []
 
     if "source" not in opt or len(opt["source"]) < 1:
       raise ConverterError("No source file provided")
@@ -121,7 +127,7 @@ class Converter:
       if isinstance(y, str):
         y = [y]
 
-      for x in y:
+      for sindex, x in enumerate(y):
         if not os.path.exists(x):
           raise ConverterError("Source file does not exist")
 
@@ -129,7 +135,6 @@ class Converter:
         if "subtitle" in opt and isinstance(opt["subtitle"], dict):
           opt["subtitle"] = [opt["subtitle"]]
 
-        sindex = opt["source"].index(x)
         subs_for_source = [s for s in opt.get("subtitle", []) if isinstance(s, dict) and s.get("source", 0) == sindex]
         if subs_for_source:
           source_options.append("-fix_sub_duration")
@@ -148,7 +153,7 @@ class Converter:
       if isinstance(y, dict):
         y = [y]
 
-      for x in y:
+      for idx, x in enumerate(y):
         if not isinstance(x, dict) or "codec" not in x:
           raise ConverterError("Invalid audio codec specification")
 
@@ -156,9 +161,7 @@ class Converter:
         if c not in self.audio_codecs:
           raise ConverterError("Requested unknown audio codec " + str(c))
 
-        audio_options.extend(self.audio_codecs[c]().parse_options(x, y.index(x)))
-        if audio_options is None:
-          raise ConverterError("Unknown audio codec error")
+        audio_options.extend(self.audio_codecs[c]().parse_options(x, idx))
 
     # Subtitle
     if "subtitle" in opt:
@@ -168,7 +171,7 @@ class Converter:
       if isinstance(y, dict):
         y = [y]
 
-      for x in y:
+      for idx, x in enumerate(y):
         if not isinstance(x, dict) or "codec" not in x:
           raise ConverterError("Invalid subtitle codec specification")
 
@@ -176,9 +179,7 @@ class Converter:
         if c not in self.subtitle_codecs:
           raise ConverterError("Requested unknown subtitle codec " + str(c))
 
-        subtitle_options.extend(self.subtitle_codecs[c]().parse_options(x, y.index(x)))
-        if subtitle_options is None:
-          raise ConverterError("Unknown subtitle codec error")
+        subtitle_options.extend(self.subtitle_codecs[c]().parse_options(x, idx))
 
     # Attachments
     if "attachment" in opt:
@@ -188,7 +189,7 @@ class Converter:
       if isinstance(y, dict):
         y = [y]
 
-      for x in y:
+      for idx, x in enumerate(y):
         if not isinstance(x, dict) or "codec" not in x:
           raise ConverterError("Invalid attachment codec specification")
 
@@ -202,9 +203,7 @@ class Converter:
         if c not in self.attachment_codecs:
           raise ConverterError("Requested unknown attachment codec " + str(c))
 
-        attachment_options.extend(self.attachment_codecs[c]().parse_options(x, y.index(x)))
-        if attachment_options is None:
-          raise ConverterError("Unknown attachment codec error")
+        attachment_options.extend(self.attachment_codecs[c]().parse_options(x, idx))
 
     if "video" in opt:
       x = opt["video"]
@@ -216,8 +215,6 @@ class Converter:
         raise ConverterError("Requested unknown video codec " + str(c))
 
       video_options = self.video_codecs[c]().parse_options(x)
-      if video_options is None:
-        raise ConverterError("Unknown video codec error")
 
     metadata_options = ["-map_metadata", "-1"] if strip_metadata else []
 
@@ -253,8 +250,9 @@ class Converter:
     outfile = infile
     infile = infile + ".tag"
     i = 2
+    base = infile
     while os.path.isfile(infile):
-      infile = infile + "." + str(i)
+      infile = "%s.%d" % (base, i)
       i += 1
 
     os.rename(outfile, infile)
@@ -423,17 +421,3 @@ class Converter:
       return self.ffmpeg.framedata(fname)
     except FFMpegError:
       return None
-
-  def thumbnail(self, fname, time, outfile, size=None, quality=FFMpeg.DEFAULT_JPEG_QUALITY):
-    """
-    Create a thumbnail of the media file. See the documentation of
-    converter.FFMpeg.thumbnail() for details.
-    """
-    return self.ffmpeg.thumbnail(fname, time, outfile, size, quality)
-
-  def thumbnails(self, fname, option_list):
-    """
-    Create one or more thumbnail of the media file. See the documentation
-    of converter.FFMpeg.thumbnails() for details.
-    """
-    return self.ffmpeg.thumbnails(fname, option_list)
