@@ -181,6 +181,20 @@ Compose never bundles PostgreSQL. The `-pg` profiles run the same container as t
 `daemon.db-url` at an external server. A cluster needs one shared PostgreSQL server; SQLite suits a single node. The
 service name is `sma-<profile>` (for example `sma-intel-pg`), and the container is always named `sma-ng`.
 
+#### AppArmor on nested LXC hosts
+
+The compose profiles keep Docker's default AppArmor profile. Hosts where `dockerd` runs nested inside an LXC container
+need `apparmor=unconfined`: the host's `docker-default` profile denies AF_UNIX socket creation there, which stops
+PostgreSQL (`cannot create /var/run/postgresql/.s.PGSQL.5432`) and Python AF_UNIX users in the daemon. Older releases
+set it on every profile; it is now opt-in because it removes AppArmor confinement from the container.
+
+On such a host, copy `docker/docker-compose.override.yml.example` to `docker-compose.override.yml` next to
+`docker-compose.yml` (in `docker_compose_dir`, by default `<deploy_dir>/docker`) and uncomment the
+`security_opt: [apparmor=unconfined]` entry for your profile's service. Compose merges the override automatically.
+`deploy:docker` syncs only `docker-compose.yml`, so it never overwrites the override. Re-run `deploy:docker` with
+`FORCE_RECREATE=1` (or `docker compose --profile <profile> up -d --force-recreate`) after adding it, because a
+restart does not apply new security options.
+
 ### Configuration
 
 Copy the sample and fill in your details:

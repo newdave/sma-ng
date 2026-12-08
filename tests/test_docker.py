@@ -412,6 +412,26 @@ class TestComposeBaseService:
     assert any("daemon.env" in str(e) for e in env_file)
 
 
+class TestComposeAppArmor:
+  def test_no_profile_disables_apparmor(self, compose):
+    # apparmor=unconfined is a nested-LXC workaround; it is opt-in via the override example.
+    for name, service in compose["services"].items():
+      assert "apparmor=unconfined" not in (service.get("security_opt") or []), name
+
+  def test_override_example_documents_opt_in(self):
+    example = _read("docker/docker-compose.override.yml.example")
+    for name in _load_yaml("docker/docker-compose.yml")["services"]:
+      assert f"{name}:" in example
+    assert "apparmor=unconfined" in example
+    assert "LXC" in example
+    assert "services: {}" in example  # copying it unchanged must stay a valid no-op
+
+  def test_deployment_docs_explain_opt_in(self):
+    doc = _read("docs/deployment.md")
+    assert "AppArmor on nested LXC hosts" in doc
+    assert "docker-compose.override.yml" in doc
+
+
 class TestComposeGpuProfiles:
   def test_nvidia_profile_exists(self, compose):
     assert "sma-nvidia" in compose["services"]
