@@ -1,0 +1,37 @@
+docs/deployment.md
+  s_98a439840fd088::t_38b2b702a7fe7f 87,351-373
+  s_98a439840fd088::t_859c0d0083b5cc 374-375
+.mise/shared/deploy/lib.sh
+  s_98a439840fd088::t_259207bff07773 353-371
+AGENTS.md
+  s_98a439840fd088::t_38b2b702a7fe7f 158,175
+CLAUDE.md
+  s_98a439840fd088::t_38b2b702a7fe7f 215,232
+scripts/plane_close_deployed.py
+  s_98a439840fd088::t_8a729f65fde329 1-177,179-194,196-204,206-223
+  s_98a439840fd088::t_a91ea2f7413d7a 195
+  s_98a439840fd088::t_f2617ebc1bbe3a 178,205
+tests/test_plane_close_deployed.py
+  s_98a439840fd088::t_3600de2596be15 1-80,82-211
+  s_98a439840fd088::t_a44058fe76839f 81
+tests/test_deploy_tasks.py
+  s_98a439840fd088::t_38b2b702a7fe7f 352-357
+.mise/tasks/deploy/remote
+  s_98a439840fd088::t_259207bff07773 2,6-8,17-41,51-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7c4610559decc15e483636eaae6701e066aae59a",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
