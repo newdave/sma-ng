@@ -1,0 +1,27 @@
+tests/test_converter_core_fixes.py
+  s_98a439840fd088::t_3f8268b7fee8eb 1-87
+tests/test_converter_extended.py
+  s_98a439840fd088::t_6b55eee010c2ae 2
+tests/test_ffmpeg_extended.py
+  s_98a439840fd088::t_6b55eee010c2ae 3
+converter/__init__.py
+  s_98a439840fd088::t_c607e95be7b90f 9,19-21,109-115,130,156,164,174,182,192,206,253,255
+converter/ffmpeg.py
+  s_98a439840fd088::t_ed1b7c8d009cf5 415,417,421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "926fa9b519c018b56d99838e5bafd7169747f0c6",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
