@@ -103,3 +103,16 @@ class TestProgressPayload:
 
   def test_malformed_number_is_none(self):
     assert child_events.progress_payload("frame=1 fps=1.2.3")["fps"] is None
+
+  @pytest.mark.parametrize(
+    ("line", "speed"),
+    [
+      ("frame=    1 fps=0.0 q=-1.0 size=       0KiB time=00:00:00.04 bitrate=   9.6kbits/s speed=5.39e+03x", 5390.0),
+      ("frame=    1 fps=0.0 q=-1.0 size=       0KiB time=00:00:00.00 bitrate=N/A speed=1e-05x", 1e-05),
+    ],
+  )
+  def test_exponent_speed(self, line, speed):
+    assert child_events.progress_payload(line)["speed"] == pytest.approx(speed)
+
+  def test_non_finite_number_is_none(self):
+    assert child_events.progress_payload("frame=1 fps=1.0 speed=1e999x")["speed"] is None

@@ -425,6 +425,9 @@ class TestRunConversionInner:
     assert worker._build_progress_payload(event, 600.0, 0.0, 5.0) == {"elapsed": "00:00:05"}
     # No source duration: no percent or remaining, timecode still reported.
     assert worker._build_progress_payload({"time_seconds": 5.0}, None, 0.0, 5.0) == {"elapsed": "00:00:05", "timecode": "00:00:05"}
+    # Non-finite numbers (JSON Infinity/NaN) are dropped, never emitted.
+    nan_event = {"time_seconds": float("inf"), "fps": float("nan"), "speed": float("inf"), "bitrate_kbps": float("-inf")}
+    assert worker._build_progress_payload(nan_event, 600.0, 0.0, 5.0) == {"elapsed": "00:00:05"}
     # Zero speed falls back to an elapsed-based estimate.
     assert worker._build_progress_payload({"time_seconds": 60.0, "speed": 0}, 600.0, 0.0, 10.0)["remaining"] == "00:01:30"
 
@@ -1049,6 +1052,35 @@ class TestEventLogLinesAreNotScraped:
     assert result == (True, None, None)
     # Frames without a type are not events: they are logged as plain output.
     assert [c.args[1] for c in config_logger.log.call_args_list] == ["SMA_EVENT {not json", 'SMA_EVENT {"event":"ffmpeg.attempts"}']
+
+  def test_bad_progress_frames_never_end_the_read_loop(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    worker.progress_log_interval = 0
+    config_logger = mock.MagicMock()
+    worker.config_log_manager.get_logger.return_value = config_logger
+    lines = [
+      'SMA_EVENT {"fps":NaN,"speed":Infinity,"time_seconds":Infinity,"type":"ffmpeg.progress"}',
+      _frame("ffmpeg.progress", {"time_seconds": 1.0}),
+      _frame("sma.final_output", {"path": "/out.mp4"}),
+    ]
+    real_build = worker._build_progress_payload
+    calls = []
+
+    def flaky(*a, **k):
+      calls.append(1)
+      if len(calls) == 2:
+        raise ValueError("boom")
+      return real_build(*a, **k)
+
+    worker._build_progress_payload = flaky
+    with mock.patch("subprocess.Popen", return_value=_make_fake_process(lines, returncode=0)):
+      result = worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
+    assert result == (True, "/out.mp4", None)
+    progress_logs = [c.args[0] for c in config_logger.info.call_args_list if str(c.args[0]).startswith("Progress: ")]
+    assert len(progress_logs) == 1
+    assert "NaN" not in progress_logs[0] and "Infinity" not in progress_logs[0]
 
   def test_handler_error_is_logged_not_raised(self):
     worker = _make_worker()

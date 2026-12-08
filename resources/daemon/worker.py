@@ -1,6 +1,7 @@
 import glob
 import json
 import logging
+import math
 import os
 import shutil
 import signal
@@ -245,8 +246,8 @@ def _load_settings_for_preflight(config_file, profile, logger):
 
 
 def _number(value):
-  """*value* as a float when it is a real number (not a bool), else None."""
-  if isinstance(value, (int, float)) and not isinstance(value, bool):
+  """*value* as a float when it is a finite real number (not a bool), else None."""
+  if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
     return float(value)
   return None
 
@@ -1015,7 +1016,12 @@ class ConversionWorker(threading.Thread):
           elif etype == child_events.PROGRESS:
             # Throttle progress logging; /jobs reads the latest payload.
             now = time.monotonic()
-            progress = self._build_progress_payload(event, total_duration_secs, start_time, now)
+            try:
+              progress = self._build_progress_payload(event, total_duration_secs, start_time, now)
+            except Exception:
+              # A bad progress frame must never end the read loop (and the job with it).
+              self.log.debug("Ignoring malformed progress event for job %d" % job_id, exc_info=True)
+              continue
             self._job_progress[job_id] = progress
             if now - _last_progress_log >= self.progress_log_interval:
               config_logger.info("Progress: %s" % json.dumps(progress))

@@ -659,6 +659,13 @@ The human log lines are unchanged: the `ffmpeg.attempts`, `output.verify` and `s
 stats lines are replaced by `ffmpeg.progress` frames; the throttled `Progress:` log line is unchanged. Without
 `--job-id` no frames are printed, and a non-terminal run prints the raw stats lines as before.
 
+The worker always runs the `manual.py` of its own install, so a daemon never runs an older child. After an in-place
+update of a non-Docker install (for example `git pull`) while the daemon runs, the old daemon process runs the new
+child until it restarts. That daemon does not know `ffmpeg.progress` frames: it writes each one (about two a second)
+as an `INFO` line to the per-config log and the job's stored output, and `GET /jobs/<id>` shows no `progress`. Job
+facts are not counted twice. Restart the daemon after an in-place update. Docker images ship the daemon and child
+together and are not affected.
+
 ### FFmpeg Failure Sidecars
 
 When a transcode fails, SMA writes the **complete** ffmpeg stderr (the multi-KB
