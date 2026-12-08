@@ -319,20 +319,52 @@ class TestPostgreSQLLogHandler:
     release.set()
     handler.close()
 
-  def test_insert_failure_is_counted_and_reported_once(self, caplog):
+  def test_insert_failure_is_counted_and_reported_once(self):
+    # Capture on the handler's own logger: caplog sits on root, and DAEMON
+    # stops propagating once resources.log has configured logging.
+    class _ListHandler(logging.Handler):
+      def __init__(self):
+        super().__init__()
+        self.records = []
+
+      def emit(self, record):
+        self.records.append(record)
+
+    capture = _ListHandler()
+    self_logger = logging.getLogger("DAEMON.db_log_handler")
+    saved_level = self_logger.level
+    self_logger.addHandler(capture)
+    self_logger.setLevel(logging.WARNING)
     db = mock.MagicMock()
     db.insert_logs.side_effect = RuntimeError("DB down")
     handler = self._handler(db)
-    with caplog.at_level(logging.WARNING, logger="DAEMON.db_log_handler"):
+    try:
+      # flush() returns only after the writer thread has written (and
+      # reported) the batch, so no sleep is needed.
       handler.emit(self._make_record("a"))
       handler.flush()
       handler.emit(self._make_record("b"))
       handler.flush()
+    finally:
+      self_logger.removeHandler(capture)
+      self_logger.setLevel(saved_level)
+      handler.close()
     assert handler.failed_batches == 2
-    warnings = [r for r in caplog.records if r.name == "DAEMON.db_log_handler"]
-    assert len(warnings) == 1
-    assert "\n" not in warnings[0].getMessage()
-    handler.close()
+    assert len(capture.records) == 1
+    assert "\n" not in capture.records[0].getMessage()
+
+  def test_first_failure_is_reported_right_after_boot(self):
+    # time.monotonic() can be below the report interval on a fresh host.
+    db = mock.MagicMock()
+    db.insert_logs.side_effect = RuntimeError("DB down")
+    handler = self._handler(db)
+    try:
+      with mock.patch.object(logging.getLogger("DAEMON.db_log_handler"), "warning") as warn:
+        with mock.patch("time.monotonic", return_value=5.0):
+          handler._write([{"message": "x"}])
+      warn.assert_called_once()
+    finally:
+      handler.close()
 
   def test_own_failure_records_are_not_queued(self):
     db = mock.MagicMock()

@@ -44,7 +44,9 @@ class PostgreSQLLogHandler(logging.Handler):
     self._closed = False
     self.dropped_records = 0
     self.failed_batches = 0
-    self._last_failure_log = 0.0
+    # None, not 0.0: time.monotonic() may be under the interval right after
+    # boot, which would suppress the first failure warning.
+    self._last_failure_log: float | None = None
     self.setFormatter(SingleLineFormatter("%(message)s"))
     # A filter runs before Handler.handle() takes the handler lock. Dropping
     # the handler's own failure warnings there (not in emit) keeps the writer
@@ -104,7 +106,7 @@ class PostgreSQLLogHandler(logging.Handler):
     except Exception as e:
       self.failed_batches += 1
       now = time.monotonic()
-      if now - self._last_failure_log >= _FAILURE_LOG_INTERVAL:
+      if self._last_failure_log is None or now - self._last_failure_log >= _FAILURE_LOG_INTERVAL:
         self._last_failure_log = now
         logging.getLogger(_SELF_LOGGER).warning("Could not store %d log record(s) in the database (%d failed batch(es) so far): %s" % (len(batch), self.failed_batches, type(e).__name__))
 
