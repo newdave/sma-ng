@@ -1,0 +1,21 @@
+manual.py
+  s_96680baba0d6fc::t_bc6955a2ca1e37 460,464,483,485,496,508-509,516,520,527,532,636,891
+tests/test_manual.py
+  s_96680baba0d6fc::t_40d5bbdbba0488 43,46,49,64,66,70,80,91,97,114,121,127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ff25fe3019f5d900c1eaff6526d42c0c6b6f4ea6",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
