@@ -1,0 +1,21 @@
+tests/test_handler.py
+  s_98a439840fd088::t_c02c9a973d804a 3825-3858
+resources/daemon/queueing.py
+  s_98a439840fd088::t_757a529974dce6 120-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "304a1d38c6f8cc7fa0047e4f08a206b622a49feb",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
