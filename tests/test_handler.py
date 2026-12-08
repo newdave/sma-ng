@@ -3822,6 +3822,40 @@ class TestPathContainment:
     assert "outside configured media roots" in _get_response_body(h)["error"]
     h.server.job_db.add_job.assert_not_called()
 
+  @staticmethod
+  def _post(h_factory, root, path, payload_extra=None):
+    payload = {"path": path, **(payload_extra or {})}
+    data = json.dumps(payload).encode()
+    h = h_factory(root, method="POST", body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    h.server.job_db.is_distributed = False
+    return h
+
+  @pytest.mark.parametrize("endpoint,extra", [("/jobs", {"kind": "repair"}), ("/jobs", {}), ("/webhook/generic", {}), ("/convert", {})])
+  @pytest.mark.parametrize("case", ["dotdot", "absolute", "symlink"])
+  def test_endpoints_refuse_paths_outside_roots(self, tmp_path, endpoint, extra, case):
+    root, outside = self._setup(tmp_path)
+    if case == "dotdot":
+      path = str(root / ".." / "outside" / "a.mkv")
+    elif case == "absolute":
+      path = str(outside / "a.mkv")
+    else:
+      (root / "esc").symlink_to(outside)
+      path = str(root / "esc" / "a.mkv")
+    h = self._post(self._handler, root, path, extra)
+    h.path = endpoint
+    h.do_POST()
+    assert h._response_code == 403
+    assert "outside configured media roots" in _get_response_body(h)["error"]
+    h.server.job_db.add_job.assert_not_called()
+
+  def test_endpoint_accepts_path_inside_root(self, tmp_path):
+    root, _ = self._setup(tmp_path)
+    (root / "b.mkv").write_text("")
+    h = self._post(self._handler, root, str(root / "b.mkv"), {"kind": "repair"})
+    h.path = "/jobs"
+    h.do_POST()
+    assert h._response_code == 202
+
 
 class TestPublicJobSizeChange:
   @pytest.mark.parametrize(
