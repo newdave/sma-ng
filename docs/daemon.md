@@ -1290,6 +1290,13 @@ zero-loss upgrade, recover a stale node — see
 All nodes write log entries to the shared `logs` PostgreSQL table. The Cluster Logs section of the admin page
 aggregates entries from every node.
 
+Each node writes its records from a background thread in batches of 50, or every 5 seconds when fewer are
+waiting, so a record appears in the table within about 5 seconds. Pending records are written when the daemon
+shuts down or restarts. A slow or unavailable database never blocks logging: if the in-memory queue fills
+(10,000 records) further records are dropped, and failed inserts are reported at most once a minute as a
+`Could not store N log record(s) in the database` warning in the node's local log. Each stored message is one
+line: line breaks, including those in exception tracebacks, appear as ` ⏎ `.
+
 Filter controls:
 
 - **Node** — show logs from one node or all nodes

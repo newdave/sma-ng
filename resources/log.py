@@ -389,7 +389,7 @@ def _is_structured_handler(handler):
   - JSONFormatter writes its own line-bounded NDJSON; double-formatting
     would corrupt the JSON.
   - PostgreSQLLogHandler stores structured fields in the cluster ``logs``
-    table and renders them server-side; the formatter is irrelevant there.
+    table and sets its own message-only SingleLineFormatter.
   """
   fmt = handler.formatter
   if JSONFormatter is not None and isinstance(fmt, JSONFormatter):

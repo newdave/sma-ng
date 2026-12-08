@@ -13,7 +13,9 @@ import logging
 import os
 import socket
 import threading
+import time
 import uuid
+import weakref
 from datetime import UTC
 from unittest import mock
 
@@ -240,131 +242,185 @@ class TestWorkerPoolDrainPause:
 # ---------------------------------------------------------------------------
 
 
+def _sent_messages(db):
+  return [r["message"] for call in db.insert_logs.call_args_list for r in call[0][0]]
+
+
 class TestPostgreSQLLogHandler:
   """Tests for PostgreSQLLogHandler in resources/daemon/db_log_handler.py."""
 
-  def _make_record(self, msg="test message", level=logging.INFO, name="test.logger"):
-    record = logging.LogRecord(
-      name=name,
-      level=level,
-      pathname="",
-      lineno=0,
-      msg=msg,
-      args=(),
-      exc_info=None,
-    )
-    return record
+  def _make_record(self, msg="test message", level=logging.INFO, name="test.logger", exc_info=None):
+    return logging.LogRecord(name=name, level=level, pathname="", lineno=0, msg=msg, args=(), exc_info=exc_info)
 
-  def test_emit_buffers_record_into_batch(self):
-    db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=10)
-    handler.emit(self._make_record("hello"))
-    assert len(handler._batch) == 1
-    assert handler._batch[0]["message"] == "hello"
-    assert handler._batch[0]["node_id"] == "node-1"
-    assert handler._batch[0]["level"] == "INFO"
-    assert handler._batch[0]["logger"] == "test.logger"
+  def _handler(self, db, **kwargs):
+    kwargs.setdefault("batch_size", 50)
+    kwargs.setdefault("flush_interval", 30.0)
+    return PostgreSQLLogHandler(db, node_id="node-1", **kwargs)
 
-  def test_emit_does_not_flush_before_batch_size_reached(self):
+  def test_flush_writes_buffered_records_with_fields(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=5)
+    handler = self._handler(db)
+    handler.emit(self._make_record("hello", level=logging.WARNING))
+    handler.flush()
+    sent = db.insert_logs.call_args[0][0]
+    assert sent == [{"node_id": "node-1", "level": "WARNING", "logger": "test.logger", "message": "hello"}]
+    handler.close()
+
+  def test_emit_does_not_write_before_batch_size_or_interval(self):
+    db = mock.MagicMock()
+    handler = self._handler(db, batch_size=5)
     for i in range(4):
       handler.emit(self._make_record(f"msg{i}"))
+    time.sleep(0.2)
     db.insert_logs.assert_not_called()
-    assert len(handler._batch) == 4
+    handler.close()
 
-  def test_emit_flushes_automatically_when_batch_size_reached(self):
+  def test_batch_size_triggers_background_write(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=3)
+    written = threading.Event()
+    db.insert_logs.side_effect = lambda batch: written.set()
+    handler = self._handler(db, batch_size=3)
     for i in range(3):
       handler.emit(self._make_record(f"msg{i}"))
-    db.insert_logs.assert_called_once()
-    assert len(handler._batch) == 0
+    assert written.wait(2)
+    assert _sent_messages(db) == ["msg0", "msg1", "msg2"]
+    handler.close()
 
-  def test_flush_calls_insert_logs_with_buffered_records(self):
+  def test_records_flush_after_interval_without_further_logging(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
-    handler.emit(self._make_record("alpha"))
-    handler.emit(self._make_record("beta"))
-    handler.flush()
-    db.insert_logs.assert_called_once()
-    sent = db.insert_logs.call_args[0][0]
-    messages = [r["message"] for r in sent]
-    assert "alpha" in messages
-    assert "beta" in messages
+    written = threading.Event()
+    db.insert_logs.side_effect = lambda batch: written.set()
+    handler = self._handler(db, flush_interval=0.2)
+    handler.emit(self._make_record("idle node last words"))
+    assert written.wait(3)
+    assert _sent_messages(db) == ["idle node last words"]
+    handler.close()
 
-  def test_flush_clears_batch_after_sending(self):
+  def test_stalled_insert_does_not_block_emit(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
-    handler.emit(self._make_record("msg"))
-    handler.flush()
-    assert handler._batch == []
+    release = threading.Event()
+    db.insert_logs.side_effect = lambda batch: release.wait(10)
+    handler = self._handler(db, batch_size=1, flush_timeout=0.2)
+    started = time.monotonic()
+    for i in range(200):
+      handler.emit(self._make_record(f"msg{i}"))
+    assert time.monotonic() - started < 1.0
+    release.set()
+    handler.close()
 
-  def test_flush_does_nothing_when_batch_empty(self):
+  def test_full_queue_drops_and_counts_records(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
-    handler.flush()
-    db.insert_logs.assert_not_called()
+    release = threading.Event()
+    db.insert_logs.side_effect = lambda batch: release.wait(10)
+    handler = self._handler(db, batch_size=1, max_queue=2, flush_timeout=0.2)
+    for i in range(10):
+      handler.emit(self._make_record(f"msg{i}"))
+    assert handler.dropped_records > 0
+    release.set()
+    handler.close()
 
-  def test_emit_swallows_exception_from_insert_logs(self):
+  def test_insert_failure_is_counted_and_reported_once(self, caplog):
     db = mock.MagicMock()
     db.insert_logs.side_effect = RuntimeError("DB down")
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=1)
-    handler.emit(self._make_record("will trigger flush"))
+    handler = self._handler(db)
+    with caplog.at_level(logging.WARNING, logger="DAEMON.db_log_handler"):
+      handler.emit(self._make_record("a"))
+      handler.flush()
+      handler.emit(self._make_record("b"))
+      handler.flush()
+    assert handler.failed_batches == 2
+    warnings = [r for r in caplog.records if r.name == "DAEMON.db_log_handler"]
+    assert len(warnings) == 1
+    assert "\n" not in warnings[0].getMessage()
+    handler.close()
 
-  def test_emit_swallows_arbitrary_exception(self):
+  def test_own_failure_records_are_not_queued(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
-    with mock.patch.object(handler, "_lock", side_effect=Exception("lock broken")):
-      handler.emit(self._make_record("crash"))
+    handler = self._handler(db)
+    handler.handle(self._make_record("loop", name="DAEMON.db_log_handler"))
+    handler.flush()
+    db.insert_logs.assert_not_called()
+    handler.close()
 
-  def test_close_flushes_remaining_records(self):
+  def test_shutdown_does_not_stall_when_insert_fails(self):
+    # The failure warning propagates to the DAEMON logger this handler is
+    # attached to; it must be filtered before the handler lock is taken,
+    # or the writer blocks while logging.shutdown() holds that lock.
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
+    db.insert_logs.side_effect = RuntimeError("DB down")
+    handler = self._handler(db, flush_timeout=2.0)
+    daemon_logger = logging.getLogger("DAEMON")
+    daemon_logger.addHandler(handler)
+    try:
+      handler.emit(self._make_record("pending"))
+      started = time.monotonic()
+      with mock.patch("logging._handlerList", [weakref.ref(handler)]):
+        logging.shutdown()
+      assert time.monotonic() - started < 1.0
+      assert handler.failed_batches == 1
+    finally:
+      daemon_logger.removeHandler(handler)
+
+  def test_traceback_is_folded_onto_one_line(self):
+    db = mock.MagicMock()
+    handler = self._handler(db)
+    try:
+      raise ValueError("bad")
+    except ValueError:
+      import sys
+
+      handler.emit(self._make_record("failed", level=logging.ERROR, exc_info=sys.exc_info()))
+    handler.flush()
+    message = db.insert_logs.call_args[0][0][0]["message"]
+    assert "\n" not in message
+    assert message.startswith("failed")
+    assert "ValueError: bad" in message
+    handler.close()
+
+  def test_close_flushes_remaining_records_and_stops_writer(self):
+    db = mock.MagicMock()
+    handler = self._handler(db)
     handler.emit(self._make_record("buffered"))
     handler.close()
-    db.insert_logs.assert_called_once()
-    sent = db.insert_logs.call_args[0][0]
-    assert any(r["message"] == "buffered" for r in sent)
+    assert _sent_messages(db) == ["buffered"]
+    assert not handler._writer.is_alive()
+    handler.emit(self._make_record("after close"))
+    handler.flush()
+    assert _sent_messages(db) == ["buffered"]
+
+  def test_logging_shutdown_flushes_before_restart(self):
+    db = mock.MagicMock()
+    handler = self._handler(db)
+    handler.emit(self._make_record("before execv"))
+    with mock.patch("logging._handlerList", [weakref.ref(handler)]):
+      logging.shutdown()
+    assert _sent_messages(db) == ["before execv"]
 
   def test_close_does_not_raise_when_db_fails(self):
     db = mock.MagicMock()
     db.insert_logs.side_effect = RuntimeError("DB gone")
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
+    handler = self._handler(db)
     handler.emit(self._make_record("oops"))
     handler.close()
 
-  def test_multiple_emits_across_batch_boundary(self):
+  def test_message_is_single_line(self):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=2)
-    for i in range(5):
-      handler.emit(self._make_record(f"msg{i}"))
-    assert db.insert_logs.call_count == 2
+    handler = self._handler(db)
+    handler.emit(self._make_record("first\nsecond"))
     handler.flush()
-    assert db.insert_logs.call_count == 3
+    message = db.insert_logs.call_args[0][0][0]["message"]
+    assert "\n" not in message
+    assert message.startswith("first")
+    handler.close()
 
-  def test_records_include_node_id(self):
-    db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="my-node", batch_size=1)
-    handler.emit(self._make_record("check node"))
-    sent = db.insert_logs.call_args[0][0]
-    assert all(r["node_id"] == "my-node" for r in sent)
-
-  @pytest.mark.parametrize(
-    "level,expected",
-    [
-      (logging.DEBUG, "DEBUG"),
-      (logging.INFO, "INFO"),
-      (logging.WARNING, "WARNING"),
-      (logging.ERROR, "ERROR"),
-      (logging.CRITICAL, "CRITICAL"),
-    ],
-  )
+  @pytest.mark.parametrize("level,expected", [(logging.DEBUG, "DEBUG"), (logging.ERROR, "ERROR"), (logging.CRITICAL, "CRITICAL")])
   def test_emit_records_correct_level_name(self, level, expected):
     db = mock.MagicMock()
-    handler = PostgreSQLLogHandler(db, node_id="node-1", batch_size=50)
+    handler = self._handler(db)
     handler.emit(self._make_record("lvl test", level=level))
-    assert handler._batch[0]["level"] == expected
+    handler.flush()
+    assert db.insert_logs.call_args[0][0][0]["level"] == expected
+    handler.close()
 
 
 # ---------------------------------------------------------------------------
