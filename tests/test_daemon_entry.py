@@ -111,6 +111,55 @@ class TestRunSmokeTest:
 
 
 # ---------------------------------------------------------------------------
+# main() — restart re-exec on the main thread
+# ---------------------------------------------------------------------------
+
+
+def _run_main_until_serve_returns(mock_server):
+  pcm = _make_pcm(db_url="postgresql://localhost/sma")
+  with (
+    patch("sys.argv", ["daemon.py"]),
+    patch("daemon.PathConfigManager", return_value=pcm),
+    patch("daemon.ConfigLogManager", return_value=MagicMock()),
+    patch("daemon.ConfigLockManager", return_value=MagicMock()),
+    patch("daemon.PostgreSQLJobDatabase", return_value=MagicMock()),
+    patch("daemon.DaemonServer", return_value=mock_server),
+    patch("daemon._validate_hwaccel"),
+    patch("daemon.signal.signal"),
+  ):
+    daemon_entry.main()
+
+
+class TestDaemonMainRestart:
+  def test_restart_flag_reaches_execv_after_serve_forever_returns(self):
+    from resources.daemon.server import DaemonServer
+
+    mock_server = MagicMock()
+    mock_server.restart_requested = False
+    order = []
+
+    def _serve_forever():
+      # graceful_restart() on a helper thread sets the flag and stops the loop.
+      mock_server.restart_requested = True
+      order.append("serve_forever returned")
+
+    mock_server.serve_forever.side_effect = _serve_forever
+    mock_server.server_close = MagicMock()
+    mock_server.logger = MagicMock()
+    mock_server.exec_restart.side_effect = lambda: DaemonServer.exec_restart(mock_server)
+    with patch("resources.daemon.server.logging.shutdown"), patch("resources.daemon.server.os.execv", side_effect=lambda *a: order.append("execv")) as execv:
+      _run_main_until_serve_returns(mock_server)
+    assert order == ["serve_forever returned", "execv"]
+    execv.assert_called_once()
+
+  def test_plain_shutdown_does_not_exec(self):
+    mock_server = MagicMock()
+    mock_server.restart_requested = False
+    _run_main_until_serve_returns(mock_server)
+    mock_server.exec_restart.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
 # main() — argument parsing
 # ---------------------------------------------------------------------------
 

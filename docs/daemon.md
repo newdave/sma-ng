@@ -823,7 +823,10 @@ never prune that table. A file is recorded there when it is queued, already has 
 job complete within `job-dedupe-window-seconds` (`recently_completed`). Files skipped for `strict-routing`, because
 they already match the output extension, because they sit in a recycle bin, or because their routing-profile lookup
 failed stay unrecorded and are re-checked on
-every scan, so a later config or routing change picks them up. Any file whose extension matches `media-extensions`
+every scan, so a later config or routing change picks them up. The one exception: the running scanner remembers
+files it skipped because they already match the output extension and passes over them until the config is reloaded
+or the daemon restarts, so an already-converted library is not re-evaluated file by file on every scan. A reload or
+shutdown stops a scan in progress at the next directory. Any file whose extension matches `media-extensions`
 is eligible for submission. `.mp4` is excluded from the default list to avoid re-processing already-converted
 output; add it explicitly if you want scanning to pick it up.
 
@@ -1330,6 +1333,13 @@ zero-loss upgrade, recover a stale node — see
 
 All nodes write log entries to the shared `logs` PostgreSQL table. The Cluster Logs section of the admin page
 aggregates entries from every node.
+
+Each node writes its records from a background thread in batches of 50, or every 5 seconds when fewer are
+waiting, so a record appears in the table within about 5 seconds. Pending records are written when the daemon
+shuts down or restarts. A slow or unavailable database never blocks logging: if the in-memory queue fills
+(10,000 records) further records are dropped, and failed inserts are reported at most once a minute as a
+`Could not store N log record(s) in the database` warning in the node's local log. Each stored message is one
+line: line breaks, including those in exception tracebacks, appear as ` ⏎ `.
 
 Filter controls:
 

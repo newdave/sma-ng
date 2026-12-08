@@ -1,6 +1,7 @@
 import configparser
 import ipaddress
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -127,6 +128,9 @@ class DaemonServer(ThreadingHTTPServer):
     self.node_id = resolve_node_id()
     self.detected_hwaccel: str = ""
     self.started_at = datetime.now().astimezone()
+    # Set by graceful_restart(); main() re-execs via exec_restart() once
+    # serve_forever() returns on the main thread.
+    self.restart_requested = False
     self.version = _VERSION
     self.commit = _COMMIT
     self._cli_api_key = cli_api_key
@@ -475,10 +479,16 @@ class DaemonServer(ThreadingHTTPServer):
       self.logger.error("Configuration reload failed; keeping previous runtime settings.")
       return False
 
-    # Re-apply runtime settings from CLI/config only.
-    self.api_key = self._cli_api_key or self.path_config_manager.api_key
-    self.basic_auth = self._cli_basic_auth or self.path_config_manager.basic_auth
-    self.trusted_networks = list(self.path_config_manager.trusted_networks or [])
+    # Re-apply runtime settings from CLI/config only. The auth settings are
+    # swapped together so a request never pairs an old key with new
+    # trusted networks (or the reverse).
+    self.__dict__.update(
+      {
+        "api_key": self._cli_api_key or self.path_config_manager.api_key,
+        "basic_auth": self._cli_basic_auth or self.path_config_manager.basic_auth,
+        "trusted_networks": list(self.path_config_manager.trusted_networks or []),
+      }
+    )
     new_ffmpeg_dir = self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir
     for worker in self.worker_pool._workers:
       worker.ffmpeg_dir = new_ffmpeg_dir
@@ -628,10 +638,29 @@ class DaemonServer(ThreadingHTTPServer):
     self.library_audit_worker_thread.join(timeout=5)
 
   def graceful_restart(self):
-    """Drain active conversions then re-exec the daemon process."""
+    """Drain active conversions, then stop serve_forever() for a re-exec.
+
+    Runs on a helper thread (SIGHUP, /restart, cluster restart command), so
+    it must not call execv itself: once serve_forever() returns the main
+    thread exits and interpreter shutdown can kill this daemon thread before
+    execv runs, leaving the process stopped instead of restarted. It sets
+    ``restart_requested`` and main() calls exec_restart() on the main thread.
+    """
     self.logger.info("Graceful restart — waiting for active conversions to finish...")
+    self.restart_requested = True
     self._stop_and_drain("restarting")
     super().shutdown()
+
+  def exec_restart(self):
+    """Replace this process with a fresh daemon. Call from the main thread."""
+    self.logger.info("Re-executing daemon process.")
+    try:
+      self.server_close()
+    except Exception:
+      self.logger.warning("Could not close the listening socket before restart", exc_info=True)
+    # Flush every handler (including the buffered database log handler)
+    # before execv replaces the process image and drops their buffers.
+    logging.shutdown()
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
   def shutdown(self):

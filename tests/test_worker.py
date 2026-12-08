@@ -697,6 +697,9 @@ class TestConversionWorkerRun:
     worker.run()
     db.complete_job.assert_called_once()
     assert db.complete_job.call_args[0][0] == 99
+    # One config per daemon: the claim no longer excludes "locked" configs.
+    assert "exclude_configs" not in db.claim_next_job.call_args.kwargs
+    lock_mgr.get_locked_configs.assert_not_called()
 
   def test_run_skips_claim_when_node_not_approved(self):
     db = mock.MagicMock()

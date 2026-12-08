@@ -248,7 +248,6 @@ def main():
   from resources.daemon.constants import FFMPEG_STDERR_DIR
 
   log.info("FFmpeg failure stderr sidecars: %s" % FFMPEG_STDERR_DIR)
-  log.debug("Concurrency: One process per config (jobs for same config queue)")
   if job_timeout_seconds:
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
@@ -336,6 +335,11 @@ def main():
     signal.signal(signal.SIGHUP, _restart)
 
     server.serve_forever()
+
+    # graceful_restart() runs on a helper thread and only stops the loop;
+    # the re-exec happens here so interpreter shutdown cannot pre-empt it.
+    if server.restart_requested is True:
+      server.exec_restart()
 
   except Exception as e:
     log.exception("Server error: %s" % e)

@@ -6,7 +6,7 @@ import time
 from resources.daemon import job_kinds, metrics_prom, storage
 from resources.daemon.db import NO_CLAIM_TOKEN
 from resources.daemon.log_archiver import LogArchiver
-from resources.daemon.queueing import PROFILE_LOOKUP_FAILED, QUEUED, REFUSED, SKIP_RECENTLY_COMPLETED, SKIPPED, queue_media_path
+from resources.daemon.queueing import PROFILE_LOOKUP_FAILED, QUEUED, REFUSED, SKIP_RECENTLY_COMPLETED, SKIP_SAME_EXTENSION, SKIPPED, queue_media_path
 from resources.library_audit.engine import AuditEngine
 from resources.library_audit.enumerator import enumerate_paths
 from resources.log import getLogger
@@ -225,6 +225,13 @@ class ScannerThread(_StoppableThread):
     self.log = logger
     # Per-entry next-run timestamps so each path has its own schedule.
     self._next_run = {}
+    # Files skipped as already in the output extension, per scan dir. They are
+    # deliberately not recorded as scanned (a config change may make them
+    # eligible), so without this memory every scan of a converted library
+    # re-evaluated every file. Valid only for the config object they were
+    # judged against: a reload swaps path_config_manager._cfg and clears it.
+    self._same_ext_skips: dict[str, set[str]] = {}
+    self._same_ext_cfg = None
 
   def run(self):
     if not self.scan_paths:
@@ -264,6 +271,14 @@ class ScannerThread(_StoppableThread):
 
     allowed = self.path_config_manager.media_extensions
 
+    cfg = getattr(self.path_config_manager, "_cfg", None)
+    if cfg is not self._same_ext_cfg:
+      self._same_ext_skips = {}
+      self._same_ext_cfg = cfg
+    known_skips = self._same_ext_skips.get(scan_dir, set())
+    # Rebuilt each scan so deleted files drop out of the memory.
+    still_skipped = set()
+
     # Walk lazily via os.scandir; filter_unscanned is called in batches so
     # we never hold the entire tree in memory at once.
     _BATCH = 500
@@ -273,6 +288,10 @@ class ScannerThread(_StoppableThread):
 
     stack = [scan_dir]
     while stack:
+      # Checked per directory so a reload or shutdown never waits on a full
+      # walk of a large library (reload only joins the old scanner for 5s).
+      if not self.running:
+        return 0
       current = stack.pop()
       try:
         with os.scandir(current) as it:
@@ -289,8 +308,11 @@ class ScannerThread(_StoppableThread):
             else:
               ext = os.path.splitext(entry.name)[1].lower()
               if ext in allowed:
-                batch.append(entry.path)
                 total_seen += 1
+                if entry.path in known_skips:
+                  still_skipped.add(entry.path)
+                  continue
+                batch.append(entry.path)
                 if len(batch) >= _BATCH:
                   unscanned.extend(self.job_db.filter_unscanned(batch))
                   batch = []
@@ -306,7 +328,8 @@ class ScannerThread(_StoppableThread):
       return 0
 
     if not unscanned:
-      self.log.debug("Scanner: all %d file(s) in %s already scanned" % (total_seen, scan_dir))
+      self._same_ext_skips[scan_dir] = still_skipped
+      self.log.debug("Scanner: all %d file(s) in %s already scanned or in the output extension" % (total_seen, scan_dir))
       return 0
 
     self.log.info("Scanner: found %d new file(s) in %s" % (len(unscanned), scan_dir))
@@ -316,6 +339,8 @@ class ScannerThread(_StoppableThread):
     # so they are picked up once a matching routing rule is added.
     handled = []
     for filepath in unscanned:
+      if not self.running:
+        break
       # Apply path rewrite before config resolution and job submission
       submit_path = filepath
       if rewrite_from and rewrite_to and filepath.startswith(rewrite_from):
@@ -338,6 +363,8 @@ class ScannerThread(_StoppableThread):
         continue
       if result.status == SKIPPED and result.reason != SKIP_RECENTLY_COMPLETED:
         # Left unrecorded, like strict-routing skips, so a config change can pick the file up later.
+        if result.reason == SKIP_SAME_EXTENSION:
+          still_skipped.add(filepath)
         self.log.debug("Scanner skipped %s (%s)" % (result.path, result.reason))
         continue
 
@@ -352,6 +379,8 @@ class ScannerThread(_StoppableThread):
 
     if handled:
       self.job_db.record_scanned(handled)
+    if self.running:
+      self._same_ext_skips[scan_dir] = still_skipped
 
     if queued:
       self.log.info("Scanner: queued %d new job(s) from %s" % (queued, scan_dir))

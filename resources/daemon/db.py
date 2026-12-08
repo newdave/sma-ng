@@ -3001,9 +3001,9 @@ class PostgreSQLJobDatabase:
     """
     if not records:
       return
-    # Called from the log handler inside emit(), possibly by a thread that
-    # already holds a connection: never wait for a slot, or a full pool
-    # stalls every thread that logs. The handler drops a batch that fails.
+    # Called from the log handler's background writer thread. Never wait for
+    # a slot: a full pool would otherwise hold up the bounded shutdown and
+    # restart flush. The handler counts and reports a batch that fails.
     with self._conn(timeout=0) as conn:
       with conn.cursor() as cur:
         cur.executemany(
