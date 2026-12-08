@@ -1,0 +1,34 @@
+setup/post_process/qbittorrent_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 32-41,43-45,48-56,61
+setup/post_process/sabnzbd_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 37-46,48-50,53-61,66
+setup/post_process/radarr_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 30-39,41-43,46-54,57,63
+setup/post_process/deluge_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 31-40,42-44,47-55,60
+setup/post_process/nzbget_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 52-61,63-65,68-76,81
+tests/test_post_process_helpers.py
+  s_f1f6fc3326658c::t_1c032cfb600542 33-57
+  s_f1f6fc3326658c::t_8a08612a02e480 6
+setup/post_process/sonarr_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 30-39,41-43,46-54,57,63
+setup/post_process/utorrent_post_process.sh
+  s_f1f6fc3326658c::t_3e8b1d7af27f11 32-41,43-45,48-56,61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bb8d75df2967d335e90d4a77504c8311d03c5224",
+  "prompts": {},
+  "sessions": {
+    "s_f1f6fc3326658c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a649448-44f6-42c4-b247-aacdc4ab0459",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
