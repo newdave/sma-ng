@@ -1,0 +1,24 @@
+docker/docker-compose.override.yml.example
+  s_98a439840fd088::t_57589a02e688df 17-39
+  s_98a439840fd088::t_6f0f201b55e72d 4-16
+docs/deployment.md
+  s_98a439840fd088::t_8b1c1b9a1a34c3 184-197
+tests/test_docker.py
+  s_98a439840fd088::t_c5dc9297195530 415-434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e47e3df384b9a9d8dcc2d11e8ccff520095fe9b6",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
