@@ -1,6 +1,6 @@
 name: Close Plane tasks named in merged commits
-# Owner decision: a commit merged to main that carries `Plane: SMANG-N` closes that task.
-# Only trailer lines select tasks; titles and PR text never do (scripts/plane_close_merged.py).
+# Owner decision: a commit merged to main whose subject or `Plane:` trailer names SMANG-N closes that task.
+# Only the subject and trailer lines select tasks; `Refs:` lines, other body text and PR text never do (scripts/plane_close_merged.py).
 on:
   push:
     branches: [main]

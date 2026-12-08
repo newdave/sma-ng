@@ -8,6 +8,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "plane_close_merged.py"
 spec = importlib.util.spec_from_file_location("plane_close_merged", SCRIPT)
+assert spec is not None and spec.loader is not None
 pcm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pcm)
 
@@ -40,7 +41,7 @@ def repo(tmp_path, monkeypatch):
 
 
 class FakePlane:
-  def __init__(self, tasks, fail=None):
+  def __init__(self, tasks: dict[str, dict], fail=None):
     self.tasks = tasks  # id -> {state, labels, comments}
     self.fail = fail or {}
     self.calls = []
@@ -281,3 +282,29 @@ def test_main_exit_codes(repo, monkeypatch, capsys):
   assert pcm.main(["--toolchain", "tc", "--repo", "bad repo", "--sha", head]) == 2
   assert pcm.main(["--toolchain", "tc", "--repo", "o/r", "--sha", head, "--commit", "zz"]) == 2
   assert "::error::" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+  ("subject", "expected"),
+  [
+    ("fix(arr): path mapping (SMANG-127) (#363)", ["SMANG-127"]),
+    ("fix: SMANG-5 bare token", ["SMANG-5"]),
+    ("fix: both (SMANG-1, SMANG-2) and SMANG-3 (#9)", ["SMANG-1", "SMANG-2", "SMANG-3"]),
+    ("fix: other project ABC-4 and SMANG- nothing", []),
+  ],
+)
+def test_subject_ids(subject, expected):
+  assert pcm.task_ids("", subject) == expected
+
+
+def test_refs_lines_and_body_text_are_ignored():
+  body = "Mentions SMANG-8 in prose\n\nRefs: SMANG-9\nPlane: SMANG-1\n"
+  assert pcm.task_ids(body, "fix: x (SMANG-2)") == ["SMANG-2", "SMANG-1"]
+
+
+def test_plan_uses_subject_ids_and_still_skips_release_commits():
+  commits = [
+    commit("c2" * 20, "", "chore(main): release sma-ng 1.0 (SMANG-3) (#3)"),
+    commit("c1" * 20, "Refs: SMANG-6", "fix: thing (SMANG-4) (#2)"),
+  ]
+  assert pcm.plan(commits) == {"SMANG-4": ("c1" * 20, "fix: thing (SMANG-4) (#2)")}

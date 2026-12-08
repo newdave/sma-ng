@@ -464,7 +464,7 @@ using `deploy:setup` and `deploy:remote`, which manage the same `/opt/sma` layou
 | `plane-check.yml` | Manual dispatch | Calls the Plane MCP server and reads the configured project; no writes |
 | `plane-comment.yml` | Manual dispatch on `main` | Appends a workflow-run link to one Plane work item |
 | `plane-complete.yml` | Reusable (`workflow_call`) | Appends evidence, then sets a completed state on one work item |
-| `plane-close-merged.yml` | Push to `main`; manual dispatch | Closes the Plane tasks named by `Plane: SMANG-N` trailers in the pushed commits |
+| `plane-close-merged.yml` | Push to `main`; manual dispatch | Closes the Plane tasks named by SMANG-N in a commit subject or `Plane:` trailer in the pushed commits |
 
 Every job installs Python through the shared `.github/actions/setup-python` action, which reads `.python-version`, so
 workflows never name a Python version. The pre-commit hooks pin Node (`default_language_version.node` in
@@ -488,10 +488,11 @@ not run on push or pull request. `plane-check` and `plane-comment` start only fr
 finishing it after checking acceptance, and `deploy:remote` after a passing health check). It runs on every push to
 `main`, or from the Actions tab with an optional `commit` (a hex sha reachable from `main`) to re-run one commit.
 `scripts/plane_close_merged.py` reads the commits in `github.event.before..github.sha` (just the head commit when
-`before` is empty, all zeros or not an ancestor, as after a force-push) and takes `SMANG-<n>` ids only from lines that
-start with `Plane:`, including indented ones inside a squash-merge body. Titles, subjects and other text never select
-a task, and release-please commits (author `github-actions[bot]` or subject `chore(main): release`) are skipped.
-Put the trailer only on a commit that completes the task's acceptance; use `Refs: SMANG-N` for partial work.
+`before` is empty, all zeros or not an ancestor, as after a force-push) and takes `SMANG-<n>` ids only from the commit subject (in parentheses or as a bare token, several
+allowed) and from lines that start with `Plane:`, including indented ones inside a squash-merge body. `Refs:` lines
+and other body text never select a task, and release-please commits (author `github-actions[bot]` or subject `chore(main): release`) are skipped.
+Name a task in the subject or a `Plane:` trailer only on a commit that completes its acceptance; for partial work name
+it only via `Refs: SMANG-N`, never in the subject.
 
 For each task the helper reads it through the pinned plane-toolchain CLI and then:
 

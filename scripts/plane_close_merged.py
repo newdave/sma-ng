@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Close the Plane tasks named by `Plane: SMANG-N` trailer lines in commits merged to main.
+"""Close the Plane tasks named by SMANG-N in the subject or a `Plane:` trailer of commits merged to main.
 
     python3 scripts/plane_close_merged.py --toolchain .plane-toolchain --repo OWNER/NAME \
         --before OLD_SHA --sha NEW_SHA [--commit SHA]
 
-Run by .github/workflows/plane-close-merged.yml. Only `SMANG-<n>` identifiers on lines that
-start with `Plane:` are used; titles, subjects and other text never select a task. Each task is
+Run by .github/workflows/plane-close-merged.yml. Only `SMANG-<n>` identifiers in the subject line or on lines that
+start with `Plane:` are used; `Refs:` lines and other body text never select a task. Each task is
 read, skipped when Done/Cancelled or labelled awaiting-decision or needs-infrastructure,
 otherwise commented once ("Merged to main in <sha>") and finished as Done, then read back.
 The Plane calls go through the pinned plane-toolchain CLI; connection settings and the API key
@@ -83,11 +83,14 @@ def is_release(author, subject):
   return author == "github-actions[bot]" or subject.startswith(RELEASE_SUBJECT)
 
 
-def task_ids(body):
-  """Return SMANG ids from `Plane:` trailer lines, in order, without duplicates."""
+def task_ids(body, subject=""):
+  """Return SMANG ids from the subject line and `Plane:` trailer lines, deduplicated.
+
+  Other body text, including `Refs:` lines, never selects a task.
+  """
   found = []
-  for line in TRAILER.findall(body):
-    for number in TASK_ID.findall(line):
+  for text in [subject, *TRAILER.findall(body)]:
+    for number in TASK_ID.findall(text):
       ident = f"{PREFIX}-{int(number)}"
       if ident not in found:
         found.append(ident)
@@ -100,7 +103,7 @@ def plan(commits):
   for sha, author, subject, body in reversed(commits):  # oldest first
     if is_release(author, subject):
       continue
-    for ident in task_ids(body):
+    for ident in task_ids(body, subject):
       chosen.setdefault(ident, (sha, subject))
   return chosen
 
@@ -218,7 +221,7 @@ def run(plane, commits, repo, sleep=time.sleep, out=sys.stdout):
 
 
 def main(argv=None):
-  parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+  parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
   parser.add_argument("--toolchain", required=True, help="fetched plane-toolchain directory")
   parser.add_argument("--repo", required=True, help="OWNER/NAME, used for the PR link")
   parser.add_argument("--sha", required=True, help="head commit of the push")
