@@ -1,0 +1,34 @@
+docs/openapi.yaml
+  s_98a439840fd088::t_4684bbfe7874b1 1766,1785
+resources/daemon/config.py
+  s_98a439840fd088::t_92d67308e6c4c2 13,255-256
+tests/test_cluster.py
+  s_98a439840fd088::t_d7f67f57fff938 932,936-937
+docs/cluster-operations.md
+  s_98a439840fd088::t_4684bbfe7874b1 31
+docs/daemon.md
+  s_98a439840fd088::t_80c8d6e87884ed 1293
+  s_98a439840fd088::t_4684bbfe7874b1 197,1309,1368,1370-1373
+tests/test_config_loader.py
+  s_98a439840fd088::t_d7f67f57fff938 328-329
+tests/test_config_schema.py
+  s_98a439840fd088::t_d7f67f57fff938 1-3
+tests/test_handler.py
+  s_98a439840fd088::t_3f3b8f1e284aa4 2671-2682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "34ab50923ad3cd32c9953e212f74fb810b0e8204",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
