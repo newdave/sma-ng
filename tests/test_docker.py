@@ -412,6 +412,28 @@ class TestComposeBaseService:
     assert any("daemon.env" in str(e) for e in env_file)
 
 
+class TestDockerfileLockedDependencies:
+  def test_image_installs_from_hashed_locks(self, dockerfile_raw):
+    assert "COPY setup/requirements.lock setup/requirements-build.lock ./" in dockerfile_raw
+    assert "pip install --require-hashes --no-deps -r requirements-build.lock" in dockerfile_raw
+    assert "pip install --require-hashes --no-warn-script-location -r requirements.lock" in dockerfile_raw
+
+  def test_pip_tooling_not_upgraded_unpinned(self, dockerfile_raw):
+    assert "--upgrade pip" not in dockerfile_raw
+    assert "-r requirements.txt" not in dockerfile_raw
+
+  def test_lock_changes_trigger_image_build_and_cache_key(self, docker_workflow):
+    assert "setup/requirements*.lock" in str(docker_workflow)
+    script = _read("scripts/ci-image-changed.sh")
+    assert "requirements(-build)?\\.lock" in script
+
+  def test_lock_task_exists(self):
+    task = os.path.join(PROJECT_ROOT, ".mise", "tasks", "deps", "lock")
+    assert os.access(task, os.X_OK)
+    text = _read(".mise/tasks/deps/lock")
+    assert "#MISE description=" in text and "--generate-hashes" in text
+
+
 class TestDockerfileAppOwnership:
   def test_app_not_rechowned(self, dockerfile):
     # COPY --chown already owns /app; a recursive chown would store the tree twice in the layers.

@@ -25,6 +25,7 @@ extra arguments to a task after `--`, for example `mise run test -- tests/test_d
 | `mise run setup:deps:dev` | Install dev dependencies (lint, test) |
 | `mise run setup:deps:all` | Install dev dependencies plus the optional postgres and openvino extras from `pyproject.toml` |
 | `mise run deps:outdated` | List outdated Python packages in the project venv (dependencies are declared in `pyproject.toml`) |
+| `mise run deps:lock` | Regenerate the hashed Docker image lock files `setup/requirements.lock` and `setup/requirements-build.lock` with `uv` |
 | `mise run setup:clean` | Remove build artifacts and caches |
 
 ### Development and testing
@@ -479,6 +480,17 @@ the package directories, `setup/`, `docker/`, `scripts/`, `sma-webhook.sh`, `pyp
 `docker.yml`. Tests, docs, agent tooling and other workflows never build an image. The operator docs served at `/docs`
 therefore reach a host with the next image build. A `pyproject.toml` change that edits only its `version =` line is a
 release-please bump: the release workflow builds that version's image, so the bump alone builds no `main` image.
+
+#### Dependency locks
+
+The image installs its Python dependencies from hashed lock files, so two builds of the same commit get the same
+packages: `setup/requirements.lock` (runtime dependencies, resolved from `setup/requirements.txt`) and
+`setup/requirements-build.lock` (pip, setuptools and wheel, from `setup/requirements-build.in`). The Dockerfile installs
+both with `pip install --require-hashes`, so a package missing from the lock, or with a different hash, fails the
+build. After changing `pyproject.toml` or `setup/requirements.txt`, run `mise run deps:lock` (needs
+[`uv`](https://docs.astral.sh/uv/)) and commit the lock files. The lock is resolved for the Python version in
+`mise.toml` and for every platform, so one file serves the amd64 and arm64 builds. `tests/test_requirements_sync.py`
+fails when a requirement is missing from the lock or the locked version violates its range.
 
 `.dockerignore` is an allow-list (`*`, then `!` entries for the application, `setup/`, `scripts/`, `docs/` and
 packaging files), so a local `mise run build:docker` from a dev checkout never bakes worktrees, agent directories or

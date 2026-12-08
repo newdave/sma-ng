@@ -224,14 +224,14 @@ RUN --mount=type=cache,id=mise-${TARGETARCH},target=/root/.cache/mise,sharing=lo
     && mise install python \
     && ln -s "$(mise where python)" /opt/mise/python
 
-COPY setup/requirements.txt ./requirements.txt
+COPY setup/requirements.lock setup/requirements-build.lock ./
 COPY pyproject.toml ./
 COPY README.md ./
 
 RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
     /opt/mise/python/bin/python3 -m venv /venv \
-    && /venv/bin/pip install --upgrade pip setuptools wheel \
-    && /venv/bin/pip install --no-warn-script-location -r requirements.txt
+    && /venv/bin/pip install --require-hashes --no-deps -r requirements-build.lock \
+    && /venv/bin/pip install --require-hashes --no-warn-script-location -r requirements.lock
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 3: Runtime image
