@@ -1,0 +1,31 @@
+tests/test_sqlite_db_extra.py
+  s_98a439840fd088::t_6de49e765faac7 318
+tests/test_log_archiver.py
+  s_98a439840fd088::t_6de49e765faac7 22-61,64,84,86-88,92,94-126,128-143,174-199,210,213,220,235-236,239-240
+tests/test_cluster.py
+  s_98a439840fd088::t_6de49e765faac7 528-554,777,786,847-850,870,872,875,884,886
+resources/daemon/log_archiver.py
+  s_98a439840fd088::t_6de49e765faac7 5,35-36,38-39,46,48-52,55-60,63-64,67-69,78-80
+docs/daemon.md
+  s_98a439840fd088::t_6de49e765faac7 1399,1417-1419,1421,1424-1427,1431-1436,1438-1439,1466
+resources/daemon/db.py
+  s_98a439840fd088::t_6de49e765faac7 1320,2943-2952,2961,2965-2971
+tests/test_daemon.py
+  s_98a439840fd088::t_6de49e765faac7 3615-3635,3638-3639,3641,3643-3646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dd23101744982dc60b6a0cb5e02bf9aba60be6f0",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
