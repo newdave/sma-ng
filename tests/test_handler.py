@@ -97,7 +97,7 @@ def _make_server(
   # the gate active.
   server.path_config_manager.should_skip_same_extension.return_value = False
   # Profiles named in sma-ng.yml (POST /jobs rejects any other explicit profile).
-  server.path_config_manager.profile_concurrency_costs.return_value = {"hq": 1, "lq": 1, "rq": 1}
+  server.path_config_manager.known_profiles.return_value = {"hq", "lq", "rq"}
 
   # server methods
   server.notify_workers.return_value = None
@@ -1294,6 +1294,25 @@ class TestParseWebhookBody:
     data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": requested}).encode()
     h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
     assert h._parse_webhook_body()[3] == expected
+
+  @pytest.mark.parametrize("bad", ["abc", "2.5", "+-5", "²", 2.5, True, [1], {"n": 1}, None])
+  def test_non_integer_max_retries_returns_400(self, bad):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": bad}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[0] is None
+    assert h._response_code == 400
+    assert _get_response_body(h) == {"error": "max_retries must be an integer"}
+
+  def test_huge_float_max_retries_is_400_not_500(self):
+    data = b'{"path": "/mnt/movie.mkv", "max_retries": 1e400}'
+    h = _make_handler(method="POST", path="/webhook/generic", body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    h.do_POST()
+    assert h._response_code == 400
+
+  def test_numeric_string_max_retries_is_accepted(self):
+    data = json.dumps({"path": "/mnt/movie.mkv", "max_retries": " 3 "}).encode()
+    h = _make_handler(body=data, headers={"Content-Length": str(len(data)), "Content-Type": "application/json"})
+    assert h._parse_webhook_body()[3] == 3
 
   def test_json_string_body(self):
     data = json.dumps("/mnt/movie.mkv").encode()

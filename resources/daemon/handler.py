@@ -2113,10 +2113,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(400, {"error": "Argument %s is set by the daemon and cannot be passed" % bad})
       return
     if req["profile"]:
-      known = self.server.path_config_manager.profile_concurrency_costs()
-      known = sorted(known) if isinstance(known, dict) else []
-      if req["profile"] not in known:
-        self.send_json_response(400, {"error": "Unknown profile: not defined under profiles: in sma-ng.yml", "profiles": known})
+      # Same rule as ConfigLoader.apply_profile, which the job would fail on later.
+      # None (no config loaded yet) leaves the check to the job.
+      known = self.server.path_config_manager.known_profiles()
+      if isinstance(known, (set, frozenset, list, tuple)) and req["profile"] not in known:
+        self.send_json_response(400, {"error": "Unknown profile: not defined under profiles: in sma-ng.yml", "profiles": sorted(known)})
         return
     override = (self.headers.get("X-SMA-Request-Source") or "").strip().lower()
     request_source = override if override in metrics_prom.REQUEST_SOURCES else "cli"

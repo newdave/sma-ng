@@ -62,6 +62,23 @@ def _dict(value):
   return value if isinstance(value, dict) else {}
 
 
+def _parse_max_retries(value):
+  """Return *value* as an int clamped to 0..MAX_WEBHOOK_RETRIES, or None when it is not an integer.
+
+  Accepts a JSON integer or a string of digits (optionally signed); rejects bools, floats, lists and other text.
+  """
+  if isinstance(value, bool):
+    return None
+  if isinstance(value, str):
+    text = value.strip()
+    if not _re.fullmatch(r"[+-]?[0-9]+", text):
+      return None
+    value = int(text)
+  if not isinstance(value, int):
+    return None
+  return min(max(value, 0), MAX_WEBHOOK_RETRIES)
+
+
 def parse_generic_webhook_body(body_text, content_type, send_json_response):
   """Parse generic webhook input into (path, extra_args, config_override, max_retries)."""
   if not body_text:
@@ -82,7 +99,10 @@ def parse_generic_webhook_body(body_text, content_type, send_json_response):
         if extra_args is None:
           extra_args = []
         config_override = data.get("config")
-        max_retries = min(max(int(data.get("max_retries", 0)), 0), MAX_WEBHOOK_RETRIES)
+        max_retries = _parse_max_retries(data.get("max_retries", 0))
+        if max_retries is None:
+          send_json_response(400, {"error": "max_retries must be an integer"})
+          return None, [], None, 0
         if isinstance(extra_args, str):
           extra_args = shlex.split(extra_args)
         if not isinstance(extra_args, list) or not all(isinstance(a, str) for a in extra_args):

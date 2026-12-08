@@ -664,6 +664,12 @@ class PathConfigManager:
         caps[name] = int(cap)
     return caps
 
+  def known_profiles(self) -> set[str] | None:
+    """Return the profile names ``ConfigLoader.apply_profile`` accepts, or None before a config is loaded."""
+    if self._cfg is None:
+      return None
+    return set(self._cfg.profiles or {})
+
   def profile_concurrency_costs(self) -> dict[str, int]:
     """Return ``{profile_name: concurrency_cost}`` for every profile.
 
