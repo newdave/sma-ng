@@ -457,11 +457,11 @@ def checkAlreadyProcessed(inputfile, processedList):
 
   Args:
       inputfile: Absolute path to the input file.
-      processedList: List of previously processed paths, or ``None`` to skip
+      processedList: Set of previously processed paths, or ``None`` to skip
           the check.
 
   Returns:
-      ``True`` if the file is in the list, ``False`` otherwise.
+      ``True`` if the file is in the set, ``False`` otherwise.
   """
   if processedList is None:
     return False
@@ -480,9 +480,9 @@ def resolveInputPath(path):
 
 
 def loadProcessedArchive(processedArchive):
-  """Load the JSON archive list of path strings.
+  """Load the JSON archive as a set of path strings, for O(1) membership checks.
 
-  A transient read error (OSError) logs one line and returns an empty list without touching the file. Invalid JSON or
+  A transient read error (OSError) logs one line and returns an empty set without touching the file. Invalid JSON or
   non-list content is moved aside to ``<archive>.corrupt-<timestamp>`` and treated as empty. Non-string entries are
   dropped.
   """
@@ -493,7 +493,7 @@ def loadProcessedArchive(processedArchive):
       raise ValueError("archive is not a JSON list")
   except OSError as exc:
     log.error("Processed archive %s could not be read (%s), starting with an empty archive" % (processedArchive, exc))
-    return []
+    return set()
   except ValueError as exc:
     backup = "%s.corrupt-%s" % (processedArchive, time.strftime("%Y%m%d-%H%M%S"))
     number = 2
@@ -505,31 +505,31 @@ def loadProcessedArchive(processedArchive):
       os.replace(processedArchive, backup)
     except OSError:
       pass
-    return []
-  entries = [item for item in data if isinstance(item, str)]
+    return set()
+  entries = {item for item in data if isinstance(item, str)}
   if len(entries) != len(data):
     log.warning("Processed archive %s: ignored %d non-string entries" % (processedArchive, len(data) - len(entries)))
   return entries
 
 
 def addtoProcessedArchive(files, processedList, processedArchive):
-  """Append processed file paths to the in-memory list and persist to the JSON archive.
+  """Add processed file paths to the in-memory set and persist to the JSON archive.
 
   Args:
       files: List of output file paths to record.
-      processedList: In-memory list of previously processed paths. Modified
+      processedList: In-memory set of previously processed paths. Modified
           in place.
       processedArchive: Path to the JSON archive file. No-op when ``None``.
   """
   if processedList is None or processedArchive is None:
     return
 
-  processedList.extend(files)
+  processedList.update(f for f in files if isinstance(f, str))
   # Write beside the archive and swap it in, so a crash never leaves a truncated archive.
   fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(processedArchive)), prefix=".processed-", suffix=".tmp")
   try:
     with os.fdopen(fd, "w", encoding="utf8") as pa:
-      json.dump(sorted({f for f in processedList if isinstance(f, str)}), pa, indent=4)
+      json.dump(sorted(processedList), pa, indent=4)
     os.replace(tmp, processedArchive)
   except BaseException:
     try:
@@ -633,7 +633,7 @@ def processFile(
       season: Season number (TV).
       episode: Episode number (TV).
       original: Original release filename for guessit/metadata.
-      processedList: In-memory list of already-processed paths.
+      processedList: In-memory set of already-processed paths.
       processedArchive: Path to the JSON processed-archive file.
       type_hint: ``"tv"`` or ``"movie"`` to bias guessit.
 
@@ -888,7 +888,7 @@ def walkDir(
       tag: Fetch and embed TMDB metadata.
       tagOnly: Re-tag existing files without conversion.
       optionsOnly: Display FFmpeg options without converting.
-      processedList: In-memory list of already-processed paths.
+      processedList: In-memory set of already-processed paths.
       processedArchive: Path to the JSON processed-archive file.
       type_hint: ``"tv"`` or ``"movie"`` to bias guessit.
 

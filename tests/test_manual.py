@@ -40,13 +40,13 @@ class TestCheckAlreadyProcessed:
     assert checkAlreadyProcessed("/some/file.mp4", None) is False
 
   def test_file_in_list_returns_true(self):
-    assert checkAlreadyProcessed("/some/file.mp4", ["/some/file.mp4"]) is True
+    assert checkAlreadyProcessed("/some/file.mp4", {"/some/file.mp4"}) is True
 
   def test_file_not_in_list_returns_false(self):
-    assert checkAlreadyProcessed("/other/file.mp4", ["/some/file.mp4"]) is False
+    assert checkAlreadyProcessed("/other/file.mp4", {"/some/file.mp4"}) is False
 
   def test_empty_list_returns_false(self):
-    assert checkAlreadyProcessed("/some/file.mp4", []) is False
+    assert checkAlreadyProcessed("/some/file.mp4", set()) is False
 
 
 # ---------------------------------------------------------------------------
@@ -61,13 +61,13 @@ class TestAddToProcessedArchive:
     assert not os.path.exists(archive)
 
   def test_noop_when_archive_is_none(self):
-    lst = []
+    lst = set()
     addtoProcessedArchive(["/file.mp4"], lst, None)
-    assert lst == []
+    assert lst == set()
 
   def test_appends_to_list_and_writes_file(self, tmp_path):
     archive = str(tmp_path / "archive.json")
-    lst = ["/existing.mp4"]
+    lst = {"/existing.mp4"}
     addtoProcessedArchive(["/new.mp4"], lst, archive)
     assert "/new.mp4" in lst
     with open(archive, encoding="utf8") as f:
@@ -77,7 +77,7 @@ class TestAddToProcessedArchive:
 
   def test_deduplicates_on_write(self, tmp_path):
     archive = str(tmp_path / "archive.json")
-    lst = ["/dupe.mp4"]
+    lst = {"/dupe.mp4"}
     addtoProcessedArchive(["/dupe.mp4"], lst, archive)
     with open(archive, encoding="utf8") as f:
       data = json.load(f)
@@ -88,13 +88,13 @@ class TestProcessedArchiveRecovery:
   def test_loads_existing_list(self, tmp_path):
     archive = tmp_path / "a.json"
     archive.write_text('["/x.mp4"]')
-    assert loadProcessedArchive(str(archive)) == ["/x.mp4"]
+    assert loadProcessedArchive(str(archive)) == {"/x.mp4"}
 
   @pytest.mark.parametrize("content", ["{not json", "", '{"a": 1}'])
   def test_corrupt_archive_is_backed_up_and_empty(self, tmp_path, content):
     archive = tmp_path / "a.json"
     archive.write_text(content)
-    assert loadProcessedArchive(str(archive)) == []
+    assert loadProcessedArchive(str(archive)) == set()
     backups = [f for f in os.listdir(tmp_path) if f.startswith("a.json.corrupt-")]
     assert len(backups) == 1
     assert (tmp_path / backups[0]).read_text() == content
@@ -111,20 +111,20 @@ class TestProcessedArchiveRecovery:
     archive = tmp_path / "a.json"
     archive.write_text('["/x.mp4"]')
     with patch("builtins.open", side_effect=PermissionError("denied")):
-      assert loadProcessedArchive(str(archive)) == []
+      assert loadProcessedArchive(str(archive)) == set()
     assert os.listdir(tmp_path) == ["a.json"]
 
   def test_non_string_entries_are_dropped(self, tmp_path):
     archive = tmp_path / "a.json"
     archive.write_text('["/x.mp4", 5, null, ["y"]]')
     lst = loadProcessedArchive(str(archive))
-    assert lst == ["/x.mp4"]
+    assert lst == {"/x.mp4"}
     addtoProcessedArchive(["/n.mp4"], lst, str(archive))
     assert json.loads(archive.read_text()) == ["/n.mp4", "/x.mp4"]
 
   def test_write_is_atomic_and_leaves_no_temp(self, tmp_path):
     archive = tmp_path / "a.json"
-    addtoProcessedArchive(["/n.mp4"], [], str(archive))
+    addtoProcessedArchive(["/n.mp4"], set(), str(archive))
     assert json.loads(archive.read_text()) == ["/n.mp4"]
     assert os.listdir(tmp_path) == ["a.json"]
 
