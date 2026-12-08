@@ -748,3 +748,30 @@ class TestSQLiteLargeInLists:
     assert db.get_job(keep) is not None
     assert db.get_job(ids[0]) is None
     db.close()
+
+
+class TestSQLitePathStatusIndex:
+  def test_existing_database_gains_path_status_index(self, tmp_path):
+    db_path = tmp_path / "sma-ng.db"
+    raw = sqlite3.connect(str(db_path))
+    raw.execute(
+      "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, "
+      "config TEXT NOT NULL, args TEXT, status TEXT, worker_id INTEGER, node_id TEXT, "
+      "error TEXT, created_at TEXT, started_at TEXT, completed_at TEXT)"
+    )
+    raw.execute("INSERT INTO jobs (path, config, status) VALUES ('/m/a.mkv', '/c.yml', 'pending')")
+    raw.commit()
+    raw.close()
+
+    db = SQLiteJobDatabase(f"sqlite:///{db_path}")
+    with db._conn() as conn:
+      indexes = {row["name"] for row in conn.execute("PRAGMA index_list(jobs)").fetchall()}
+      assert "idx_jobs_path_status" in indexes
+      cols = [row["name"] for row in conn.execute("PRAGMA index_info(idx_jobs_path_status)").fetchall()]
+      assert cols == ["path", "status"]
+      plan_sql = "EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE path = ? AND status IN ('pending', 'running')"
+      plan = " ".join(str(tuple(r)) for r in conn.execute(plan_sql, ("/m/a.mkv",)).fetchall())
+      assert "idx_jobs_path_status" in plan
+    # The pre-existing row is still found through the dedupe lookup.
+    assert db.find_active_job("/m/a.mkv") is not None
+    db.close()

@@ -993,3 +993,12 @@ class TestPostgreSQLStartupRequeue:
     finally:
       second.delete_jobs([jid])
       second.close()
+
+
+def test_postgresql_jobs_path_status_index_exists(job_db):
+  with job_db._conn() as conn:
+    with conn.cursor() as cur:
+      cur.execute("SELECT indexdef FROM pg_indexes WHERE tablename = 'jobs' AND indexname = 'idx_jobs_path_status'")
+      row = cur.fetchone()
+  assert row is not None
+  assert "(path, status)" in row["indexdef"]

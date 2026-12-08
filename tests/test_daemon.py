@@ -1139,6 +1139,8 @@ class TestPostgreSQLMetricsExpansionMigration:
     for col_name, _sqlite_type, pg_type in _METRICS_EXPANSION_COLUMNS:
       needle = "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS %s %s" % (col_name, pg_type)
       assert any(needle in stmt for stmt in statements), "Expected migration not emitted for column %r (%s)" % (col_name, pg_type)
+    # Existing databases gain the path lookup index on startup.
+    assert "CREATE INDEX IF NOT EXISTS idx_jobs_path_status ON jobs(path, status)" in statements
 
 
 class TestPostgreSQLJobDatabase:

@@ -260,6 +260,9 @@ _PG_OUTPUT_CHUNKS_DDL = """
   )
 """
 _OUTPUT_CHUNKS_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_job_output_chunks_job ON job_output_chunks(job_id, id)"
+# add_job, find_active_job and find_recent_completed_job look jobs up by path
+# and status on every enqueue; without this each lookup scans the whole table.
+_JOBS_PATH_STATUS_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_jobs_path_status ON jobs(path, status)"
 
 
 def _utc_now():
@@ -750,6 +753,7 @@ class SQLiteJobDatabase:
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_config ON jobs(config)")
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
+      conn.execute(_JOBS_PATH_STATUS_INDEX_DDL)
       conn.execute("""
         CREATE TABLE IF NOT EXISTS scanned_files (
           path TEXT PRIMARY KEY,
@@ -1582,6 +1586,7 @@ class PostgreSQLJobDatabase:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status  ON jobs(status)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_config  ON jobs(config)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
+        cur.execute(_JOBS_PATH_STATUS_INDEX_DDL)
         cur.execute("""
                     CREATE TABLE IF NOT EXISTS cluster_nodes (
                         node_id      TEXT PRIMARY KEY,
