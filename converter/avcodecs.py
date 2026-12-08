@@ -503,33 +503,38 @@ class VideoCodec(BaseCodec):
 
     target_aspect = (1.0 * w) / (1.0 * h)
 
+    # crop/pad: scale the source to the inner size first, then crop/pad up to
+    # the requested (w, h). The scale must precede pad/crop in the chain: an
+    # output -s scale is appended after the -vf chain, which would squash the
+    # padded/cropped frame. Any geometry that does not fit falls back to stretch.
     if mode == "crop":
-      # source is taller, need to crop top/bottom
-      if target_aspect > aspect:  # target is taller
-        h0 = int(w / aspect)
-        assert h0 > h, (sw, sh, w, h)
-        dh = (h0 - h) / 2
-        return w, h0, "crop=%d:%d:0:%d" % (w, h, dh)
-      else:  # source is wider, need to crop left/right
-        w0 = int(h * aspect)
-        assert w0 > w, (sw, sh, w, h)
-        dw = (w0 - w) / 2
-        return w0, h, "crop=%d:%d:%d:0" % (w, h, dw)
+      if target_aspect > aspect:  # source is taller, crop top/bottom
+        iw, ih = w, int(w / aspect)
+        fits = ih > h
+        crop = "crop=%d:%d:0:%d" % (w, h, (ih - h) // 2)
+      else:  # source is wider, crop left/right
+        iw, ih = int(h * aspect), h
+        fits = iw > w
+        crop = "crop=%d:%d:%d:0" % (w, h, (iw - w) // 2)
+      if not fits:
+        return w, h, None
+      return w, h, "scale=%d:%d,%s" % (iw, ih, crop)
 
     if mode == "pad":
-      # target is taller, need to pad top/bottom
-      if target_aspect < aspect:
-        h1 = int(w / aspect)
-        assert h1 < h, (sw, sh, w, h)
-        dh = (h - h1) / 2
-        return w, h1, "pad=%d:%d:0:%d" % (w, h, dh)  # FIXED
-      else:  # target is wider, need to pad left/right
-        w1 = int(h * aspect)
-        assert w1 < w, (sw, sh, w, h)
-        dw = (w - w1) / 2
-        return w1, h, "pad=%d:%d:%d:0" % (w, h, dw)  # FIXED
+      if target_aspect < aspect:  # source is wider, pad top/bottom
+        iw, ih = w, int(w / aspect)
+        fits = ih < h
+        pad = "pad=%d:%d:0:%d" % (w, h, (h - ih) // 2)
+      else:  # source is taller, pad left/right
+        iw, ih = int(h * aspect), h
+        fits = iw < w
+        pad = "pad=%d:%d:%d:0" % (w, h, (w - iw) // 2)
+      if not fits:
+        return w, h, None
+      return w, h, "scale=%d:%d,%s" % (iw, ih, pad)
 
-    assert False, mode
+    # Unknown mode: stretch.
+    return w, h, None
 
   def parse_options(self, opt, stream=0):
     """Translate a video option dict into a list of FFmpeg command-line arguments.
