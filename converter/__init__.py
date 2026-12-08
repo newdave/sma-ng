@@ -384,24 +384,25 @@ class Converter:
       v["src_width"] = info.video.video_width
       v["src_height"] = info.video.video_height
 
-    if not info.format.duration:
-      info.format.duration = 0.01
+    # Local copy: the caller may reuse this MediaInfo (e.g. output verification) and a durationless
+    # source must stay durationless there.
+    duration = info.format.duration or 0.01
 
-    if info.video and info.format.duration < 0.01:
+    if info.video and duration < 0.01:
       raise ConverterError("Zero-length media")
 
     if twopass:
       optlist1 = self.parse_options(options, 1, strip_metadata=strip_metadata)
       for timecode, debug in self.ffmpeg.convert(outfile, optlist1, timeout=timeout, preopts=preopts, postopts=postopts):
-        yield int((50.0 * timecode) / info.format.duration), debug
+        yield int((50.0 * timecode) / duration), debug
 
       optlist2 = self.parse_options(options, 2, strip_metadata=strip_metadata)
       for timecode, debug in self.ffmpeg.convert(outfile, optlist2, timeout=timeout, preopts=preopts, postopts=postopts):
-        yield int(50.0 + (50.0 * timecode) / info.format.duration), debug
+        yield int(50.0 + (50.0 * timecode) / duration), debug
     else:
       optlist = self.parse_options(options, twopass, strip_metadata=strip_metadata)
       for timecode, debug in self.ffmpeg.convert(outfile, optlist, timeout=timeout, preopts=preopts, postopts=postopts):
-        yield int((100.0 * timecode) / info.format.duration), debug
+        yield int((100.0 * timecode) / duration), debug
 
   def probe(self, fname, posters_as_video=True):
     """

@@ -1007,3 +1007,38 @@ class TestConvertHwAltPolicy:
     assert result is None
     # hw + hw_alt only; encoder-init failure does not trigger the decode rescue.
     assert call_count == 2
+
+
+class TestSubtitleDropRetry:
+  def _run(self, tmp_path, err_output, subtitles):
+    from converter.ffmpeg import FFMpegConvertError
+
+    mp = _make_mp()
+    mp.settings.delete = True
+    mp.settings.temp_extension = None
+    mp.settings.burn_subtitles = False
+    mp.settings.permissions = {"chmod": 0o664, "uid": -1, "gid": -1}
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"source")
+    mp.setPermissions = MagicMock()
+    calls = []
+
+    def ladder(preopts, options, outputfile, run_fn):
+      calls.append(list(options["subtitle"]))
+      if len(calls) == 1:
+        raise FFMpegConvertError("Exited with code 1", "ffmpeg", err_output)
+
+    mp._attempt_ladder = ladder
+    options = {"source": [str(src)], "video": {}, "audio": [{"map": 1, "codec": "aac"}], "subtitle": subtitles, "format": "mp4"}
+    result = mp.convert(options, [], [])
+    return mp, calls, result
+
+  def test_corrupt_subtitle_failure_retries_without_subtitles(self, tmp_path):
+    mp, calls, result = self._run(tmp_path, "Error while decoding stream #0:3: Invalid data (subtitle)", [{"map": 3, "codec": "mov_text"}])
+    assert calls == [[{"map": 3, "codec": "mov_text"}], []]
+    assert result[0] is not None
+
+  def test_unrelated_failure_does_not_retry(self, tmp_path):
+    mp, calls, result = self._run(tmp_path, "Conversion failed: encoder error", [{"map": 3, "codec": "mov_text"}])
+    assert len(calls) == 1
+    assert result[0] is None

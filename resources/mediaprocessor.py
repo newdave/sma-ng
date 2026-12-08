@@ -5313,7 +5313,7 @@ class MediaProcessor(FileOpsMixin):
 
   # Run test conversion of subtitle to see if its image based, does not appear to be any other way to tell dynamically
   IMAGE_SUBTITLE_CODECS = frozenset({"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"})
-  TEXT_SUBTITLE_CODECS = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"})
+  TEXT_SUBTITLE_CODECS = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "subviewer", "subviewer1", "microdvd", "jacosub", "sami", "realtext", "stl", "vplayer", "mpl2", "pjs"})
 
   def isImageBasedSubtitle(self, inputfile, map, sub_encoding=None, codec=None, info=None):
     """
@@ -5956,7 +5956,20 @@ class MediaProcessor(FileOpsMixin):
         return None, inputfile
 
     try:
-      self._attempt_ladder(preopts, options, outputfile, _run_convert)
+      try:
+        self._attempt_ladder(preopts, options, outputfile, _run_convert)
+      except FFMpegConvertError as first_err:
+        # Known text subtitle codecs are no longer test-converted up front, so a corrupt
+        # subtitle stream only surfaces here. Drop the embedded subtitles and retry once
+        # rather than failing the whole job [subtitle-drop-retry].
+        blob = getattr(first_err, "output", "") or ""
+        if not (options.get("subtitle") and "subtitle" in str(blob).lower()):
+          raise
+        self.log.warning("Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]. Error: %s" % str(first_err)[:300])
+        options["subtitle"] = []
+        if os.path.isfile(outputfile):
+          self.removeFile(outputfile)
+        self._attempt_ladder(preopts, options, outputfile, _run_convert)
     except FFMpegConvertError as e:
       sidecar_path = self._write_ffmpeg_stderr_sidecar(e)
       self.log.error("Error converting file, FFMPEG error (pid=%s, msg=%s). Full cmd + stderr in sidecar: %s" % (getattr(e, "pid", "?"), getattr(e, "message", "?"), sidecar_path or "<unavailable>"))

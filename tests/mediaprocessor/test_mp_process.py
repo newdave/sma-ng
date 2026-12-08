@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1432,3 +1433,26 @@ class TestOutputLargerThanInputMarkers:
     assert out == str(big)
     assert mp._run_ffmpeg.call_count == (1 if falls_back else 0)
     assert big.read_bytes() == (b"z" * 80 if falls_back else b"y" * 120)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="needs ffmpeg and ffprobe")
+def test_durationless_raw_stream_passes_verification_with_seeded_probe(tmp_path):
+  """A raw .h264 has no container duration: the probe seeded into convert() must not be mutated,
+  or output verification would compare the real output duration against a fake 0.01s source."""
+  import subprocess
+
+  from converter import Converter
+
+  raw = tmp_path / "raw.h264"
+  subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=2", "-c:v", "libx264", "-f", "h264", str(raw)], check=True)
+  conv = Converter()
+  info = conv.probe(str(raw), posters_as_video=False)
+  assert info is not None and not info.format.duration
+  out = tmp_path / "out.mp4"
+  opts = {"format": "mp4", "source": [str(raw)], "video": {"codec": "copy"}, "audio": [], "subtitle": []}
+  for _ in conv.convert(str(out), opts, info=info):
+    pass
+  assert not info.format.duration
+  mp = _make_mp()
+  mp.converter = conv
+  assert mp._verify_output(info, str(out)) is None
