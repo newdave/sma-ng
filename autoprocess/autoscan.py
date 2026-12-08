@@ -18,10 +18,9 @@ from __future__ import annotations
 import logging
 import os
 
-import requests
 from requests.auth import HTTPBasicAuth
 
-from autoprocess._media_server import path_under
+from autoprocess._media_server import one_line, path_under, post_with_retry
 from resources.log import getLogger
 
 
@@ -81,11 +80,11 @@ def triggerAutoscan(settings, path: str, logger: logging.Logger | None = None) -
     verify = not instance.get("ignore-certs", False)
     try:
       log.info("Triggering Autoscan [%s] for %s" % (section, mapped))
-      r = requests.post(url, params={"dir": mapped}, auth=auth, verify=verify, timeout=10)
+      r = post_with_retry(url, params={"dir": mapped}, auth=auth, verify=verify, timeout=10)
       if 200 <= r.status_code < 300:
         log.info("Autoscan [%s] accepted (HTTP %s)" % (section, r.status_code))
       else:
-        log.warning("Autoscan [%s] returned HTTP %s: %s" % (section, r.status_code, r.text[:200]))
+        log.warning("Autoscan [%s] returned HTTP %s: %s" % (section, r.status_code, one_line(r.text)))
     except Exception:
       log.exception("Autoscan [%s] request failed" % section)
 
@@ -115,12 +114,12 @@ def forwardArrWebhook(name: str, instance: dict, arr_type: str, payload: dict, l
   verify = not instance.get("ignore-certs", False)
   event_type = payload.get("eventType", "") if isinstance(payload, dict) else ""
   try:
-    r = requests.post(url, json=payload, auth=auth, verify=verify, timeout=10)
+    r = post_with_retry(url, json=payload, auth=auth, verify=verify, timeout=10)
   except Exception:
     log.exception("Autoscan [%s] %s %s forward failed" % (name, arr_type, event_type))
     return None
   if 200 <= r.status_code < 300:
     log.info("Autoscan [%s] accepted %s %s (HTTP %s)" % (name, arr_type, event_type, r.status_code))
   else:
-    log.warning("Autoscan [%s] returned HTTP %s for %s %s: %s" % (name, r.status_code, arr_type, event_type, r.text[:200]))
+    log.warning("Autoscan [%s] returned HTTP %s for %s %s: %s" % (name, r.status_code, arr_type, event_type, one_line(r.text)))
   return r.status_code

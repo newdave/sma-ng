@@ -439,7 +439,7 @@ def triggerRescan(filepath, settings, tvdbid=None, tmdbid=None):
       return None
 
     if instance.get("rename") and import_id:
-      new_path = rename_via_arr(base_url, headers, arr_type, filepath, log)
+      new_path = rename_via_arr(base_url, headers, arr_type, filepath, log, tvdbid=tvdbid, tmdbid=tmdbid)
       if new_path:
         log.info("%s renamed file to: %s" % (arr_type.title(), new_path))
       return new_path
