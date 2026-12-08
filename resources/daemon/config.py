@@ -39,7 +39,16 @@ def _write_node_id_to_yaml(config_file: str, node_id: str) -> None:
       data["daemon"] = {}
     data["daemon"]["node_id"] = node_id
     tmp = config_file + ".tmp"
-    with open(tmp, "w") as f:
+    # The config holds the API key and database URL: give the temp file the
+    # original's permissions (0600 for a new file) before it replaces it. The
+    # chmod also covers a stale .tmp left with wider permissions.
+    try:
+      mode = os.stat(config_file).st_mode & 0o7777
+    except FileNotFoundError:
+      mode = 0o600
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+      os.chmod(tmp, mode)
       yaml.dump(data, f)
     os.replace(tmp, config_file)
   except Exception:

@@ -127,6 +127,31 @@ class TestUUIDPersistence:
     assert "new-uuid-5678" in content
     assert "other_section" in content
 
+  @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+  @pytest.mark.parametrize("mode", [0o600, 0o640])
+  def test_preserves_config_permissions(self, tmp_path, mode):
+    cfg = tmp_path / "sma-ng.yml"
+    cfg.write_text("daemon:\n  api_key: secret\n")
+    os.chmod(cfg, mode)
+    old_umask = os.umask(0o022)
+    try:
+      _write_node_id_to_yaml(str(cfg), "perm-uuid")
+    finally:
+      os.umask(old_umask)
+    assert "perm-uuid" in cfg.read_text()
+    assert os.stat(cfg).st_mode & 0o777 == mode
+
+  @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+  def test_stale_world_readable_tmp_does_not_widen_permissions(self, tmp_path):
+    cfg = tmp_path / "sma-ng.yml"
+    cfg.write_text("daemon:\n  api_key: secret\n")
+    os.chmod(cfg, 0o600)
+    stale = tmp_path / "sma-ng.yml.tmp"
+    stale.write_text("old")
+    os.chmod(stale, 0o644)
+    _write_node_id_to_yaml(str(cfg), "perm-uuid")
+    assert os.stat(cfg).st_mode & 0o777 == 0o600
+
   def test_atomic_write_uses_tmp_file_then_replace(self, tmp_path):
     cfg = tmp_path / "sma-ng.yml"
     cfg.write_text("daemon:\n  api_key: key\n")
