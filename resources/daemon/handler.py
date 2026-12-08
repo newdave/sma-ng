@@ -25,6 +25,7 @@ from resources.daemon.docs_ui import (
   _load_dashboard_html,
   _load_docs_template,
   _load_metrics_html,
+  _read_text_cached,
   _render_markdown_to_html,
   doc_file_for_slug,
   generated_doc_markdown,
@@ -1037,8 +1038,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(404, {"error": "Not found"})
       return
     try:
-      with open(md_file, "r", encoding="utf-8") as f:
-        md_content = f.read()
+      md_content = _read_text_cached(md_file)
       self.send_html_response(200, _load_docs_template(slug, version=self.server.version) % _render_markdown_to_html(md_content))
     except FileNotFoundError:
       self.send_html_response(404, "<h1>Page not found</h1>")
