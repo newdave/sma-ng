@@ -232,6 +232,40 @@ class TestPoisonJobCap:
     b = ConversionWorker(2, mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), ConfigLockManager(), LOG, pool=pool)
     assert a._pre_start_failures is b._pre_start_failures is pool._pre_start_failures
 
+  def test_real_pool_shares_dict_and_lock(self):
+    with mock.patch.object(worker_mod.ConversionWorker, "start"):
+      pool = worker_mod.WorkerPool(2, mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), ConfigLockManager(), LOG)
+    a, b = pool._workers
+    assert a._pre_start_failures is b._pre_start_failures is pool._pre_start_failures
+    assert a._pre_start_lock is b._pre_start_lock is pool._pre_start_lock
+
+  @pytest.mark.parametrize("what", ["completion", "failure", "timeout failure"])
+  def test_terminal_write_prunes_the_count(self, what):
+    worker = _worker(mock.MagicMock())
+    worker._pre_start_failures[42] = 2
+    worker._terminal_write(42, what, lambda: True)
+    assert 42 not in worker._pre_start_failures
+
+  def test_requeue_write_keeps_the_count(self):
+    worker = _worker(mock.MagicMock())
+    worker._pre_start_failures[42] = 2
+    worker._terminal_write(42, "requeue", lambda: True)
+    assert worker._pre_start_failures[42] == 2
+
+  def test_completed_job_prunes_count_left_by_another_worker(self, tmp_path):
+    db = SQLiteJobDatabase("sqlite:///%s" % (tmp_path / "sma.db"))
+    media = tmp_path / "m.mkv"
+    media.write_bytes(b"")
+    job_id = db.add_job(str(media), "/cfg.yml")
+    worker = _worker(db)
+    worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
+    job = db.claim_next_job(worker.worker_id, worker.node_id)
+    # Simulate a pre-start error recorded by a peer while this worker converts.
+    worker._run_conversion.side_effect = lambda *a, **k: (worker._pre_start_failures.__setitem__(job_id, 1), (True, None, None))[1]
+    worker.process_job(job)
+    assert db.get_job(job_id)["status"] == "completed"
+    assert job_id not in worker._pre_start_failures
+
 
 class TestParkedWrites:
   """Parked terminal writes are per job and flushed even while paused (review finding 2)."""

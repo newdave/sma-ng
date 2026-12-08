@@ -969,6 +969,46 @@ class TestConfigMerge:
     mgr.load_config(cfg_path, job_db=db)
     assert mgr.log_ttl_days == 10
 
+  def test_reload_applies_only_the_final_merged_config(self, tmp_path):
+    # Readers must never see the unmerged local state mid-reload: the
+    # projection runs once, on the merged config.
+    from resources.daemon.config import PathConfigManager
+
+    mgr, cfg_path = self._make_manager(tmp_path, "daemon:\n  log_ttl_days: 15\n")
+    db = mock.MagicMock()
+    db.is_distributed = True
+    db.get_cluster_config.return_value = {"daemon": {"node_expiry_days": 42}}
+    seen = []
+    real_apply = PathConfigManager._apply_smaconfig
+
+    def _spy(self, cfg, config_file):
+      seen.append(cfg.daemon.node_expiry_days)
+      return real_apply(self, cfg, config_file)
+
+    with mock.patch.object(PathConfigManager, "_apply_smaconfig", _spy):
+      mgr.load_config(cfg_path, job_db=db)
+    assert seen == [42]
+    assert mgr.node_expiry_days == 42
+
+  def test_failed_projection_leaves_previous_state_untouched(self, tmp_path):
+    from resources.daemon.config import PathConfigManager
+
+    mgr, cfg_path = self._make_manager(tmp_path, "daemon:\n  log_ttl_days: 15\n  api_key: old-key\n")
+    old_cfg = mgr._cfg
+    with open(cfg_path, "w") as f:
+      f.write("daemon:\n  log_ttl_days: 77\n  api_key: new-key\n")
+
+    def _partial_then_fail(self, cfg, config_file):
+      self.api_key = cfg.daemon.api_key
+      raise RuntimeError("projection failed")
+
+    with mock.patch.object(PathConfigManager, "_apply_smaconfig", _partial_then_fail):
+      with pytest.raises(RuntimeError):
+        mgr.load_config(cfg_path)
+    assert mgr.api_key == "old-key"
+    assert mgr.log_ttl_days == 15
+    assert mgr._cfg is old_cfg
+
   def test_no_db_merge_when_job_db_not_passed(self, tmp_path):
     yml = "daemon:\n  log_ttl_days: 20\n"
     mgr, cfg_path = self._make_manager(tmp_path, yml)

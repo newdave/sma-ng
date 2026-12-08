@@ -51,6 +51,7 @@ PREFLIGHT_DEFER_SECONDS = 300
 JOB_STATUS_POLL_SECONDS = 10.0
 # Grace between SIGTERM and SIGKILL when tearing down a conversion tree.
 KILL_GRACE_SECONDS = 5.0
+_LOCK_TYPE = type(threading.Lock())
 # Back-off after an unexpected error in the worker loop (e.g. DB outage).
 LOOP_ERROR_BACKOFF_SECONDS = 5.0
 # Delays between retries of a terminal job write (fail/requeue) after a DB error.
@@ -337,9 +338,12 @@ class ConversionWorker(threading.Thread):
     # Terminal writes parked after a DB outage, keyed by job id: (what, write).
     self._pending_releases = {}
     self._pending_lock = threading.Lock()
-    # Consecutive pre-start errors per job id, shared across the pool's workers.
+    # Consecutive pre-start errors per job id, shared across the pool's
+    # workers and guarded by the pool's lock.
     shared = getattr(pool, "_pre_start_failures", None)
     self._pre_start_failures = shared if isinstance(shared, dict) else {}
+    shared_lock = getattr(pool, "_pre_start_lock", None)
+    self._pre_start_lock = shared_lock if isinstance(shared_lock, _LOCK_TYPE) else threading.Lock()
 
   def stop(self):
     """Signal worker to stop."""
@@ -578,7 +582,7 @@ class ConversionWorker(threading.Thread):
       # Conversions keep their original call shape; other kinds name themselves.
       kind_kwargs = {} if is_convert else {"kind": kind.name}
       started = True
-      self._pre_start_failures.pop(job_id, None)
+      self._clear_pre_start_failures(job_id)
       success, final_output, source_duration_secs = self._run_conversion(job_id, path, config_file, args, **kind_kwargs)
       elapsed = time.monotonic() - job_started_at
       output_size = None
@@ -738,14 +742,13 @@ class ConversionWorker(threading.Thread):
     except Exception:
       current = None
     if current and current.get("status") == "cancelled":
-      self._pre_start_failures.pop(job_id, None)
+      self._clear_pre_start_failures(job_id)
       metrics_prom.record_job_terminal("cancelled", elapsed)
       return
     failed = started
     if not started:
-      count = self._pre_start_failures.get(job_id, 0) + 1
+      count = self._count_pre_start_failure(job_id)
       if count > MAX_PRE_START_REQUEUES:
-        self._pre_start_failures.pop(job_id, None)
         failed = True
         cat = categorize_failure(WORKER_SENTINEL_EXCEPTION).value
         reason = "Job start failed %d times in a row (%s: %s); giving up" % (count, type(error).__name__, " ".join(str(error).split()))
@@ -753,7 +756,6 @@ class ConversionWorker(threading.Thread):
         write = lambda: self.job_db.fail_job(job_id, reason, failure_category=cat, failure_cause=WORKER_SENTINEL_EXCEPTION, **owner)  # noqa: E731
         terminal = "failure"
       else:
-        self._pre_start_failures[job_id] = count
         reason = "Interrupted by %s before the job started; requeued" % type(error).__name__
         write = lambda: self.job_db.requeue_interrupted_job(job_id, reason, **owner)  # noqa: E731
         terminal = "requeue"
@@ -772,12 +774,32 @@ class ConversionWorker(threading.Thread):
       metrics_prom.record_failure(cat, WORKER_SENTINEL_EXCEPTION)
     # A pre-start requeue is not terminal: the job runs again, so sma_jobs_total is left alone.
 
+  def _count_pre_start_failure(self, job_id):
+    """Record one more pre-start error for *job_id* and return the new count.
+
+    Past MAX_PRE_START_REQUEUES the entry is dropped: the caller fails the job.
+    """
+    with self._pre_start_lock:
+      count = self._pre_start_failures.get(job_id, 0) + 1
+      if count > MAX_PRE_START_REQUEUES:
+        self._pre_start_failures.pop(job_id, None)
+      else:
+        self._pre_start_failures[job_id] = count
+      return count
+
+  def _clear_pre_start_failures(self, job_id):
+    with self._pre_start_lock:
+      self._pre_start_failures.pop(job_id, None)
+
   def _terminal_write(self, job_id, what, write):
     """Run a terminal write with retries; park it for the worker loop when every attempt fails.
 
     Returns the write's result, or _PARKED. Never raises, so a DB error on the
-    terminal write cannot replace the job's real outcome.
+    terminal write cannot replace the job's real outcome. A terminal outcome
+    (anything but a pre-start requeue) also drops the job's pre-start count.
     """
+    if what != "requeue":
+      self._clear_pre_start_failures(job_id)
     try:
       return self._retry_terminal(what, write, job_id)
     except Exception:
@@ -1312,6 +1334,7 @@ class WorkerPool:
     self._stopped = False
     # Consecutive pre-start errors per job id, shared so a poison job cannot hop between workers.
     self._pre_start_failures = {}
+    self._pre_start_lock = threading.Lock()
     self._start_workers()
 
   def _make_worker(self, worker_id, template=None):

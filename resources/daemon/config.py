@@ -353,11 +353,6 @@ class PathConfigManager:
       self.log.exception("Error loading daemon config: %s" % e)
       raise
 
-    self._cfg = cfg
-    # Invalidate per-profile converter cache used by should_skip_same_extension.
-    self._converter_cache = {}
-    self._apply_smaconfig(cfg, config_file)
-
     # Merge DB-shared cluster config if distributed. DB provides shared
     # defaults; only keys explicitly set in the local YAML override DB
     # values. We use raw dict merging on the daemon section so we can
@@ -371,11 +366,20 @@ class PathConfigManager:
           merged_daemon = {**db_daemon, **local_daemon}
           merged_full = cfg.model_dump(by_alias=True)
           merged_full["daemon"] = merged_daemon
-          merged_cfg = SmaConfig.model_validate(merged_full)
-          self._cfg = merged_cfg
-          self._apply_smaconfig(merged_cfg, config_file)
+          cfg = SmaConfig.model_validate(merged_full)
       except Exception:
         self.log.warning("Failed to fetch cluster config from DB; using local only")
+
+    # Handler and worker threads read these attributes while a reload runs.
+    # Project the final config onto a shallow copy, then swap every
+    # attribute in one dict update, so readers see either the old state or
+    # the new one, never a mix, and a failing projection changes nothing.
+    staged = copy.copy(self)
+    staged._cfg = cfg
+    # Invalidate per-profile converter cache used by should_skip_same_extension.
+    staged._converter_cache = {}
+    staged._apply_smaconfig(cfg, config_file)
+    self.__dict__.update(staged.__dict__)
 
     self.log.debug("Loaded config from %s" % config_file)
     self.log.debug("Default config: %s" % self.default_config)
