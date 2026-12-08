@@ -1,0 +1,40 @@
+docker/Dockerfile
+  s_98a439840fd088::t_63f83b77ababfc 227,233-234
+.github/workflows/docker.yml
+  s_98a439840fd088::t_63f83b77ababfc 216,233
+scripts/ci-image-changed.sh
+  s_98a439840fd088::t_63f83b77ababfc 9,34
+setup/requirements-build.in
+  s_98a439840fd088::t_617216a1bb1935 1-5
+.mise/tasks/deps/lock
+  s_98a439840fd088::t_270e164736afe1 22
+  s_98a439840fd088::t_5b25230c21ea22 1-21,23-28
+tests/test_docker.py
+  s_98a439840fd088::t_0ad6358752be9e 415-436
+docs/deployment.md
+  s_98a439840fd088::t_69d86eb83bb510 28,484-493
+  s_98a439840fd088::t_25d09eff8c08e9 494
+tests/test_requirements_sync.py
+  s_98a439840fd088::t_4b4d92cccf94b1 50,64
+  s_98a439840fd088::t_0ad6358752be9e 3,7-9,41-49,51-63,65-73
+setup/requirements-build.lock
+  s_98a439840fd088::t_de63d5b7ee5b20 1-18
+setup/requirements.lock
+  s_98a439840fd088::t_cba08960cef28a 1-858
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1e14fb7c50abda244d68aafd2a4134040f330f86",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
