@@ -25,6 +25,7 @@ extra arguments to a task after `--`, for example `mise run test -- tests/test_d
 | `mise run setup:deps:dev` | Install dev dependencies (lint, test) |
 | `mise run setup:deps:all` | Install dev dependencies plus the optional postgres and openvino extras from `pyproject.toml` |
 | `mise run deps:outdated` | List outdated Python packages in the project venv (dependencies are declared in `pyproject.toml`) |
+| `mise run deps:lock` | Regenerate the hashed Docker image lock files `setup/requirements.lock` and `setup/requirements-build.lock` with `uv` |
 | `mise run setup:clean` | Remove build artifacts and caches |
 
 ### Development and testing
@@ -180,6 +181,20 @@ The `docker_profile` key (under `deploy:` or per host in `setup/local.yml`) sele
 Compose never bundles PostgreSQL. The `-pg` profiles run the same container as the others and expect you to point
 `daemon.db-url` at an external server. A cluster needs one shared PostgreSQL server; SQLite suits a single node. The
 service name is `sma-<profile>` (for example `sma-intel-pg`), and the container is always named `sma-ng`.
+
+#### AppArmor on nested LXC hosts
+
+The compose profiles keep Docker's default AppArmor profile. Hosts where `dockerd` runs nested inside an LXC container
+need `apparmor=unconfined`: the host's `docker-default` profile denies AF_UNIX socket creation there, which stops
+PostgreSQL (`cannot create /var/run/postgresql/.s.PGSQL.5432`) and Python AF_UNIX users in the daemon. Older releases
+set it on every profile; it is now opt-in because it removes AppArmor confinement from the container.
+
+On such a host, copy `docker/docker-compose.override.yml.example` to `docker-compose.override.yml` next to
+`docker-compose.yml` (in `docker_compose_dir`, by default `<deploy_dir>/docker`) and uncomment the
+`security_opt: [apparmor=unconfined]` entry for your profile's service. Compose merges the override automatically.
+`deploy:docker` syncs only `docker-compose.yml`, so it never overwrites the override. Re-run `deploy:docker` with
+`FORCE_RECREATE=1` (or `docker compose --profile <profile> up -d --force-recreate`) after adding it, because a
+restart does not apply new security options.
 
 ### Configuration
 
@@ -465,6 +480,21 @@ the package directories, `setup/`, `docker/`, `scripts/`, `sma-webhook.sh`, `pyp
 `docker.yml`. Tests, docs, agent tooling and other workflows never build an image. The operator docs served at `/docs`
 therefore reach a host with the next image build. A `pyproject.toml` change that edits only its `version =` line is a
 release-please bump: the release workflow builds that version's image, so the bump alone builds no `main` image.
+
+#### Dependency locks
+
+The image installs its Python dependencies from hashed lock files, so two builds of the same commit get the same
+packages: `setup/requirements.lock` (runtime dependencies, resolved from `setup/requirements.txt`) and
+`setup/requirements-build.lock` (pip, setuptools and wheel, from `setup/requirements-build.in`). The Dockerfile installs
+both with `pip install --require-hashes`, so a package missing from the lock, or with a different hash, fails the
+build. After changing `pyproject.toml` or `setup/requirements.txt`, run `mise run deps:lock` (needs
+[`uv`](https://docs.astral.sh/uv/)) and commit the lock files. The lock is resolved for the Python version in
+`mise.toml` and for every platform, so one file serves the amd64 and arm64 builds. `tests/test_requirements_sync.py`
+fails when a requirement is missing from the lock or the locked version violates its range.
+
+`.dockerignore` is an allow-list (`*`, then `!` entries for the application, `setup/`, `scripts/`, `docs/` and
+packaging files), so a local `mise run build:docker` from a dev checkout never bakes worktrees, agent directories or
+staged deploy config into `/app`. A new top-level file or directory the image needs must be added to that list.
 
 - **Pull request:** CI compares the merge commit with the base branch, then builds and smoke-tests the image alongside
   the other checks. Pull requests from this repository push the smoke-tested linux/amd64 image as `tree-<hash>` only;

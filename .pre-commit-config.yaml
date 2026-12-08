@@ -88,8 +88,9 @@ repos:
       - id: no-inline-python-in-shell
         name: no inline Python in shell scripts
         language: system
-        entry: bash -c 'if rg -n "python3?\\s+(-c|<<)" "$@"; then exit 1; fi' --
-        files: ^(\.mise/tasks/|\.mise/shared/.*\.sh$|scripts/.*\.sh$|docker/docker-entrypoint\.sh$|setup/sma-(daemon-start|healthcheck)\.sh$)
+        # grep ships everywhere (ripgrep is not installed in CI), so the hook cannot pass by a missing binary.
+        entry: bash -c 'if grep -nE "python3?[[:space:]]+(-c|<<)" "$@"; then exit 1; fi' --
+        files: ^(\.mise/tasks/|docker/Dockerfile$|.*\.sh$)
 
       - id: strip-ai-trailers
         name: strip co-author and AI attribution trailers

@@ -519,6 +519,18 @@ class RepairProcessor(FileOpsMixin):
       except OSError:
         pass
       return RepairResult(path, STATUS_FAILED, "%s (%s)" % (exc, detail), probe)
+    except BaseException:
+      # KeyboardInterrupt / TerminatedBySignal are not Exceptions. While rewriting a hardlinked original it may be
+      # half-written, so keep the verified copy; otherwise the temp is partial and safe to drop.
+      if rewriting and tmp and os.path.exists(tmp):
+        self.log.error("Repair of %s interrupted during in-place rewrite, original may be damaged, verified copy kept at %s." % (path, tmp))
+      else:
+        try:
+          if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+        except OSError:
+          pass
+      raise
     return RepairResult(path, STATUS_REPAIRED, detail, probe)
 
 

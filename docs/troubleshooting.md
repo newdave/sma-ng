@@ -48,6 +48,19 @@ curl -H "X-API-Key: SECRET" "http://localhost:8585/logs/sma-ng?level=ERROR"
 
 ## Common Issues
 
+### Daemon refuses to start: "Config validation failed" for a URL or trusted network
+
+Config validation is strict for two settings that used to be accepted and then misbehaved. The error names the key
+path (pydantic prints it on the line before the message) and the corrected form.
+
+| Error text | Cause | Fix |
+| ---------- | ----- | --- |
+| `services.sonarr.main.url` ... `service url 'sonarr:8989' must look like http(s)://host[:port][/path]; use http://sonarr:8989` | The `url` has no `http://` or `https://` scheme, so every API call went to `http://:80`. The same check covers radarr, plex, emby, jellyfin and autoscan. | Add the scheme: `url: http://sonarr:8989`. |
+| `service url ... has port 0` or `... must not carry credentials, a query string or a fragment` | The URL is rebuilt from host, port and path only, so userinfo, `?query` and `#fragment` would be dropped. | Use the real port, move the key to `apikey` / `token`, and keep only `scheme://host[:port][/path]`. |
+| `daemon.trusted-networks` ... `trusted-networks entry '0.0.0.0/0' (/0) would trust every client and disable API-key auth` | A `/0` entry (`0.0.0.0/0`, `::/0`) trusts every client. | List the real networks, for example `trusted-networks: [192.168.1.0/24]`, or remove the key to require the API key for everyone. |
+
+See [Breaking changes](configuration.md#breaking-changes--upgrade-notes).
+
 ### "File ... is not valid" (a file is skipped as an invalid source)
 
 The log shows `File /path/to/file is not valid` at INFO level, and the reason at DEBUG level: `Invalid source, no
@@ -58,6 +71,8 @@ video stream detected`, `no audio stream detected`, `no data returned` or `below
 - Check that `base.converter.ffprobe` (or `daemon.ffmpeg-dir`) points to a working `ffprobe`.
 - Run `ffprobe /path/to/file` manually to diagnose.
 - For `[minimum-size]`, lower `base.converter.minimum-size` (in MB) or the `-ms` flag.
+- `ffprobe timed out after 600s`: ffprobe is killed after 10 minutes without output (a stalled NFS or SMB mount
+  is the usual cause), and the file is skipped. Check the mount, then resubmit the file.
 
 ### `hevc_qsv` fails mid-encode with `Invalid FrameType:0` / exit 183
 
@@ -336,6 +351,16 @@ usually the FFmpeg build lacks the decoder, or the source is damaged and needs r
   device and decode flag removed. The warning `falling back to full software pipeline` lists the swaps.
 - The job succeeds but runs slower. Fix the hardware issue (see below) to get GPU speed back, or set
   `fallback-policy: hw_only` while you diagnose it.
+
+### Output is missing subtitles: `[subtitle-drop-retry]`
+
+- An embedded subtitle stream that ffmpeg cannot decode or encode (corrupt text track, bad character set) fails
+  the encode. SMA-NG then retries once with the original options and no embedded subtitles, and logs
+  `Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]`.
+- The job succeeds, but the output has none of the embedded subtitles. The `ffmpeg.attempts` log line carries
+  `"subtitle_drop": true`, and the original failure is in the job's ffmpeg stderr sidecar.
+- Only errors that name a subtitle stream trigger the retry; signal exits and output filesystem errors do not.
+  Jobs with external subtitle files are not retried this way.
 
 ### NVENC fails with `Driver does not support the required nvenc API version`
 

@@ -22,6 +22,10 @@ from resources.extensions import tmdb_api_key
 from resources.lang import getAlpha2BCode, getAlpha3TCode
 from resources.naming import extract_air_date
 
+# tmdbsimple reads these module globals on every request; set once at import.
+tmdb.API_KEY = tmdb_api_key
+tmdb.REQUESTS_TIMEOUT = 30
+
 
 def _is_not_found(exc):
   """True only for an HTTP 404 from TMDB (tmdbsimple surfaces it as requests.HTTPError)."""
@@ -113,8 +117,6 @@ class Metadata:
     self._missing_seasons = set()
     self.original_language = None
 
-    tmdb.API_KEY = tmdb_api_key
-    tmdb.REQUESTS_TIMEOUT = 30
     self.log = logger or logging.getLogger(__name__)
 
     self.log.debug("Input IDs:")
@@ -410,34 +412,6 @@ class Metadata:
         if tv_results:
           tmdbid = tv_results[0].get("id")
     return tmdbid
-
-  @staticmethod
-  def getDefaultLanguage(tmdbid, mediatype):
-    """
-    Return the original language of a TMDB title as an ISO 639-2/T code.
-
-    Queries the TMDB movie or TV endpoint for the given tmdbid and converts
-    the two-letter original_language field to a three-letter bibliographic
-    code. Returns None if tmdbid is absent or mediatype is unrecognised.
-
-    tmdbid    -- TMDB numeric ID to query
-    mediatype -- MediaType.Movie or MediaType.TV
-    """
-    if mediatype not in [MediaType.TV, MediaType.Movie]:
-      return None
-
-    if not tmdbid:
-      return None
-
-    tmdb.API_KEY = tmdb_api_key
-    if mediatype == MediaType.Movie:
-      query = tmdb.Movies(tmdbid)
-    elif mediatype == MediaType.TV:
-      query = tmdb.TV(tmdbid)
-
-    if query:
-      info = query.info()
-      return getAlpha3TCode(info["original_language"])
 
     return None
 

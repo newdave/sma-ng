@@ -191,31 +191,44 @@ class TestPostJobs:
 
 
 class TestJobOutput:
+  @staticmethod
+  def _since(text, start, dropped):
+    """Fake get_job_output_since over a stored tail that begins at stream byte *start*."""
+    data = text.encode()
+
+    def fake(job_id, offset):
+      cut = max(offset - start, 0)
+      return data[cut:].decode(), start + cut, dropped
+
+    return fake
+
   def test_full_and_offsets(self, server):
-    server.job_db.get_job_output.return_value = ("é line\nnext\n", 10)
+    data = "é line\nnext\n".encode()
+    server.job_db.get_job_output_since.side_effect = self._since("é line\nnext\n", 10, 10)
     h = _get(server, "/jobs/3/output")
     assert h._response_code == 200
     assert h._response_headers["Content-Type"] == "text/plain; charset=utf-8"
-    data = "é line\nnext\n".encode()
     assert _get_response_bytes(h) == data
     assert h._response_headers["X-Next-Offset"] == str(10 + len(data))
     assert h._response_headers["X-Output-Dropped"] == "10"
     h = _get(server, "/jobs/3/output?offset=%d" % (10 + 3))
     assert _get_response_bytes(h) == data[3:]
+    assert h._response_headers["X-Next-Offset"] == str(10 + len(data))
+    server.job_db.get_job_output_since.assert_called_with(3, 13)
     h = _get(server, "/jobs/3/output?offset=%d" % (10 + len(data)))
     assert _get_response_bytes(h) == b""
 
   def test_offset_below_dropped_starts_at_oldest(self, server):
-    server.job_db.get_job_output.return_value = ("abc", 100)
+    server.job_db.get_job_output_since.side_effect = self._since("abc", 100, 100)
     assert _get_response_bytes(_get(server, "/jobs/3/output?offset=5")) == b"abc"
 
   @pytest.mark.parametrize("path,code", [("/jobs/x/output", 400), ("/jobs/3/output?offset=-1", 400), ("/jobs/3/output?offset=z", 400), ("/jobs/3/x/output", 404)])
   def test_bad_requests(self, server, path, code):
-    server.job_db.get_job_output.return_value = ("", 0)
+    server.job_db.get_job_output_since.return_value = ("", 0, 0)
     assert _get(server, path)._response_code == code
 
   def test_unknown_job(self, server):
-    server.job_db.get_job_output.return_value = None
+    server.job_db.get_job_output_since.return_value = None
     assert _get(server, "/jobs/99/output")._response_code == 404
 
   def test_requires_auth(self, server):

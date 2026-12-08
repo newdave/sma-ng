@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Regenerate the hashed Docker image lock files (setup/requirements.lock, setup/requirements-build.lock) with uv"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+command -v uv >/dev/null 2>&1 || {
+    echo "uv not found: install it (https://docs.astral.sh/uv/) and re-run" >&2
+    exit 1
+}
+
+# The image's Python comes from mise.toml (`python = "X.Y"`); resolve for that version on
+# every platform (--universal) so one lock serves the amd64 and arm64 builds.
+PYTHON_VERSION="$(sed -n 's/^python = "\([0-9]*\.[0-9]*\)".*/\1/p' mise.toml)"
+[ -n "$PYTHON_VERSION" ] || {
+    echo 'no python = "X.Y" in mise.toml' >&2
+    exit 1
+}
+
+compile() {
+    uv pip compile --generate-hashes --universal --python-version "$PYTHON_VERSION" \
+        --quiet "$1" -o "$2"
+}
+
+compile setup/requirements.txt setup/requirements.lock
+compile setup/requirements-build.in setup/requirements-build.lock
+
+echo "Wrote setup/requirements.lock and setup/requirements-build.lock (Python ${PYTHON_VERSION})"

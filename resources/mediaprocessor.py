@@ -836,7 +836,7 @@ from mutagen.mp4 import MP4
 
 from converter import Converter, FFMpegConvertError
 from converter.avcodecs import QSV_ONLY_HW_FLAGS, QSV_SURFACE_FMT_MAP, BaseCodec, _default_vaapi_render_node, _drop_flag_pairs, parse_filter_segments, video_codec_list
-from converter.ffmpeg import TerminatedBySignal, is_unknown_stream
+from converter.ffmpeg import FFMpeg, TerminatedBySignal, is_unknown_stream
 
 _QSV_SURFACE_FMT_MAP = QSV_SURFACE_FMT_MAP
 _QSV_ONLY_CODEC_FLAGS = QSV_ONLY_HW_FLAGS | {"-global_quality", "-low_power", "-async_depth"}
@@ -848,6 +848,7 @@ OUTPUT_DURATION_MIN_SLACK = 1.0
 # Conversion maps exactly one video stream (the single options["video"] dict) and isValidSource
 # rejects sources without a video stream, so a good output always has exactly one.
 OUTPUT_EXPECTED_VIDEO_STREAMS = 1
+from resources import child_events
 from resources.analyzer import AnalyzerRecommendations, build_recommendations
 from resources.config_schema import FallbackPolicy
 from resources.extensions import bad_sub_extensions, subtitle_codec_extensions
@@ -1149,7 +1150,7 @@ class MediaProcessor(FileOpsMixin):
         self.log.error("Error converting, inputfile %s had a valid extension but returned no data. Either the file does not exist, was unreadable, or was an incorrect format." % inputfile)
         return None
       source_path = inputfile
-      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput)
+      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=info)
       if outputfile is None:
         return None
       # ffmpeg exit 0 is not proof of a complete file: refuse to hand a truncated or
@@ -1164,7 +1165,9 @@ class MediaProcessor(FileOpsMixin):
           self.removeFile(rs)
         self.log.warning("Output verification failed (%s), keeping source %s, moved the output to %s [output-verify]." % (problem, inputfile, failed))
         # One structured line so the daemon worker records the failure class and reason.
-        self.log.info(json.dumps({"event": "output.verify", "failure_class": OUTPUT_VERIFY_FAILED, "reason": problem}, sort_keys=True))
+        verify_event = {"event": "output.verify", "failure_class": OUTPUT_VERIFY_FAILED, "reason": problem}
+        self.log.info(json.dumps(verify_event, sort_keys=True))
+        child_events.emit(child_events.OUTPUT_VERIFY, verify_event)
         return None
       # Only a verified re-encode may be swapped for a smaller stream copy; the
       # fallback verifies the copy itself before it replaces the re-encode.
@@ -1272,7 +1275,7 @@ class MediaProcessor(FileOpsMixin):
     self._last_stderr_sidecar = None
     self._copy_fallback_active = True
     try:
-      copy_output, inputfile, _ = self._run_ffmpeg(inputfile, copy_options, copy_preopts, copy_postopts, [], downloaded_subs, reportProgress, progressOutput)
+      copy_output, inputfile, _ = self._run_ffmpeg(inputfile, copy_options, copy_preopts, copy_postopts, [], downloaded_subs, reportProgress, progressOutput, info=info)
     except Exception:
       self.log.exception("Video copy fallback failed [output-larger-than-input].")
     except BaseException:  # KeyboardInterrupt, or SIGTERM raised as a BaseException
@@ -1524,7 +1527,7 @@ class MediaProcessor(FileOpsMixin):
         return "duration %.0fs vs %.0fs" % (out_duration, src_duration)
     return None
 
-  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput):
+  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=None):
     """Log options, rip external subs, run FFmpeg conversion.
 
     Returns (outputfile, inputfile, ripped_subs) on success, or (None, inputfile, []) on failure.
@@ -1552,7 +1555,7 @@ class MediaProcessor(FileOpsMixin):
       self.cleanExternalSub(rs)
 
     try:
-      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput)
+      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput, info=info)
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -3594,7 +3597,9 @@ class MediaProcessor(FileOpsMixin):
     if self.settings.abitrate == 0:
       self.log.debug("Attempting to set bitrate based on source stream bitrate.")
       try:
-        abitrate = (((a.bitrate / 1000) if a.bitrate else 0) / a.audio_channels) * audio_channels
+        if not a.bitrate:
+          raise ValueError("source stream reports no bitrate")
+        abitrate = ((a.bitrate / 1000) / a.audio_channels) * audio_channels
       except Exception:
         self.log.warning("Unable to determine audio bitrate from source stream %s, defaulting to %d per channel." % (a.index, self.default_channel_bitrate))
         abitrate = audio_channels * self.default_channel_bitrate
@@ -3870,7 +3875,7 @@ class MediaProcessor(FileOpsMixin):
       return
 
     try:
-      image_based = self.isImageBasedSubtitle(inputfile, s.index)
+      image_based = self.isImageBasedSubtitle(inputfile, s.index, codec=s.codec, info=info)
       self.log.info("Stream %s is %s-based subtitle for codec %s." % (s.index, "image" if image_based else "text", s.codec))
     except KeyboardInterrupt:
       raise
@@ -4093,6 +4098,10 @@ class MediaProcessor(FileOpsMixin):
     # Look up which codecs and which decoders/encoders are available in this build of ffmpeg
     codecs = codecs or self.converter.ffmpeg.codecs
 
+    # A codec missing from ffprobe's list has no decoders; keep the other hwaccel pre-options
+    source_decoders = (codecs.get(video_codec) or {}).get("decoders", [])
+    decoder_prefix = FFMpeg.DECODER_SYNONYMS.get(video_codec, video_codec)
+
     # Lookup which hardware acceleration platforms are available in this build of ffmpeg
     hwaccels = self.converter.ffmpeg.hwaccels
 
@@ -4151,24 +4160,26 @@ class MediaProcessor(FileOpsMixin):
         # If there's a decoder for this acceleration platform, also use it
         decoder = self.converter.ffmpeg.hwaccel_decoder(video_codec, self.settings.hwoutputfmt.get(hwaccel, hwaccel))
         self.log.debug("Decoder: %s." % decoder)
-        if decoder in codecs[video_codec]["decoders"] and decoder in self.settings.hwaccel_decoders:
+        if decoder in source_decoders and decoder in self.settings.hwaccel_decoders:
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is also supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
-            self.log.debug("Decoder formats:")
-            self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
+            if self.log.isEnabledFor(logging.DEBUG):  # decoder_formats() spawns ffmpeg
+              self.log.debug("Decoder formats:")
+              self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
           else:
             self.log.debug("Decoder %s is supported but cannot support bit depth %d of format %s." % (decoder, bit_depth, pix_fmt))
         break
     if "-vcodec" not in opts:
       # No matching decoder found for hwaccel, see if there's still a valid decoder that may not match
       for decoder in self.settings.hwaccel_decoders:
-        if decoder in codecs[video_codec]["decoders"] and decoder in self.settings.hwaccel_decoders and decoder.startswith(video_codec):
+        if decoder in source_decoders and decoder.startswith(decoder_prefix):
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
-            self.log.debug("Decoder formats:")
-            self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
+            if self.log.isEnabledFor(logging.DEBUG):  # decoder_formats() spawns ffmpeg
+              self.log.debug("Decoder formats:")
+              self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
             break
           self.log.debug("Decoder %s is supported but cannot support bit depth %d of format %s." % (decoder, bit_depth, pix_fmt))
     return opts, device
@@ -5306,23 +5317,33 @@ class MediaProcessor(FileOpsMixin):
       return bit_depth >= 10
 
   # Run test conversion of subtitle to see if its image based, does not appear to be any other way to tell dynamically
-  def isImageBasedSubtitle(self, inputfile, map, sub_encoding=None):
-    """
-    Test whether a subtitle track is image-based by attempting a short SRT conversion.
+  IMAGE_SUBTITLE_CODECS = frozenset({"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"})
+  TEXT_SUBTITLE_CODECS = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "subviewer", "subviewer1", "microdvd", "jacosub", "sami", "realtext", "stl", "vplayer", "mpl2", "pjs"})
 
-    Runs FFmpeg for up to 1 second attempting to convert the track to SRT.
-    Returns True (image-based) if FFmpeg raises an FFMpegConvertError, or
-    False if the conversion succeeds (text-based). sub_encoding is passed
-    through as -sub_charenc so non-UTF-8 text sidecars are not misread as
-    image-based when their decode fails.
+  def isImageBasedSubtitle(self, inputfile, map, sub_encoding=None, codec=None, info=None):
     """
+    Test whether a subtitle track is image-based.
+
+    A known codec name decides without spawning a process: PGS, DVD, DVB and
+    XSUB are image-based; SubRip, ASS/SSA, mov_text, WebVTT and plain text are
+    text-based. Only an unknown codec is test-converted: FFmpeg runs for up to
+    1 second attempting a conversion to SRT, and an FFMpegConvertError means
+    image-based. ``info`` (the already-probed source) spares the converter its
+    own probe. sub_encoding is passed through as -sub_charenc so non-UTF-8
+    text sidecars are not misread as image-based when their decode fails.
+    """
+    codec = (codec or "").lower()
+    if codec in self.IMAGE_SUBTITLE_CODECS:
+      return True
+    if codec in self.TEXT_SUBTITLE_CODECS:
+      return False
     ripsub = [{"map": map, "codec": "srt"}]
     options = {"source": [inputfile], "format": "srt", "subtitle": ripsub}
     if sub_encoding:
       options["sub-encoding"] = sub_encoding
     postopts = ["-t", "00:00:01"]
     try:
-      conv = self.converter.convert(None, options, timeout=30, postopts=postopts)
+      conv = self.converter.convert(None, options, timeout=30, postopts=postopts, info=info)
       _, cmds = next(conv)
       self.log.debug("isImageBasedSubtitle FFmpeg command:")
       self.log.debug(self.printableFFMPEGCommand(cmds))
@@ -5639,6 +5660,32 @@ class MediaProcessor(FileOpsMixin):
         return hdr_overlay
     return {}
 
+  # Error lines that name a subtitle stream/codec/charset problem; stream listings and the summary line never match.
+  _SUBTITLE_ERROR_RE = re.compile(
+    r"(?:sist|sost)#\d+:\d+|subtitle (?:encoding|decoding)|iconv|"
+    r"\[(?:srt|subrip|ass|ssa|webvtt|mov_text|dvdsub|dvbsub|pgssub|microdvd|text|subviewer|jacosub|sami|realtext|stl|vplayer|mpl2|pjs) @",
+    re.I,
+  )
+
+  def _is_subtitle_failure(self, err, options, outputfile):
+    """True when a failed encode names an embedded subtitle stream and a subtitle-less retry can help."""
+    subs = options.get("subtitle") or []
+    if not subs or any((sub.get("source") or 0) != 0 for sub in subs):
+      return False
+    blob = getattr(err, "output", "") or ""
+    if isinstance(blob, bytes):
+      blob = blob.decode("utf-8", errors="replace")
+    if not isinstance(blob, str):
+      return False
+    rc = getattr(err, "returncode", None)
+    if not isinstance(rc, int):
+      m = re.match(r"Exited with code (-?\d+)", str(getattr(err, "message", "") or ""))
+      rc = int(m.group(1)) if m else None
+    if ladder_stop_reason(rc, blob[-TAIL_BYTES:], outfile=outputfile) is not None:
+      return False
+    lines = [ln for ln in blob.splitlines() if not re.match(r"\s*Stream #", ln) and not re.search(r"\bsubtitle:\s*\d", ln)]
+    return any(self._SUBTITLE_ERROR_RE.search(ln) for ln in lines)
+
   def _emit_attempt_log(self, records: list[AttemptRecord], result: str) -> None:
     """Emit one structured JSON line summarising the fallback ladder run.
 
@@ -5660,11 +5707,14 @@ class MediaProcessor(FileOpsMixin):
         for r in records
       ],
     }
+    if getattr(self, "_subtitle_drop", False) is True:
+      payload["subtitle_drop"] = True
     if getattr(self, "_copy_fallback_active", False):
       # The output-larger-than-input copy run: a failure here keeps the
       # re-encode, so the worker must not attribute it to the job.
       payload["copy_fallback"] = True
     self.log.info(json.dumps(payload, sort_keys=True))
+    child_events.emit(child_events.FFMPEG_ATTEMPTS, payload)
 
   def _write_ffmpeg_stderr_sidecar(self, e):
     """Persist the full ffmpeg stderr from a failed convert to a sidecar file.
@@ -5791,7 +5841,7 @@ class MediaProcessor(FileOpsMixin):
     return " ".join(shlex.quote(str(item)) for item in cmds)
 
   # Encode a new file based on selected options, built in naming conflict resolution
-  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None):
+  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None, info=None):
     """
     Run the FFmpeg conversion and return the output and input file paths.
 
@@ -5875,7 +5925,8 @@ class MediaProcessor(FileOpsMixin):
       self.log.error("Unable to determine output file path, aborting conversion.")
       return None, inputfile
 
-    _probe_cache = {}
+    # Seed with the probe isValidSource already made (the file is only renamed, never changed)
+    _probe_cache = {inputfile: info} if info else {}
 
     def _run_convert(_preopts, _options=None):
       """Drive the convert generator end-to-end. Returns True on success,
@@ -5938,8 +5989,28 @@ class MediaProcessor(FileOpsMixin):
         self.log.exception("Error restoring original inputfile after a failed conversion.")
         return None, inputfile
 
+    self._subtitle_drop = False
+    # The ladder rewrites options/preopts in place (full_sw swaps the codec and strips hw flags), so keep
+    # pristine copies for the one subtitle-drop retry.
+    pristine_options = copy.deepcopy(options)
+    pristine_preopts = list(preopts or [])
     try:
-      self._attempt_ladder(preopts, options, outputfile, _run_convert)
+      try:
+        self._attempt_ladder(preopts, options, outputfile, _run_convert)
+      except FFMpegConvertError as first_err:
+        # Known text subtitle codecs are no longer test-converted up front, so a corrupt
+        # subtitle stream only surfaces here. Drop the embedded subtitles and retry once
+        # rather than failing the whole job [subtitle-drop-retry].
+        if not self._is_subtitle_failure(first_err, pristine_options, outputfile):
+          raise
+        self.log.warning("Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]. Error: %s" % " ".join(str(first_err)[:300].split()))
+        options.clear()
+        options.update(pristine_options)
+        options["subtitle"] = []
+        self._subtitle_drop = True
+        if os.path.isfile(outputfile):
+          self.removeFile(outputfile)
+        self._attempt_ladder(list(pristine_preopts), options, outputfile, _run_convert)
     except FFMpegConvertError as e:
       sidecar_path = self._write_ffmpeg_stderr_sidecar(e)
       self.log.error("Error converting file, FFMPEG error (pid=%s, msg=%s). Full cmd + stderr in sidecar: %s" % (getattr(e, "pid", "?"), getattr(e, "message", "?"), sidecar_path or "<unavailable>"))
@@ -5999,7 +6070,11 @@ class MediaProcessor(FileOpsMixin):
     """
     if not sys.stdout.isatty():
       if debug:
-        print(debug.strip(), flush=True)
+        if child_events.enabled():
+          # Daemon child: send the numbers over the event channel instead of the raw stats line.
+          child_events.emit(child_events.PROGRESS, child_events.progress_payload(debug))
+        else:
+          print(debug.strip(), flush=True)
       return
     try:
       divider = 100 / width

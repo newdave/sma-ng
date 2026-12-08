@@ -6,7 +6,7 @@
 # resources, autoprocess and triggers packages with their assets), docker/, the
 # webhook script, pyproject.toml, mise.toml (image Python version), .dockerignore
 # and the image workflow itself. Only the runtime part of setup/ and scripts/ counts:
-#   setup/   requirements.txt and requirements-openvino.txt, the three seeded samples, sma-host.sh, sma-healthcheck.sh, post_process/
+#   setup/   requirements.txt, requirements-openvino.txt and the requirements*.lock files, the three seeded samples, sma-host.sh, sma-healthcheck.sh, post_process/
 #   scripts/ detect-gpu.sh (entrypoint), probe-hw.py (daemon), local-config.py (webhook),
 #            prepare_models.py (OpenVINO models; kept when unsure)
 # Repo tooling (plane*, wiki_sync, _lib, ci-*, setup/local.yml.sample, ...) never
@@ -31,4 +31,4 @@ if [ $# -eq 2 ]; then
 fi
 
 grep -vE '^(tests|docs|\.claude|\.agents|\.codex|\.omnigent|\.windsurf)/' |
-  grep -qE '^[^/]+\.py$|^(converter|resources|autoprocess|triggers|docker)/|^setup/(requirements(-openvino)?\.txt|sma-ng\.yml\.sample|daemon\.env\.sample|custom\.py\.sample|sma-host\.sh|sma-healthcheck\.sh|post_process/)|^scripts/(detect-gpu\.sh|probe-hw\.py|local-config\.py|prepare_models\.py)$|^(sma-webhook\.sh|pyproject\.toml|mise\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'
+  grep -qE '^[^/]+\.py$|^(converter|resources|autoprocess|triggers|docker)/|^setup/(requirements(-openvino)?\.txt|requirements(-build)?\.lock|sma-ng\.yml\.sample|daemon\.env\.sample|custom\.py\.sample|sma-host\.sh|sma-healthcheck\.sh|post_process/)|^scripts/(detect-gpu\.sh|probe-hw\.py|local-config\.py|prepare_models\.py)$|^(sma-webhook\.sh|pyproject\.toml|mise\.toml|\.dockerignore|\.github/workflows/docker\.yml)$'

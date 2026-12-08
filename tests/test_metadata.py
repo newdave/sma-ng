@@ -560,30 +560,12 @@ class TestXml:
     assert "cast" not in xml
 
 
-class TestGetDefaultLanguage:
-  @patch("resources.metadata.tmdb.Movies")
-  def test_movie_language(self, mock_movies):
-    mock_query = MagicMock()
-    mock_query.info.return_value = {"original_language": "en"}
-    mock_movies.return_value = mock_query
-    result = Metadata.getDefaultLanguage(603, MediaType.Movie)
-    assert result == "eng"
+class TestTmdbModuleConfig:
+  def test_api_key_and_timeout_set_at_import(self):
+    import resources.metadata as md
 
-  @patch("resources.metadata.tmdb.TV")
-  def test_tv_language(self, mock_tv):
-    mock_query = MagicMock()
-    mock_query.info.return_value = {"original_language": "ja"}
-    mock_tv.return_value = mock_query
-    result = Metadata.getDefaultLanguage(1396, MediaType.TV)
-    assert result == "jpn"
-
-  def test_invalid_mediatype(self):
-    result = Metadata.getDefaultLanguage(123, "invalid")
-    assert result is None
-
-  def test_no_tmdbid(self):
-    result = Metadata.getDefaultLanguage(None, MediaType.Movie)
-    assert result is None
+    assert md.tmdb.API_KEY == md.tmdb_api_key
+    assert md.tmdb.REQUESTS_TIMEOUT == 30
 
 
 class TestWriteTvPlexmatch:
@@ -1129,34 +1111,6 @@ class TestXmlProperty:
   def test_crew_department_case_insensitive(self):
     m = self._make_metadata_with_credit(crew=[{"name": "Nolan", "department": "directing"}])
     assert "Nolan" in m.xml
-
-
-class TestGetDefaultLanguageDup:
-  @patch("resources.metadata.tmdb.Movies")
-  def test_movie_returns_language(self, mock_movies_cls):
-    mock_query = MagicMock()
-    mock_query.info.return_value = {"original_language": "en"}
-    mock_movies_cls.return_value = mock_query
-    with patch("resources.metadata.getAlpha3TCode", return_value="eng"):
-      result = Metadata.getDefaultLanguage(603, MediaType.Movie)
-    assert result == "eng"
-
-  @patch("resources.metadata.tmdb.TV")
-  def test_tv_returns_language(self, mock_tv_cls):
-    mock_query = MagicMock()
-    mock_query.info.return_value = {"original_language": "ja"}
-    mock_tv_cls.return_value = mock_query
-    with patch("resources.metadata.getAlpha3TCode", return_value="jpn"):
-      result = Metadata.getDefaultLanguage(1396, MediaType.TV)
-    assert result == "jpn"
-
-  def test_none_tmdbid_returns_none(self):
-    result = Metadata.getDefaultLanguage(None, MediaType.Movie)
-    assert result is None
-
-  def test_invalid_mediatype_returns_none(self):
-    result = Metadata.getDefaultLanguage(603, "invalid")
-    assert result is None
 
 
 class TestWriteTagsMutagen:

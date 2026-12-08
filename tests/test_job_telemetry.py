@@ -9,7 +9,7 @@ from manual import emit_job_summary, media_facts, processFile
 from resources.naming import HDR_DISPLAY, classify_hdr
 from tests.mediaprocessor.test_mp_process import TestProcess
 from tests.test_manual import TestJobSummaryEvent, TestProcessFile
-from tests.test_worker import _SUMMARY_SOURCE, _make_worker
+from tests.test_worker import _make_worker
 
 _HDR10PLUS = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"
 
@@ -132,7 +132,7 @@ class TestCopyEncoder:
 
   def test_worker_sets_encoder_from_summary_when_ladder_did_not_run(self):
     worker = _make_worker()
-    worker._record_job_summary('{"encoder_backend":"copy","encoder_name":"copy","event":"sma.job.summary"}')
+    worker._record_job_summary({"encoder_backend": "copy", "encoder_name": "copy", "type": "sma.job.summary"})
     assert worker._last_encoder_name == "copy"
     assert worker._last_encoder_backend == "copy"
 
@@ -140,21 +140,23 @@ class TestCopyEncoder:
     worker = _make_worker()
     worker._last_encoder_name = "h265qsv"
     worker._last_encoder_backend = "qsv"
-    worker._record_job_summary('{"encoder_backend":"copy","encoder_name":"copy","event":"sma.job.summary"}')
+    worker._record_job_summary({"encoder_backend": "copy", "encoder_name": "copy", "type": "sma.job.summary"})
     assert worker._last_encoder_name == "h265qsv"
     assert worker._last_encoder_backend == "qsv"
 
 
-class TestEventParsing:
-  def test_summary_parsed_after_prefix_containing_braces(self):
-    worker = _make_worker()
-    worker._record_job_summary("INFO [{node} job:1] " + _SUMMARY_SOURCE)
-    assert worker._job_telemetry["source_video_codec"] == "hevc"
+class TestEventFrames:
+  def test_summary_frame_with_braces_in_values_applies(self):
+    from resources import child_events
 
-  def test_attempts_parsed_after_prefix_containing_braces(self):
+    event = child_events.parse('SMA_EVENT {"source":{"video_codec":"hevc {x}"},"type":"sma.job.summary"}')
     worker = _make_worker()
-    line = 'INFO [{x}] {"attempts":[{"failure_class":null,"tier":"hw"}],"encoder_backend":"qsv","encoder_name":"h265qsv","event":"ffmpeg.attempts","result":"ok"}'
-    worker._record_fallback_event(line)
+    worker._record_child_event(event)
+    assert worker._job_telemetry["source_video_codec"] == "hevc {x}"
+
+  def test_attempts_frame_sets_encoder(self):
+    worker = _make_worker()
+    worker._record_child_event({"attempts": [{"failure_class": None, "tier": "hw"}], "encoder_backend": "qsv", "encoder_name": "h265qsv", "result": "ok", "type": "ffmpeg.attempts"})
     assert worker._last_encoder_name == "h265qsv"
 
 

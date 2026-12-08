@@ -8,11 +8,31 @@ sma_init_daemon() {
     DAEMON_PORT_VALUE="${DAEMON_PORT:-8585}"
     DAEMON_BASE="http://${DAEMON_HOST_VALUE}:${DAEMON_PORT_VALUE}"
 
-    AUTH_ARGS=()
+    # Credentials go to curl as a config on stdin (curl -K -), never in argv where
+    # `ps` would show them. See sma_curl.
+    SMA_CURL_AUTH_CONFIG=""
     if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-        AUTH_ARGS=(-H "X-API-Key: ${DAEMON_API_KEY}")
+        SMA_CURL_AUTH_CONFIG="header = \"X-API-Key: $(_sma_curl_quote "${DAEMON_API_KEY}")\""
     elif [[ -n "${DAEMON_USERNAME:-}" && -n "${DAEMON_PASSWORD:-}" ]]; then
-        AUTH_ARGS=(--user "${DAEMON_USERNAME}:${DAEMON_PASSWORD}")
+        SMA_CURL_AUTH_CONFIG="user = \"$(_sma_curl_quote "${DAEMON_USERNAME}:${DAEMON_PASSWORD}")\""
+    fi
+}
+
+# Escape backslash and double quote for a quoted curl config value.
+_sma_curl_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf '%s' "$v"
+}
+
+# sma_curl ARGS... - curl with the daemon credentials read from stdin (-K -).
+# Request bodies must be passed with -d "$body" or --data-binary @file, never from stdin.
+sma_curl() {
+    if [[ -n "${SMA_CURL_AUTH_CONFIG:-}" ]]; then
+        curl -K - "$@" <<< "$SMA_CURL_AUTH_CONFIG"
+    else
+        curl "$@"
     fi
 }
 
@@ -52,7 +72,7 @@ sma_wait_for_job() {
     echo "[${label}] Waiting for job ${job_id} to complete (polling every ${poll_interval}s)..." >&2
 
     while true; do
-        response=$(curl -sf --connect-timeout 5 --max-time 30 "${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}" "${DAEMON_BASE}/jobs/${job_id}" 2>/dev/null) || {
+        response=$(sma_curl -sf --connect-timeout 5 --max-time 30 "${DAEMON_BASE}/jobs/${job_id}" 2>/dev/null) || {
             echo "[${label}] ERROR: Lost contact with daemon while polling job ${job_id}." >&2
             return 1
         }
@@ -108,9 +128,8 @@ sma_submit_file() {
     local filepath="$1"
     local payload
     payload=$(sma_build_generic_payload "$filepath" "") || return 1
-    curl -sf --connect-timeout 10 --max-time 60 -X POST \
+    sma_curl -sf --connect-timeout 10 --max-time 60 -X POST \
         -H "Content-Type: application/json" \
-        "${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}" \
         -d "$payload" \
         "${DAEMON_BASE}/webhook/generic" > /dev/null
 }

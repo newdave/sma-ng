@@ -435,7 +435,8 @@ Clients must ignore unknown keys (see [Daemon Mode](daemon.md)).
   `unreachable` (FFmpeg did not respond) or `unknown` (the probe did not run).
 - `selected_backend` is `qsv`, `nvenc`, `vaapi`, `videotoolbox` or `software`.
 - `fallback` counts tier transitions, keyed by source tier, target tier and failure class. The counters fill as
-  worker processes emit the `ffmpeg.attempts` log line (one line of JSON).
+  worker processes emit the `ffmpeg.attempts` event. The event is logged as one line of JSON and sent to the
+  daemon as an `SMA_EVENT` frame (see [Child events](daemon.md#child-events)).
 
 The first attempt in `ffmpeg.attempts` is labelled `copy` for a stream-copy video remux, `sw` for a software video
 encoder with no hardware decode, and `hw` otherwise. `copy` and `sw` are labels, not fallbacks. Later tiers are

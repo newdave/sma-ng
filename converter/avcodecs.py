@@ -462,6 +462,10 @@ class VideoCodec(BaseCodec):
   # either rejects VBV without a target (libvpx-vp9, libaom-av1: EINVAL; QSV
   # ICQ picks QVBR and fails init) or ignores it, so the planner drops it.
   supports_capped_crf = False
+  # False for encoders whose chain runs on hardware frames (QSV, NVENC): a
+  # software scale/pad/crop ahead of scale_qsv/scale_cuda would receive GPU
+  # surfaces (or need hwdownload/hwupload), so those codecs stretch instead.
+  software_geometry_ok = True
 
   @classmethod
   def requires_bitrate_target(cls):
@@ -503,33 +507,44 @@ class VideoCodec(BaseCodec):
 
     target_aspect = (1.0 * w) / (1.0 * h)
 
+    # crop/pad: scale the source to the inner size first, then crop/pad up to
+    # the requested (w, h). The scale must precede pad/crop in the chain: an
+    # output -s scale is appended after the -vf chain, which would squash the
+    # padded/cropped frame. yuv420p-family encoders reject odd frame sizes, so
+    # the final size is rounded up and the inner size down to even values. Any
+    # geometry that does not fit falls back to stretch.
+    w, h = w + (w % 2), h + (h % 2)
+    target_aspect = (1.0 * w) / (1.0 * h)
+    even = lambda v: v - (v % 2)  # noqa: E731
+
     if mode == "crop":
-      # source is taller, need to crop top/bottom
-      if target_aspect > aspect:  # target is taller
-        h0 = int(w / aspect)
-        assert h0 > h, (sw, sh, w, h)
-        dh = (h0 - h) / 2
-        return w, h0, "crop=%d:%d:0:%d" % (w, h, dh)
-      else:  # source is wider, need to crop left/right
-        w0 = int(h * aspect)
-        assert w0 > w, (sw, sh, w, h)
-        dw = (w0 - w) / 2
-        return w0, h, "crop=%d:%d:%d:0" % (w, h, dw)
+      if target_aspect > aspect:  # source is taller, crop top/bottom
+        iw, ih = w, even(int(w / aspect))
+        fits = ih > h
+        crop = "crop=%d:%d:0:%d" % (w, h, even((ih - h) // 2))
+      else:  # source is wider, crop left/right
+        iw, ih = even(int(h * aspect)), h
+        fits = iw > w
+        crop = "crop=%d:%d:%d:0" % (w, h, even((iw - w) // 2))
+      if not fits:
+        return w, h, None
+      return w, h, "scale=%d:%d,%s" % (iw, ih, crop)
 
     if mode == "pad":
-      # target is taller, need to pad top/bottom
-      if target_aspect < aspect:
-        h1 = int(w / aspect)
-        assert h1 < h, (sw, sh, w, h)
-        dh = (h - h1) / 2
-        return w, h1, "pad=%d:%d:0:%d" % (w, h, dh)  # FIXED
-      else:  # target is wider, need to pad left/right
-        w1 = int(h * aspect)
-        assert w1 < w, (sw, sh, w, h)
-        dw = (w - w1) / 2
-        return w1, h, "pad=%d:%d:%d:0" % (w, h, dw)  # FIXED
+      if target_aspect < aspect:  # source is wider, pad top/bottom
+        iw, ih = w, even(int(w / aspect))
+        fits = 0 < ih < h
+        pad = "pad=%d:%d:0:%d" % (w, h, even((h - ih) // 2))
+      else:  # source is taller, pad left/right
+        iw, ih = even(int(h * aspect)), h
+        fits = 0 < iw < w
+        pad = "pad=%d:%d:%d:0" % (w, h, even((w - iw) // 2))
+      if not fits:
+        return w, h, None
+      return w, h, "scale=%d:%d,%s" % (iw, ih, pad)
 
-    assert False, mode
+    # Unknown mode: stretch.
+    return w, h, None
 
   def parse_options(self, opt, stream=0):
     """Translate a video option dict into a list of FFmpeg command-line arguments.
@@ -594,6 +609,8 @@ class VideoCodec(BaseCodec):
 
     ow, oh = w, h  # FIXED
     w, h, filters = self._aspect_corrections(sw, sh, w, h, mode)
+    if filters and not self.software_geometry_ok:
+      w, h, filters = ow, oh, None
 
     safe["width"] = w
     safe["height"] = h
@@ -1336,6 +1353,10 @@ def _default_vaapi_render_node():
 class HWAccelVideoCodec:
   """Mixin providing shared parse/produce helpers for hardware-accelerated video codecs.
 
+  ``software_geometry_ok`` is False here (see VideoCodec): hardware chains
+  stretch rather than run software pad/crop. VAAPI re-enables it because its
+  chain uploads software frames (``hwupload``) after the geometry filters.
+
   Subclasses set class attributes to configure behavior:
       hw_prefix: str - key prefix for scale vars in safe dict (e.g., 'qsv', 'vaapi', 'nvenc')
       hw_quality_key: str - safe dict key for quality value ('qp' or 'gq')
@@ -1347,6 +1368,7 @@ class HWAccelVideoCodec:
           override.
   """
 
+  software_geometry_ok = False
   hw_prefix = ""
   hw_quality_key = "qp"
   hw_quality_flag = "-qp"
@@ -1711,6 +1733,7 @@ class OMXH264Codec(H264Codec):
 class VAAPIVideoCodec(HWAccelVideoCodec):
   """VAAPI-specific mixin with device init fallback and hwupload filter chain."""
 
+  software_geometry_ok = True
   hw_prefix = "vaapi"
   hw_quality_default = 23
   default_fmt = "nv12"

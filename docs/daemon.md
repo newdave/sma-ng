@@ -44,7 +44,10 @@ only from `sma-ng.yml` and has no CLI flag. The daemon refuses to start when no 
 
 The `daemon.host` and `daemon.port` keys exist in the schema and in `setup/sma-ng.yml.sample`, but `daemon.py` does not
 read them: the listen address always comes from `--host` and `--port`. The Docker image passes
-`--host 0.0.0.0 --port 8585`.
+`--host 0.0.0.0 --port 8585` in its `CMD`, so setting `daemon.host` or `daemon.port` in `sma-ng.yml` has no effect in
+a container. To change the published port, set `PORT` in the compose environment (it maps host `${PORT:-8585}` to
+container port `8585`); the container always listens on `8585`. Overriding the container's `CMD` to use another
+internal port also needs a matching health check, because the image `HEALTHCHECK` probes port `8585`.
 
 ---
 
@@ -167,7 +170,7 @@ returns more detail when credentials are supplied.
 | `GET` | `/jobs/<id>/ffmpeg-stderr` | Yes | Stored ffmpeg stderr of a failed conversion, as text |
 | `GET` | `/paths` | Yes | Path roots this daemon serves (routing, scan, audit and path-rewrite sources) |
 | `GET` | `/configs` | Yes | Loaded config, default arguments, routing rules and job status |
-| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `?path=/dir` |
+| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `path`, `limit`, `offset` |
 | `GET` | `/scan` | Yes | Filter unscanned paths. Query: `?path=/a.mkv&path=/b.mkv` |
 | `GET` | `/logs` | Yes | List log files with metadata |
 | `GET` | `/logs/<name>` | Yes | Log content. Query: `lines`, `level`, `job_id`, `offset` |
@@ -219,8 +222,8 @@ The node actions are described under [Node Management](#node-management). The `d
 caller from the optional `X-Actor` request header (default `admin-ui` or `api`).
 
 **`GET /jobs` parameters:** `status` is one of `pending`, `running`, `completed`, `failed` or `cancelled`. `search`
-matches part of the path; it ignores `offset` and returns at least 200 rows. `profile` (alias `library`) matches the
-routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
+matches part of the path, case-insensitively and literally (`%` and `_` are not wildcards); it ignores `offset` and returns at least 200 rows. `profile` (alias
+`library`) matches the routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
 or `status`; an unknown value falls back to `created`. Rows use an explicit column list that omits `ffmpeg_stderr` and
 the captured `output` (up to 1 MiB each per job). Read them with `GET /jobs/<id>/ffmpeg-stderr` and
 `GET /jobs/<id>/output`. `limit` defaults to `100`, and values above `500` are clamped to `500`.
@@ -287,7 +290,7 @@ counters; an unrecognised value is recorded as `webhook` (`cli` for `POST /jobs`
 
 | Code | Meaning |
 | ---- | ------- |
-| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts. |
+| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts; `skipped` lists at most 1000 entries (`skipped_truncated` is `true` when more were skipped, and `skipped_count` stays exact). |
 | `200` | Not queued: `{"status": "duplicate"}` (already pending or running), `{"status": "skipped", "reason": ...}` (`same_as_output_extension`, `recycle_bin` or `recently_completed`), or `{"status": "empty"}` (a directory without media files). |
 | `400` | Invalid body, a forbidden argument, a path that does not exist or lies in a recycle bin, a `config` that is not the daemon's own, or `reason: no_routing_match` under `strict-routing`. |
 | `401` | Missing or invalid credentials. |
@@ -341,7 +344,8 @@ job returns `202 {"status": "queued", "job_id": ..., "kind": ...}`. A preview de
 starts before other pending jobs as soon as a worker is free.
 
 **Telemetry.** Before converting, `manual.py` logs a single-line `sma.job.summary` JSON event with the source video and
-audio facts and duration; after converting it logs one for the output. The worker stores them on the job as
+audio facts and duration; after converting it logs one for the output. Each is also sent to the worker as an
+[event frame](#child-events). The worker stores them on the job as
 `source_*` and `dest_*` columns (video codec, width, height, audio codec, channels, HDR class) plus
 `source_duration_seconds`, on success and on failure (source side only if the conversion failed). The HDR class is one
 of `sdr`, `hdr10`, `hdr10plus`, `dolby_vision` or `hlg`. Dolby Vision is detected from the container's DOVI
@@ -418,7 +422,8 @@ Trusted networks: `daemon.trusted-networks` lists client networks (CIDR or singl
 requests pass authentication without a key or Basic credentials. The check uses the TCP peer address only;
 `X-Forwarded-For` is ignored, so put a reverse proxy outside the trusted range or terminate auth at the proxy. With
 the LAN listed, the web UI never shows the API key dialog on that LAN and `/status` returns the full payload.
-Everyone outside the list still needs the key. The default is an empty list. Write IPv4 ranges in IPv4 form; an
+Everyone outside the list still needs the key. A `/0` entry (`0.0.0.0/0`, `::/0`) is rejected at config load because it
+would disable authentication for every client. The effective set is logged at startup. The default is an empty list. Write IPv4 ranges in IPv4 form; an
 IPv4 client is matched against IPv4 entries only.
 
 ```yaml
@@ -440,6 +445,10 @@ Trust comes with three caveats:
   `127.0.0.1` never matches. List real LAN ranges only, or run with `network_mode: host`.
 - `0.0.0.0/0` or `::/0` turns authentication off for everyone. The daemon start log shows how many trusted
   networks are exempt.
+
+`/browse` pages its listing, directories first and then files: `limit` defaults to `5000` (maximum `20000`) and
+`offset` to `0`. The response carries `total`, `offset`, `limit` and `has_more`; request the next page with
+`offset` set to the number of entries already received.
 
 `/browse` only lists paths inside the configured routing and scan roots (symlinks are resolved first). A path outside
 them returns `403`. Parent directories of a root can be listed to navigate down, but show only the entries leading to a
@@ -553,20 +562,20 @@ shown here.
 | `heartbeat-interval` | Seconds between cluster heartbeat updates (PostgreSQL only, default `30`). CLI `--heartbeat-interval` overrides. |
 | `stale-seconds` | Seconds without a heartbeat before a node is declared stale and its running jobs requeued (PostgreSQL only, default `120`). CLI `--stale-seconds` overrides. |
 | `progress-log-interval` | Seconds between progress log lines for in-flight conversions (default `30`) |
-| `recycle-bin-max-age-days` | Delete recycle-bin media files older than this many days (default: `30`, `0` = disabled) |
-| `recycle-bin-min-free-gb` | Delete oldest recycle-bin files when free space on the mount drops below this many GiB (default: `50`, `0` = disabled) |
+| `recycle-bin-max-age-days` | Opt-in: delete recycle-bin media files older than this many days (default: `0` = keep forever) |
+| `recycle-bin-min-free-gb` | Delete oldest recycle-bin files when free space on the mount drops below this many GiB (default: `0` = disabled) |
 | `recycle-bin-interval-seconds` | Seconds between recycle-bin cleanup sweeps (default: `300`, minimum `60`) |
 | `job-dedupe-window-seconds` | Skip a path whose job completed within this many seconds, for the scanner and webhooks alike (default: `21600`, `0` = disabled). See [Duplicate Suppression](#duplicate-suppression). |
 | `job-retention-days` | Opt-in: delete completed, failed and cancelled jobs older than this many days (default: `0` = keep forever; a positive value permanently deletes job rows; lifetime `/stats` totals are kept) |
-| `log-ttl-days` | Cluster mode: days to keep log entries in PostgreSQL (default `30`, `0` = never delete) |
-| `node-expiry-days` | Cluster mode: hard-delete offline nodes after this many days (default `7`, `0` = disabled) |
+| `log-ttl-days` | Cluster mode: delete PostgreSQL log entries older than this many days (default `0` = keep forever) |
+| `node-expiry-days` | Cluster mode: hard-delete offline nodes after this many days (default `0` = keep forever) |
 | `log-archive-dir` | Cluster mode: directory for the gzipped JSONL archive of cluster logs (default: empty, archiving disabled) |
 | `log-archive-after-days` | Cluster mode: move logs older than this many days from the database to `log-archive-dir` (default `7`; `0` = disabled) |
-| `log-delete-after-days` | Cluster mode: delete archived log files older than this many days (default `30`; `0` = keep forever) |
+| `log-delete-after-days` | Cluster mode: delete archived log files older than this many days (default `0` = keep forever) |
 | `concurrency-budget` | Per-node encoder-capacity budget summed over running jobs' `concurrency-cost` (default: `workers`; see [Configuration](configuration.md#profilesnameconcurrency-cost--daemonconcurrency-budget)) |
 | `storage-janitor-interval-seconds` | Seconds between storage-janitor sweeps of leftover `*.sma` / `*.smatmp` / zero-byte `*.mp4` in `output-directory` (default: `900`; `<=0` or `null` disables) |
 | `storage-janitor-max-age-seconds` | Minimum age in seconds before the janitor deletes a leftover file (default: `21600`; `<=0` or `null` disables) |
-| `storage-clear-on-start` | Wipe `output-directory` at daemon startup (default: `true`; see [Storage management](#storage-management--output-directory-clear-on-start)) |
+| `storage-clear-on-start` | Remove leftover SMA temp files from `output-directory` at daemon startup (default: `false`; see [Storage management](#storage-management--output-directory-clear-on-start)) |
 | `config-watch` | Config-file watcher: `enabled` (`true`), `interval-seconds` (`5`), `debounce-seconds` (`2`); see [Auto-reload](#auto-reload-on-file-change) |
 | `audit` | Library audit settings (`enabled`, `paths`, `interval-seconds`, `skip-dirs`, `auto-fix.*`, ...); see [Library Audit](library-audit.md) |
 
@@ -637,6 +646,33 @@ to the per-config log at that level. Traceback continuation lines (starting with
 level of the record before them. Raw FFmpeg output has no token and stays at `INFO`. As a result,
 `GET /logs/<name>?level=WARNING` and `?level=ERROR` return conversion warnings and errors instead of only
 daemon-level records. The token is only added with `--job-id`; manual runs print unchanged output.
+
+### Child events
+
+With `--job-id`, `manual.py` also reports job facts to the worker as event frames on its stdout. A frame is one line:
+`SMA_EVENT` and a space, then a compact JSON object whose `type` field names the event. The worker reads job facts only
+from frames. It never writes a frame to the per-config log or to the job's stored output, and it ignores event types it
+does not know.
+
+| `type` | Sent by | Carries | Worker uses it for |
+| --- | --- | --- | --- |
+| `sma.job.summary` | `manual.py`, before and after converting | source/output media facts, duration, copy encoder | telemetry columns, progress percent |
+| `ffmpeg.attempts` | `MediaProcessor`, once per ladder run | tiers, failure classes, encoder | `/health` fallback counters, failure cause, encoder |
+| `output.verify` | `MediaProcessor`, when output verification fails | failure class, short reason | failure cause and reason |
+| `ffmpeg.progress` | `MediaProcessor`, per FFmpeg stats line | `time_seconds`, `fps`, `speed`, `bitrate_kbps` | the running job's `progress` |
+| `sma.final_output` | `manual.py`, after a successful conversion | final output `path` after renames | the "completed successfully" log line |
+
+The human log lines are unchanged: the `ffmpeg.attempts`, `output.verify` and `sma.job.summary` JSON records and the
+`SMA_FINAL_OUTPUT: <path>` line are still logged, so log searches and dashboards keep working. Only the raw FFmpeg
+stats lines are replaced by `ffmpeg.progress` frames; the throttled `Progress:` log line is unchanged. Without
+`--job-id` no frames are printed, and a non-terminal run prints the raw stats lines as before.
+
+The worker always runs the `manual.py` of its own install, so a daemon never runs an older child. After an in-place
+update of a non-Docker install (for example `git pull`) while the daemon runs, the old daemon process runs the new
+child until it restarts. That daemon does not know `ffmpeg.progress` frames: it writes each one (about two a second)
+as an `INFO` line to the per-config log and the job's stored output, and `GET /jobs/<id>` shows no `progress`. Job
+facts are not counted twice. Restart the daemon after an in-place update. Docker images ship the daemon and child
+together and are not affected.
 
 ### FFmpeg Failure Sidecars
 
@@ -724,7 +760,7 @@ Structured timestamps returned by the daemon API use the daemon host's local tim
 | `lines` | `500` | Maximum lines to return (newest; max 2000) |
 | `level` | — | Minimum log level filter: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `job_id` | — | Filter entries to a specific job; scans the live file and rotated backups |
-| `offset` | — | Return content starting from this byte offset (auto-resets on log rotation) |
+| `offset` | — | Return content from this byte offset, at most 2 MiB per request (auto-resets on log rotation) |
 
 With `job_id`, the daemon streams the live log and its rotated backups (`<log>.1` to `<log>.5`, at most 10 MB each)
 instead of only the last lines, so jobs that scrolled out of the tail still return their entries (oldest first, newest
@@ -736,7 +772,9 @@ instead of only the last lines, so jobs that scrolled out of the tail still retu
 curl -H "X-API-Key: SECRET" "http://localhost:8585/logs/sma-ng/tail?offset=51200"
 ```
 
-Use the `file_size` from each response as the `offset` for the next request. The `offset` parameter is required; a
+Use `next_offset` from each response as the `offset` for the next request (it is absent only on a plain tail read; fall
+back to `file_size` then). A single poll reads at most 2 MiB, cut at the last complete line, so a large backlog arrives
+over several polls and `next_offset` can be smaller than `file_size`. The `offset` parameter is required; a
 request without it returns `400`. If the offset is larger than the file (the log rotated), reading restarts at the
 beginning. The dashboard log viewer uses this automatically in live mode.
 
@@ -840,15 +878,15 @@ The daemon automatically purges old media files from every `recycle-bin` directo
 
 | Trigger | Key | Default | Behaviour |
 | -------------- | -------------------------- | ------- | ------------------------------------------------------------------------------- |
-| Age | `recycle-bin-max-age-days` | `30` | Delete files whose last-modified time is older than N days |
-| Space pressure | `recycle-bin-min-free-gb` | `50` | Delete the oldest files first until free space on the mount point exceeds N GiB |
+| Age | `recycle-bin-max-age-days` | `0` | Delete files whose last-modified time is older than N days (`0` = never delete by age) |
+| Space pressure | `recycle-bin-min-free-gb` | `0` | Delete the oldest files first until free space on the mount point exceeds N GiB (`0` = never) |
 
-Set either key to `0` to disable that trigger independently.
+Both triggers are opt-in and off by default. Set either key to `0` to disable that trigger independently.
 
 ```yaml
 daemon:
-  recycle-bin-max-age-days: 30
-  recycle-bin-min-free-gb: 50
+  recycle-bin-max-age-days: 90  # opt in; the default 0 keeps media forever
+  recycle-bin-min-free-gb: 50  # opt in; the default 0 never deletes for space
   recycle-bin-interval-seconds: 300
 ```
 
@@ -896,14 +934,13 @@ whether or not the janitor runs; see [Metrics](metrics.md).
 
 ## Storage management — output-directory clear on start
 
-When `daemon.storage-clear-on-start: true` (the default), the daemon wipes every entry under
-`base.converter.output-directory` once at startup, after registering the output-dir capacity gauges and before any
-worker thread starts. SMA-NG has no transcode-resume across restarts, so any leftover `.sma` / `.smatmp` / partial
-`.mp4` from the previous process is dead weight that only wastes disk and confuses the storage janitor's age-based
-sweep.
+When `daemon.storage-clear-on-start: true` (opt-in; the default is `false`), the daemon removes leftover SMA temporary
+files from `base.converter.output-directory` once at startup, before the worker pool starts: `*.<temp-extension>`
+(default `.sma`), `*.smatmp` and zero-byte `*.mp4`, each only when older than one minute so another node's active
+output in a shared directory survives. Final outputs, other files and sub-directories are never deleted. SMA-NG has no
+transcode-resume across restarts, so these leftovers are dead weight; the periodic storage janitor removes them as well.
 
-Set `daemon.storage-clear-on-start: false` if `output-directory` is your final destination rather than a temp staging
-path. The cleared event is logged as a single-line `{"event":"storage.clear_on_start","output_dir":...,"freed_bytes":N}`.
+The result is logged as a single-line `{"event":"storage.clear_on_start","output_dir":...,"freed_bytes":N}`.
 
 ## Profile concurrency caps and the claim-time advisory lock
 
@@ -1323,7 +1360,7 @@ Log entries older than `daemon.log-ttl-days` are deleted automatically. Cleanup 
 heartbeat after startup and then at most once an hour per node, and is idempotent — multiple nodes running cleanup concurrently produce no
 duplicate deletions.
 
-Set `log-ttl-days: 0` in `sma-ng.yml` to disable automatic cleanup entirely.
+Cleanup is off by default (`log-ttl-days: 0` keeps logs forever); set a positive number of days to opt in.
 
 ### Centralised Base Config
 
@@ -1379,9 +1416,9 @@ Configure the expiry threshold in `sma-ng.yml`:
 
 ```yaml
 daemon:
-  # Days after which offline nodes are hard-deleted from the registry (default 7).
-  # Set to 0 to disable automatic node expiry.
-  node-expiry-days: 7
+  # Days after which offline nodes are hard-deleted from the registry (default 0).
+  # 0 keeps node records forever; set a positive number to opt in.
+  node-expiry-days: 30
 ```
 
 When a node's `last_seen` timestamp is older than `node-expiry-days`, the node row and all
@@ -1409,7 +1446,7 @@ daemon:
   log-archive-after-days: 7
 
   # Delete archived log files older than this many days from log-archive-dir.
-  # Set to 0 to disable archive file pruning.
+  # 0 (the default) keeps archive files forever; set a positive number to opt in.
   log-delete-after-days: 90
 ```
 
@@ -1451,22 +1488,22 @@ Add these fields to the `daemon:` section of `sma-ng.yml`:
 | `daemon.node-id` | *(auto-generated UUID)* | Unique node identity. Generated on first start and persisted. Set this field explicitly for a human-readable stable identity. |
 | `daemon.heartbeat-interval` | `30` | Seconds between heartbeat updates. CLI `--heartbeat-interval` overrides. |
 | `daemon.stale-seconds` | `120` | Seconds without a heartbeat before a node is declared stale and its jobs requeued. CLI `--stale-seconds` overrides. |
-| `daemon.log-ttl-days` | `30` | Days to retain cluster log entries in PostgreSQL. Set to `0` to disable TTL cleanup. |
-| `daemon.node-expiry-days` | `7` | Days after which offline nodes are hard-deleted. Set to `0` to disable automatic expiry. |
+| `daemon.log-ttl-days` | `0` | Delete cluster log entries in PostgreSQL older than this many days. `0` keeps them forever. |
+| `daemon.node-expiry-days` | `0` | Days after which offline nodes are hard-deleted. `0` keeps node records forever. |
 | `daemon.log-archive-dir` | `""` (disabled) | Filesystem path for gzipped JSONL log archives. Leave it empty to disable archival. |
 | `daemon.log-archive-after-days` | `7` | Move DB log rows older than this many days to `log-archive-dir`. Set to `0` to disable archival. |
-| `daemon.log-delete-after-days` | `30` | Delete archive files older than this many days from `log-archive-dir`. Set to `0` to keep archives indefinitely. |
+| `daemon.log-delete-after-days` | `0` | Delete archive files older than this many days from `log-archive-dir`. `0` keeps archives forever. |
 
 ```yaml
 daemon:
   # node-id is auto-generated as a UUID on first start and persisted here.
   # Override only if you need a human-readable cluster identity.
   node-id: null
-  # Number of days to retain cluster log entries in PostgreSQL. 0 disables cleanup.
-  log-ttl-days: 30
+  # Days to retain cluster log entries in PostgreSQL. 0 (default) keeps them forever.
+  log-ttl-days: 0
   # Days after which offline nodes are hard-deleted from the registry.
-  # Set to 0 to disable automatic node expiry.
-  node-expiry-days: 7
+  # 0 (default) keeps node records forever.
+  node-expiry-days: 0
   # Directory for archived cluster log files (gzipped JSONL, per node and day).
   # Leave empty to disable log archival.
   log-archive-dir: ''
@@ -1474,6 +1511,6 @@ daemon:
   # Set to 0 to disable archival (logs are deleted per log-ttl-days instead).
   log-archive-after-days: 7
   # Delete archived log files older than this many days from log-archive-dir.
-  # Set to 0 to disable archive file pruning.
-  log-delete-after-days: 30
+  # 0 (default) keeps archive files forever.
+  log-delete-after-days: 0
 ```

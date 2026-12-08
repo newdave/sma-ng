@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.76](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.75...sma-ng-v3.2.76) (2026-12-08)
+
+
+### Bug Fixes
+
+* **shell:** harden trigger, host and GPU scripts; pin ShellCheck ([#347](https://github.com/newdave/sma-ng/issues/347)) ([59926e2](https://github.com/newdave/sma-ng/commit/59926e207330ef13789b2ae88d53d64c17892d8b))
+
 ## [3.2.75](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.74...sma-ng-v3.2.75) (2026-12-08)
 
 

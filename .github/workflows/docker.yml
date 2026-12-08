@@ -213,7 +213,7 @@ jobs:
             apt-lists-python
             apt-lists-runtime
             pip
-          key: buildkit-mounts-${{ matrix.arch }}-${{ hashFiles('docker/Dockerfile', 'setup/requirements*.txt', 'pyproject.toml') }}
+          key: buildkit-mounts-${{ matrix.arch }}-${{ hashFiles('docker/Dockerfile', 'setup/requirements*.txt', 'setup/requirements*.lock', 'pyproject.toml') }}
           restore-keys: |
             buildkit-mounts-${{ matrix.arch }}-
 
@@ -230,7 +230,7 @@ jobs:
             apt-lists-python
             apt-lists-runtime
             pip
-          key: buildkit-mounts-${{ matrix.arch }}-${{ hashFiles('docker/Dockerfile', 'setup/requirements*.txt', 'pyproject.toml') }}
+          key: buildkit-mounts-${{ matrix.arch }}-${{ hashFiles('docker/Dockerfile', 'setup/requirements*.txt', 'setup/requirements*.lock', 'pyproject.toml') }}
           restore-keys: |
             buildkit-mounts-${{ matrix.arch }}-
 
