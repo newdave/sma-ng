@@ -199,6 +199,7 @@ class TestSafeRetentionDefaults:
   def test_defaults_disable_deletion(self):
     d = SmaConfig().daemon
     assert d.recycle_bin_max_age_days == 0
+    assert d.recycle_bin_min_free_gb == 0
     assert d.log_ttl_days == 0
     assert d.node_expiry_days == 0
     assert d.log_delete_after_days == 0

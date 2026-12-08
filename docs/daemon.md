@@ -555,7 +555,7 @@ shown here.
 | `stale-seconds` | Seconds without a heartbeat before a node is declared stale and its running jobs requeued (PostgreSQL only, default `120`). CLI `--stale-seconds` overrides. |
 | `progress-log-interval` | Seconds between progress log lines for in-flight conversions (default `30`) |
 | `recycle-bin-max-age-days` | Opt-in: delete recycle-bin media files older than this many days (default: `0` = keep forever) |
-| `recycle-bin-min-free-gb` | Delete oldest recycle-bin files when free space on the mount drops below this many GiB (default: `50`, `0` = disabled) |
+| `recycle-bin-min-free-gb` | Delete oldest recycle-bin files when free space on the mount drops below this many GiB (default: `0` = disabled) |
 | `recycle-bin-interval-seconds` | Seconds between recycle-bin cleanup sweeps (default: `300`, minimum `60`) |
 | `job-dedupe-window-seconds` | Skip a path whose job completed within this many seconds, for the scanner and webhooks alike (default: `21600`, `0` = disabled). See [Duplicate Suppression](#duplicate-suppression). |
 | `job-retention-days` | Opt-in: delete completed, failed and cancelled jobs older than this many days (default: `0` = keep forever; a positive value permanently deletes job rows; lifetime `/stats` totals are kept) |
@@ -842,14 +842,14 @@ The daemon automatically purges old media files from every `recycle-bin` directo
 | Trigger | Key | Default | Behaviour |
 | -------------- | -------------------------- | ------- | ------------------------------------------------------------------------------- |
 | Age | `recycle-bin-max-age-days` | `0` | Delete files whose last-modified time is older than N days (`0` = never delete by age) |
-| Space pressure | `recycle-bin-min-free-gb` | `50` | Delete the oldest files first until free space on the mount point exceeds N GiB |
+| Space pressure | `recycle-bin-min-free-gb` | `0` | Delete the oldest files first until free space on the mount point exceeds N GiB (`0` = never) |
 
-Age eviction is opt-in and off by default. Set either key to `0` to disable that trigger independently.
+Both triggers are opt-in and off by default. Set either key to `0` to disable that trigger independently.
 
 ```yaml
 daemon:
   recycle-bin-max-age-days: 90  # opt in; the default 0 keeps media forever
-  recycle-bin-min-free-gb: 50
+  recycle-bin-min-free-gb: 50  # opt in; the default 0 never deletes for space
   recycle-bin-interval-seconds: 300
 ```
 

@@ -1209,6 +1209,19 @@ def test_recycle_bin_default_age_keeps_old_media(tmp_path):
   assert media.exists()
 
 
+def test_recycle_bin_default_never_deletes_for_space_pressure(tmp_path):
+  from resources.daemon.config import PathConfigManager
+
+  media = tmp_path / "recent.mkv"
+  media.write_bytes(b"x")
+  pcm = PathConfigManager()
+  cleaner = _make_cleaner(path_config_manager=mock.MagicMock(), max_age_days=pcm.recycle_bin_max_age_days, min_free_gb=pcm.recycle_bin_min_free_gb)
+  with mock.patch.object(cleaner, "_free_gb", return_value=0.0):
+    assert cleaner._clean_directory(str(tmp_path)) == 0
+  assert media.exists()
+  assert pcm.recycle_bin_min_free_gb == 0
+
+
 class TestHeartbeatMaintenanceThrottle:
   def _run_ticks(self, ht, ticks):
     count = [0]

@@ -1043,7 +1043,7 @@ class DaemonConfig(_Base):
   # Retention settings below keep data forever by default: 0 disables the
   # age-based deletion. Operators opt in by setting a positive number of days.
   recycle_bin_max_age_days: int = Field(default=0, ge=0)
-  recycle_bin_min_free_gb: int = Field(default=50, ge=0)
+  recycle_bin_min_free_gb: int = Field(default=0, ge=0)
   # Seconds between recycle-bin cleanup sweeps. Short enough that a burst of
   # conversions cannot fill the bin between sweeps.
   recycle_bin_interval_seconds: int = Field(default=300, ge=60)
