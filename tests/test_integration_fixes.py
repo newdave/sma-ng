@@ -90,8 +90,8 @@ class TestMediaManager:
     assert _find_file_id(records, "/y/e.mp4") is None
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_rename_files_payload(self, mock_get, mock_post, _sleep):
     mock_get.side_effect = [
       _resp({"movie": {"id": 5}}),

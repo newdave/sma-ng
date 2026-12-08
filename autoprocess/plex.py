@@ -3,6 +3,7 @@
 
 import logging
 import os
+import warnings
 
 import requests
 from plexapi.library import LibrarySection
@@ -103,6 +104,23 @@ def _refresh_with_connected_server(plex, inst: dict, path: str, log: logging.Log
     log.error("Unable to establish Plex server connection for %s.", label)
 
 
+class _UnverifiedSession(requests.Session):
+  """Plain ``requests.Session`` (what plexapi builds by default) with TLS verification off.
+
+  Only this session's requests have InsecureRequestWarning silenced; warnings for every
+  other HTTPS call in the process are left alone.
+  """
+
+  def __init__(self) -> None:
+    super().__init__()
+    self.verify = False
+
+  def request(self, *args, **kwargs):  # type: ignore[override]
+    with warnings.catch_warnings():
+      warnings.simplefilter("ignore", requests.packages.urllib3.exceptions.InsecureRequestWarning)  # type: ignore[attr-defined]
+      return super().request(*args, **kwargs)
+
+
 def _connect_plex(inst: dict, log: logging.Logger, label: str) -> PlexServer | None:
   """Build a PlexServer for one instance dict."""
   if not inst.get("host") or not inst.get("token"):
@@ -110,9 +128,7 @@ def _connect_plex(inst: dict, log: logging.Logger, label: str) -> PlexServer | N
     return None
   session: requests.Session | None = None
   if inst.get("ignore-certs"):
-    session = requests.Session()
-    session.verify = False
-    requests.packages.urllib3.disable_warnings()  # type: ignore[attr-defined]
+    session = _UnverifiedSession()
   protocol = "https://" if inst.get("ssl") else "http://"
   try:
     plex = PlexServer(protocol + str(inst.get("host")) + ":" + str(inst.get("port")), inst.get("token"), session=session)

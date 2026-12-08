@@ -1,6 +1,9 @@
 """Tests for autoprocess/plex.py - Plex server connection and refresh."""
 
+import warnings
 from unittest.mock import MagicMock, patch
+
+import requests
 
 
 def _make_settings(host="", port=32400, token="", ssl=False, ignore_certs=False, path_mapping=None):
@@ -30,18 +33,36 @@ class TestGetPlexServer:
     from autoprocess.plex import getPlexServer
 
     settings = _make_settings(host="plex.local", token="abc", ignore_certs=True)
-    with patch("autoprocess.plex.requests.Session") as mock_session_cls, patch("autoprocess.plex.requests.packages") as mock_packages, patch("autoprocess.plex.PlexServer") as mock_ps:
-      mock_session = MagicMock()
-      mock_session_cls.return_value = mock_session
+    with patch("autoprocess.plex.PlexServer") as mock_ps:
       mock_plex = MagicMock()
       mock_plex.friendlyName = "MyPlex"
       mock_ps.return_value = mock_plex
 
       result = getPlexServer(settings)
 
-      mock_session_cls.assert_called_once()
-      assert mock_session.verify is False
+      session = mock_ps.call_args.kwargs["session"]
+      assert isinstance(session, requests.Session)
+      assert session.verify is False
       assert result is mock_plex
+
+  def test_ignore_certs_does_not_silence_other_https_warnings(self):
+    """SMANG-102: a Plex call must not disable InsecureRequestWarning process-wide."""
+    from urllib3.exceptions import InsecureRequestWarning
+
+    from autoprocess.plex import _UnverifiedSession
+
+    def _warn_insecure(*_a, **_k):
+      warnings.warn("unverified", InsecureRequestWarning, stacklevel=1)
+      return MagicMock()
+
+    with patch("requests.Session.request", _warn_insecure):
+      with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _UnverifiedSession().get("https://plex.local")
+        assert not [w for w in caught if issubclass(w.category, InsecureRequestWarning)]
+        # A different session in the same process still warns afterwards.
+        requests.Session().get("https://other.example")
+        assert [w for w in caught if issubclass(w.category, InsecureRequestWarning)]
 
   def test_direct_server_connection_with_token(self):
     from autoprocess.plex import getPlexServer
