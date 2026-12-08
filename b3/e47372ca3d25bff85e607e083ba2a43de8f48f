@@ -1,0 +1,21 @@
+resources/daemon/db.py
+  s_98a439840fd088::t_8e2bef70999c52 1520-1525,1543,1545,2876-2879
+tests/test_pg_pool.py
+  s_98a439840fd088::t_4a05bb783c0d63 119-130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b3e47372ca3d25bff85e607e083ba2a43de8f48f",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
