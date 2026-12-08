@@ -386,11 +386,12 @@ SMA-NG never overwrites an existing file. When the output name is taken, the new
   `movie.2.mkv`, so the tracked path changes; remove the stale file and re-run to keep the plain name.
 - With `delete-original: true`, an earlier SMA-NG output of the same episode or movie (encoder tag `SMA-NG:`
   and matching TMDB/TVDB/IMDB id, plus season and episode for TV) at that name is recycled and replaced instead
-  of numbered, even when the source file name differs. When it is numbered anyway, the INFO line
-  `[output-collision-reason]` gives the cause: `no SMA marker`, `identity not comparable` or `different episode`.
+  of numbered, even when the source file name differs. This covers both the plain conversion path and the
+  `output-directory`-restore path. When it is numbered anyway, the INFO line `[output-collision-reason]` gives
+  the cause: `no SMA marker`, `identity not comparable` or `different episode`.
 - Replacement requires tagging on (`tagfile`) and metadata found; otherwise outputs are numbered. Numbering from
-  `move-to` and `getOutputFile` is not covered. Existing `name.2.mp4` duplicates from before this behavior are
-  not cleaned up automatically; remove them by hand.
+  `move-to` and the bypass-copy-into-`output-directory` path above is not covered. Existing `name.2.mp4`
+  duplicates from before this behavior are not cleaned up automatically; remove them by hand.
 
 ### Webhook or API submit rejected with 403 "Path is outside configured media roots"
 

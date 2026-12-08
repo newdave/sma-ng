@@ -576,6 +576,110 @@ class TestOutputCollision:
     assert not (tmp_path / "movie.part").exists()
 
 
+class TestConvertReplacesStaleOutput:
+  """convert()'s own final-name collision check (not the output_dir restore path)."""
+
+  @staticmethod
+  def _tags(tool="SMA-NG:old.release.mkv", tmdb=None, tvdb=None, imdb=None, season=None, episode=None):
+    d = {}
+    if tool is not None:
+      d["\xa9too"] = [tool]
+    for name, val in (("TMDB", tmdb), ("TVDB", tvdb), ("IMDB", imdb)):
+      if val is not None:
+        d["----:com.apple.iTunes:" + name] = [str(val).encode()]
+    if season is not None:
+      d["tvsn"] = [season]
+    if episode is not None:
+      d["tves"] = [episode]
+    holder = MagicMock()
+    holder.tags = d
+    return holder
+
+  @staticmethod
+  def _tv(tmdb=1, tvdb=2, season=1, episode=3):
+    return SimpleNamespace(mediatype=MediaType.TV, tmdbid=tmdb, tvdbid=tvdb, imdbid=None, season=season, episode=episode)
+
+  def test_matching_earlier_sma_output_is_replaced_not_numbered(self, tmp_path):
+    mp = _convert_mp(tmp_path, delete=True)
+    mp._recycle_to_bin = MagicMock(return_value=True)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"src")
+    existing = tmp_path / "movie.mp4"
+    existing.write_bytes(b"old-output")
+    mp.converter.convert = _fake_convert([])
+    tags = self._tags(tmdb=1, tvdb=2, season=1, episode=3)
+    with patch("resources.mediaprocessor.MP4", return_value=tags):
+      result, _ = mp.convert(
+        {"source": [str(src)], "audio": [{"codec": "aac"}], "video": {}, "subtitle": []},
+        [],
+        [],
+        False,
+        None,
+        tagdata=self._tv(),
+      )
+    assert result == str(existing)
+    assert existing.read_bytes() == b"new"
+    mp._recycle_to_bin.assert_called_once_with(str(existing))
+
+  def test_different_episode_is_still_numbered(self, tmp_path):
+    mp = _convert_mp(tmp_path, delete=True)
+    mp._recycle_to_bin = MagicMock(return_value=True)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"src")
+    existing = tmp_path / "movie.mp4"
+    existing.write_bytes(b"old-output")
+    mp.converter.convert = _fake_convert([])
+    tags = self._tags(tmdb=1, season=1, episode=4)
+    with patch("resources.mediaprocessor.MP4", return_value=tags):
+      result, _ = mp.convert(
+        {"source": [str(src)], "audio": [{"codec": "aac"}], "video": {}, "subtitle": []},
+        [],
+        [],
+        False,
+        None,
+        tagdata=self._tv(episode=3),
+      )
+    assert result == str(tmp_path / "movie.2.mp4")
+    assert existing.read_bytes() == b"old-output"
+    mp._recycle_to_bin.assert_not_called()
+
+  def test_recycle_failure_keeps_existing_and_numbers(self, tmp_path):
+    mp = _convert_mp(tmp_path, delete=True)
+    mp._recycle_to_bin = MagicMock(return_value=False)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"src")
+    existing = tmp_path / "movie.mp4"
+    existing.write_bytes(b"old-output")
+    mp.converter.convert = _fake_convert([])
+    tags = self._tags(tmdb=1, season=1, episode=3)
+    with patch("resources.mediaprocessor.MP4", return_value=tags):
+      result, _ = mp.convert(
+        {"source": [str(src)], "audio": [{"codec": "aac"}], "video": {}, "subtitle": []},
+        [],
+        [],
+        False,
+        None,
+        tagdata=self._tv(),
+      )
+    assert result == str(tmp_path / "movie.2.mp4")
+    assert existing.read_bytes() == b"old-output"
+
+  def test_matching_marker_without_tagdata_is_not_replaced(self, tmp_path):
+    mp = _convert_mp(tmp_path, delete=True)
+    mp._recycle_to_bin = MagicMock(return_value=True)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"src")
+    existing = tmp_path / "movie.mp4"
+    existing.write_bytes(b"old-output")
+    mp.converter.convert = _fake_convert([])
+    tags = self._tags(tmdb=1, season=1, episode=3)
+    with patch("resources.mediaprocessor.MP4", return_value=tags):
+      result, _ = mp.convert({"source": [str(src)], "audio": [{"codec": "aac"}], "video": {}, "subtitle": []}, [], [], False, None)
+    assert result == str(tmp_path / "movie.2.mp4")
+    assert existing.read_bytes() == b"old-output"
+    mp._recycle_to_bin.assert_not_called()
+
+
 class TestRestoreFromOutputCollision:
   def _mp(self, tmp_path, delete):
     mp = MediaProcessor.__new__(MediaProcessor)

@@ -610,7 +610,9 @@ Usually caused by:
 - file-operation settings (`move-to`, `copy-to`, delete behavior)
 - permission problems on the output path
 
-SMA-NG never overwrites an existing file. If the output name is taken, the new file is numbered (`name.2.mp4`).
+SMA-NG never overwrites an existing file. If the output name is taken, the new file is numbered (`name.2.mp4`),
+unless it is provably an earlier SMA-NG output of the same episode or movie and `delete-original` is on — see
+[Output naming and overwrite safety](configuration.md#output-naming-and-overwrite-safety).
 
 ### Sonarr/Radarr/Plex behavior is confusing
 

@@ -1150,7 +1150,7 @@ class MediaProcessor(FileOpsMixin):
         self.log.error("Error converting, inputfile %s had a valid extension but returned no data. Either the file does not exist, was unreadable, or was an incorrect format." % inputfile)
         return None
       source_path = inputfile
-      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=info)
+      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=info, tagdata=tagdata)
       if outputfile is None:
         return None
       # ffmpeg exit 0 is not proof of a complete file: refuse to hand a truncated or
@@ -1527,7 +1527,7 @@ class MediaProcessor(FileOpsMixin):
         return "duration %.0fs vs %.0fs" % (out_duration, src_duration)
     return None
 
-  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=None):
+  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=None, tagdata=None):
     """Log options, rip external subs, run FFmpeg conversion.
 
     Returns (outputfile, inputfile, ripped_subs) on success, or (None, inputfile, []) on failure.
@@ -1555,7 +1555,7 @@ class MediaProcessor(FileOpsMixin):
       self.cleanExternalSub(rs)
 
     try:
-      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput, info=info)
+      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput, info=info, tagdata=tagdata)
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -5841,7 +5841,7 @@ class MediaProcessor(FileOpsMixin):
     return " ".join(shlex.quote(str(item)) for item in cmds)
 
   # Encode a new file based on selected options, built in naming conflict resolution
-  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None, info=None):
+  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None, info=None, tagdata=None):
     """
     Run the FFmpeg conversion and return the output and input file paths.
 
@@ -5851,6 +5851,11 @@ class MediaProcessor(FileOpsMixin):
     callback, applies permissions to the output, and renames any temp
     extension to the final extension. Returns a tuple of (outputfile,
     inputfile), or (None, inputfile) on failure.
+
+    *tagdata*, when given, lets a file already at the final name that is a
+    provably earlier SMA-NG output of the same episode/movie
+    (``_earlier_sma_output_verdict``) be replaced instead of numbered, so a
+    re-grab leaves one file instead of a growing ``name.N.mp4`` trail.
     """
     self.log.info("Starting conversion.")
     inputfile = options["source"][0]
@@ -5905,10 +5910,23 @@ class MediaProcessor(FileOpsMixin):
     # A leftover temp-extension file is our own partial output from an
     # interrupted run: clear it when delete is enabled. A file already at the
     # FINAL name is never removed or overwritten — it may be an unrelated
-    # file — so the new output is numbered instead (name.2.mp4).
+    # file — so the new output is numbered instead (name.2.mp4) — unless it is
+    # provably an earlier SMA-NG output of the same title, in which case it is
+    # replaced below so a re-grab leaves one file.
     if self.settings.temp_extension and outputfile != finaloutputfile and os.path.isfile(outputfile) and self.settings.delete:
       self.log.debug("Removing leftover temporary output %s [temp_extension]." % outputfile)
       self.removeFile(outputfile)
+
+    if self.settings.delete and finaloutputfile and os.path.isfile(finaloutputfile):
+      replace, reason = self._earlier_sma_output_verdict(finaloutputfile, tagdata)
+      if replace:
+        if self._recycle_to_bin(finaloutputfile):
+          self.log.info("%s is an earlier SMA-NG output of the same title; replacing it [output-replace-stale]." % finaloutputfile)
+          self.removeFile(finaloutputfile)
+        else:
+          self.log.warning("Not replacing earlier SMA-NG output %s: recycle bin copy failed." % finaloutputfile)
+      else:
+        self.log.debug("Not replacing existing %s: %s [output-collision-reason]." % (finaloutputfile, reason))
 
     # Final sweep to make sure neither the working nor the final output path
     # exists, numbering as the final solution
