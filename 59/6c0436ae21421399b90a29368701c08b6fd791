@@ -1,0 +1,35 @@
+tests/test_plane_github_setup.py
+  s_98a439840fd088::t_04988891e55803 66-67,111-120
+  s_98a439840fd088::t_f0470f93a23d14 121
+.github/workflows/plane-complete.yml
+  s_98a439840fd088::t_8486002012c0ef 21,23,35,40-41,43-48,51-53,55-61,63-64,67,71
+  s_98a439840fd088::t_a7192cdb486e60 42
+scripts/plane.py
+  s_98a439840fd088::t_04988891e55803 13
+docs/deployment.md
+  s_98a439840fd088::t_b6f1e4b8624773 464-466,479-511
+  s_98a439840fd088::t_a10800b4bafb87 512
+scripts/plane_github_setup.py
+  s_98a439840fd088::t_04988891e55803 8-13,21,31-33,69,74-77
+.github/workflows/plane-check.yml
+  s_98a439840fd088::t_8486002012c0ef 12-15,18-20,22-28,30-31,34,38
+.github/workflows/plane-comment.yml
+  s_98a439840fd088::t_a7192cdb486e60 34
+  s_98a439840fd088::t_8486002012c0ef 15,17,28,32-33,35-40,43-45,47-53,55-56,59,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "596c0436ae21421399b90a29368701c08b6fd791",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
