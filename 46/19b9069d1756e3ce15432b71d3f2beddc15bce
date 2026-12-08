@@ -1,0 +1,33 @@
+docs/daemon.md
+  s_98a439840fd088::t_fbddc21a74edfb 451-453
+  s_98a439840fd088::t_49d0428bfb6c4a 454-457
+tests/test_server.py
+  s_98a439840fd088::t_5389265c098232 758-849,856-884
+  s_98a439840fd088::t_e7e5a8a0253772 692
+  s_98a439840fd088::t_4e3349a7605d06 715
+  s_98a439840fd088::t_0a91a04eb213ad 850-855
+resources/daemon/handler.py
+  s_98a439840fd088::t_0324960522a1bb 1976,1992,2010,2105
+  s_98a439840fd088::t_ccbfae10054733 308-311
+resources/daemon/server.py
+  s_98a439840fd088::t_8f41bc0dc9e38d 47-49
+  s_98a439840fd088::t_b90048a15c21a3 408-440
+  s_98a439840fd088::t_937450de72a224 41-46
+  s_98a439840fd088::t_df5af523bfac4f 126-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4619b9069d1756e3ce15432b71d3f2beddc15bce",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
