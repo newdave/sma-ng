@@ -271,6 +271,25 @@ class TestRenamePlexmatchAndRefresh:
       proc._rename_file_via_arr("/media/TV-Anime/S/e.mkv", {"new": "x", "changed": False})
     rv.assert_not_called()
 
+  def test_configured_path_mapping_reaches_rename_via_arr(self):
+    from resources.config_schema import SmaConfig
+    from resources.readsettings import ReadSettings
+
+    cfg = SmaConfig.model_validate(
+      {
+        "daemon": {"routing": [{"match": "/media/TV", "services": ["sonarr.main"]}]},
+        "services": {"sonarr": {"main": {"url": "http://s:8989", "apikey": "k", "path-mapping": "/media=/data"}}},
+      }
+    )
+    instances = ReadSettings._build_arr_instances(ReadSettings.__new__(ReadSettings), cfg, "sonarr")
+    settings = MagicMock()
+    settings.sonarr_instances = instances
+    settings.radarr_instances = []
+    proc = self._proc(settings)
+    with patch("resources.mediamanager.rename_via_arr", return_value=None) as rv:
+      proc._rename_file_via_arr("/media/TV/S/e.mkv", {"new": "x", "changed": False})
+    assert rv.call_args.kwargs["path_mapping"] == {"/media": "/data"}
+
 
 class TestGroupResults:
   def test_groups_by_processor(self):

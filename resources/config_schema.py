@@ -22,6 +22,7 @@ import logging
 import re
 from enum import Enum
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
@@ -735,13 +736,50 @@ class ProfileOverlay(_Base):
 # ---------------------------------------------------------------------------
 
 
+def _validate_service_url(value: str) -> str:
+  """Require ``http(s)://host[:port][/webroot]`` for a service ``url``.
+
+  A scheme-less value such as ``sonarr:8989`` parses with no hostname and every
+  API call would go to ``http://:80``; reject it at config load instead. The
+  error names the corrected form. Credentials, a query string and a fragment are
+  rejected too because the API URL is rebuilt from host, port and path only and
+  they would be dropped silently (use ``apikey`` / ``token``). An empty string
+  stays valid (the service is treated as unconfigured).
+  """
+  if not value or not value.strip():
+    return value
+  url = value.strip()
+  hint = "use http://" + url.split("://", 1)[-1].lstrip("/")
+  try:
+    parsed = urlparse(url)
+    port = parsed.port
+  except ValueError as e:
+    raise ValueError(f"service url {value!r} is not a valid URL ({e}); {hint}") from e
+  if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    raise ValueError(f"service url {value!r} must look like http(s)://host[:port][/path]; {hint}")
+  if port == 0:
+    raise ValueError(f"service url {value!r} has port 0; use the service's real port, e.g. {hint}")
+  if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    clean = f"{parsed.scheme}://{parsed.netloc.rpartition('@')[2]}{parsed.path}"
+    raise ValueError(f"service url {value!r} must not carry credentials, a query string or a fragment (they would be ignored); put the key in apikey/token and use {clean}")
+  return url
+
+
 class SonarrInstance(_Base):
   url: str
   apikey: str = ""
+  # Local path -> path as Sonarr/Radarr sees it, ``local=remote[,local=remote]``;
+  # used by ``--arr-rename`` to find the file's record.
+  path_mapping: str = ""
   force_rename: bool = False
   rescan: bool = True
   in_progress_check: bool = True
   block_reprocess: bool = False
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class RadarrInstance(SonarrInstance):
@@ -761,6 +799,11 @@ class PlexInstance(_Base):
   username: str = ""
   servername: str = ""
 
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
+
 
 class AutoscanInstance(_Base):
   url: str
@@ -773,6 +816,11 @@ class AutoscanInstance(_Base):
   # to (``/triggers/<name>``); must match the trigger names in Autoscan's config.
   sonarr_trigger: str = "sonarr"
   radarr_trigger: str = "radarr"
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class EmbyInstance(_Base):
@@ -789,6 +837,11 @@ class EmbyInstance(_Base):
   ignore_certs: bool = False
   path_mapping: str = ""
   enabled: bool = True
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class JellyfinInstance(_Base):
@@ -807,6 +860,11 @@ class JellyfinInstance(_Base):
   ignore_certs: bool = False
   path_mapping: str = ""
   enabled: bool = True
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
 
 
 class Services(_Base):
@@ -906,8 +964,9 @@ class RoutingRule(_Base):
 
 class ConfigWatchSettings(_Base):
   enabled: bool = True
-  interval_seconds: int = 5
-  debounce_seconds: int = 2
+  # interval_seconds 0 disables the watcher.
+  interval_seconds: int = Field(default=5, ge=0)
+  debounce_seconds: int = Field(default=2, ge=0)
 
 
 # ---------------------------------------------------------------------------
@@ -955,11 +1014,13 @@ class AuditAutoFix(_Base):
 class AuditSettings(_Base):
   enabled: bool = False
   paths: list[AuditPath] = Field(default_factory=list)
-  interval_seconds: int = 86400
+  # The audit loop clamps to a 60 s minimum, so 0 degrades rather than fails.
+  interval_seconds: int = Field(default=86400, ge=0)
   skip_dirs: list[str] = Field(default_factory=lambda: list(_DEFAULT_AUDIT_SKIP_DIRS))
-  concurrency: int = 2
-  batch_size: int = 50
-  claim_stale_seconds: int = 600
+  # Clamped to at least 1 worker at run time.
+  concurrency: int = Field(default=2, ge=0)
+  batch_size: int = Field(default=50, ge=1)
+  claim_stale_seconds: int = Field(default=600, ge=1)
   dry_run: bool = True
   auto_fix: AuditAutoFix = Field(default_factory=AuditAutoFix)
 
@@ -978,7 +1039,8 @@ class DaemonConfig(_Base):
   # without the API key, e.g. a home LAN so the web UI never asks for it.
   # Empty (default) means every client needs the key when one is configured.
   trusted_networks: list[str] = Field(default_factory=list)
-  job_timeout_seconds: int = 7200
+  # 0 disables the per-job timeout.
+  job_timeout_seconds: int = Field(default=7200, ge=0)
   # Longest shutdown/restart waits for in-flight conversions before killing and
   # requeuing them. Keep it below the compose stop_grace_period (default 2m) so
   # the requeue happens before Docker's SIGKILL. 0 = job timeout + 5 minutes.
@@ -987,10 +1049,12 @@ class DaemonConfig(_Base):
   # CLI --heartbeat-interval / --stale-seconds override these.
   heartbeat_interval: int = Field(default=30, ge=1)
   stale_seconds: int = Field(default=120, ge=1)
-  progress_log_interval: int = 30
+  progress_log_interval: int = Field(default=30, ge=1)
   smoke_test: bool = True
-  recycle_bin_max_age_days: int = 30
-  recycle_bin_min_free_gb: int = 50
+  # Retention settings below keep data forever by default: 0 disables the
+  # age-based deletion. Operators opt in by setting a positive number of days.
+  recycle_bin_max_age_days: int = Field(default=0, ge=0)
+  recycle_bin_min_free_gb: int = Field(default=0, ge=0)
   # Seconds between recycle-bin cleanup sweeps. Short enough that a burst of
   # conversions cannot fill the bin between sweeps.
   recycle_bin_interval_seconds: int = Field(default=300, ge=60)
@@ -998,11 +1062,11 @@ class DaemonConfig(_Base):
   job_dedupe_window_seconds: int = Field(default=21600, ge=0)
   # Days a finished job (completed, failed, cancelled) is kept; 0 disables automatic pruning.
   job_retention_days: int = Field(default=0, ge=0)
-  log_ttl_days: int = 30
-  node_expiry_days: int = 7
+  log_ttl_days: int = Field(default=0, ge=0)
+  node_expiry_days: int = Field(default=0, ge=0)
   log_archive_dir: str = ""
-  log_archive_after_days: int = 7
-  log_delete_after_days: int = 30
+  log_archive_after_days: int = Field(default=7, ge=0)
+  log_delete_after_days: int = Field(default=0, ge=0)
   # Storage janitor — periodic sweep of leftover *.sma / *.smatmp /
   # zero-byte *.mp4 files in the converter output_directory. Both keys
   # nullable so operators can disable the janitor without removing the
@@ -1010,12 +1074,10 @@ class DaemonConfig(_Base):
   # the sweep loop entirely (the gauges still register).
   storage_janitor_interval_seconds: int | None = 900
   storage_janitor_max_age_seconds: int | None = 21600
-  # Wipe every entry under `base.converter.output-directory` at daemon
-  # startup. SMA-NG has no transcode resume across restarts, so any
-  # leftover partial is dead weight — clearing them frees disk and
-  # removes stale rows from the janitor's view. Default True; set False
-  # if output_directory is your final destination rather than a temp dir.
-  storage_clear_on_start: bool = True
+  # At daemon startup remove leftover SMA temp files (*.sma, *.smatmp,
+  # zero-byte *.mp4 older than a minute) from `base.converter.output-directory`.
+  # Never touches other files or sub-directories. Opt-in: default False.
+  storage_clear_on_start: bool = False
   # Per-node encoder-capacity budget. Each running job consumes its
   # ``profiles.<name>.concurrency-cost`` units; a new claim is refused
   # when the sum + this_job.cost would exceed the budget. None / <=0
@@ -1051,9 +1113,12 @@ class DaemonConfig(_Base):
     out = []
     for raw in value:
       try:
-        out.append(str(ipaddress.ip_network(str(raw).strip(), strict=False)))
+        net = ipaddress.ip_network(str(raw).strip(), strict=False)
       except ValueError as e:
         raise ValueError("trusted-networks entry %r is not an IP network or address: %s" % (raw, e)) from e
+      if net.prefixlen == 0:
+        raise ValueError("trusted-networks entry %r (/0) would trust every client and disable API-key auth; list your real networks instead, e.g. trusted-networks: [192.168.1.0/24]" % (raw,))
+      out.append(str(net))
     return out
 
 
