@@ -276,6 +276,7 @@ What it fixes:
 | Unknown | Streams FFprobe cannot classify or identify a codec for (`unknown`/`none`) | Dropped |
 | Artwork | Attached pictures, cover art demoted to a real `mp4v` video track, image attachments in MKV | Dropped; font attachments are kept |
 | Aspect ratio | Stretched hybrid dims (see above) with square pixels | Corrective display ratio (container and bitstream) |
+| Empty hvcC | An HEVC `.mp4`/`.m4v`/`.mov` source whose hvcC holds no parameter sets (in-band only) | `hevc_mp4toannexb` rebuilds the hvcC so the repaired copy probes |
 
 The MP4 chapter text track (`bin_data` tagged `text`, written whenever a file has chapters) is not damage and is
 kept. The

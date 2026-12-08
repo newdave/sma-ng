@@ -1,6 +1,6 @@
 """Stream-copy repair for damaged media. Never transcodes.
 
-Probes each file and fixes only four kinds of damage, all by remuxing with
+Probes each file and fixes only five kinds of damage, all by remuxing with
 ``-c copy``:
 
 - **data streams**: ``tmcd`` timecode tracks and stray ``bin_data`` tracks. The QuickTime chapter text track (codec tag
@@ -15,6 +15,10 @@ Probes each file and fixes only four kinds of damage, all by remuxing with
   primary video stream, in the container and (H.264, HEVC, MPEG-2) in the
   bitstream itself. The resampled rows stay in the bitstream; removing them
   needs a re-encode, which this module never does.
+- **empty hvcC**: an HEVC MP4-family source whose hvcC holds no parameter
+  sets (only in-band) gets ``hevc_mp4toannexb`` on the primary video stream
+  so the repaired copy's hvcC is rebuilt; copying it as-is would make the
+  copy fail to probe (see :func:`_needs_hvcc_rebuild`).
 
 Files with none of these problems are reported as ``normal`` and left alone.
 Every probed file also gets a one-line FFprobe summary (:func:`summarize`).
@@ -93,6 +97,11 @@ _ASPECT_BSF = {
 # Audio codecs the MP4 muxer only writes with -strict experimental.
 _MP4_EXPERIMENTAL_AUDIO = frozenset({"truehd"})
 
+# An hvcC record is 23 bytes before its VPS/SPS/PPS arrays (mirrors
+# MediaProcessor._HVCC_HEADER_SIZE; this module has no MediaProcessor
+# instance to call into, so the check is duplicated here in standalone form).
+_HVCC_HEADER_SIZE = 23
+
 STATUS_NORMAL = "normal"
 STATUS_REPAIRED = "repaired"
 STATUS_WOULD_REPAIR = "would_repair"
@@ -117,12 +126,16 @@ class RepairPlan:
   video_out: int = 0
   # -bsf value that writes the corrected aspect into the bitstream, or None.
   aspect_bsf: str | None = None
+  # True when the primary video is HEVC with an empty hvcC (parameter sets
+  # only in-band): hevc_mp4toannexb must run first so the MP4 muxer can
+  # rebuild it, or the repaired copy fails to probe.
+  hevc_mp4toannexb: bool = False
   # -strict level the muxer needs to write the kept streams, or None.
   strict: str | None = None
 
   @property
   def needs_repair(self) -> bool:
-    return bool(self.drop_data or self.drop_unknown or self.drop_artwork or self.dar)
+    return bool(self.drop_data or self.drop_unknown or self.drop_artwork or self.dar or self.hevc_mp4toannexb)
 
   def describe(self) -> str:
     parts = []
@@ -134,6 +147,8 @@ class RepairPlan:
       parts.append("artwork streams %s" % ",".join(str(i) for i in self.drop_artwork))
     if self.dar:
       parts.append("display aspect %s" % self.dar)
+    if self.hevc_mp4toannexb:
+      parts.append("empty hvcC")
     return "; ".join(parts) if parts else "normal"
 
 
@@ -163,6 +178,21 @@ def _hybrid_dar(stream) -> str | None:
   if stream.sample_aspect_ratio not in (None, "1:1", "0:1"):
     return None  # display aspect already corrected (or genuinely anamorphic)
   return "%d:%d" % (stream.video_width, true_height)
+
+
+def _needs_hvcc_rebuild(stream) -> bool:
+  """True when an HEVC *stream*'s hvcC holds no parameter sets (in-band only).
+
+  Copying it as-is into an MP4 sample entry that cannot be initialised makes
+  the repaired copy fail to probe; hevc_mp4toannexb rebuilds the hvcC from
+  the in-band parameter sets. A normal hvcC is left alone, and so is a size
+  of 0 or None (an HEVC Matroska stream with no CodecPrivate does not probe
+  or decode; the filter would not repair that).
+  """
+  if stream is None or stream.codec not in ("x265", "h265", "hevc"):
+    return False
+  size = stream.extradata_size
+  return bool(size) and size <= _HVCC_HEADER_SIZE
 
 
 def _aspect_bsf(stream, dar: str) -> str | None:
@@ -211,10 +241,12 @@ def diagnose(info, path: str | None = None) -> RepairPlan:
       plan.drop_data.append(s.index)
   video = info.video
   plan.dar = _hybrid_dar(video)
-  if plan.dar:
+  plan.hevc_mp4toannexb = mp4_family and _needs_hvcc_rebuild(video)
+  if plan.dar or plan.hevc_mp4toannexb:
     kept_videos = [s.index for s in info.streams if s.index in plan.keep and s.type == "video"]
     plan.video_out = kept_videos.index(video.index) if video.index in kept_videos else 0
-    plan.aspect_bsf = _aspect_bsf(video, plan.dar)
+    if plan.dar:
+      plan.aspect_bsf = _aspect_bsf(video, plan.dar)
   plan.strict = _strict(info, plan.keep, mp4_family)
   return plan
 
@@ -227,8 +259,9 @@ def build_opts(plan: RepairPlan, source: str) -> list[str]:
   opts.extend(["-c", "copy"])
   if plan.dar:
     opts.extend(["-aspect:v:%d" % plan.video_out, plan.dar])
-    if plan.aspect_bsf:
-      opts.extend(["-bsf:v:%d" % plan.video_out, plan.aspect_bsf])
+  bsf_parts = [f for f in ("hevc_mp4toannexb" if plan.hevc_mp4toannexb else None, plan.aspect_bsf) if f]
+  if bsf_parts:
+    opts.extend(["-bsf:v:%d" % plan.video_out, ",".join(bsf_parts)])
   if plan.strict:
     opts.extend(["-strict", plan.strict])
   if _ext(plan.path) in MP4_FAMILY_EXTS:

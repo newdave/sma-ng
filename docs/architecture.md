@@ -216,9 +216,10 @@ See [Library Audit](library-audit.md).
 
 ### resources/media_repair.py
 
-`RepairProcessor` backs `repair.py`. `diagnose()` builds a plan listing the data, unknown and artwork streams to drop
-and any corrective aspect ratio. `build_opts()` produces the `-c copy` options, and `verify()` re-probes the copy
-before it atomically replaces the original.
+`RepairProcessor` backs `repair.py`. `diagnose()` builds a plan listing the data, unknown and artwork streams to drop,
+any corrective aspect ratio, and whether an HEVC source's empty hvcC needs `hevc_mp4toannexb` to rebuild it.
+`build_opts()` produces the `-c copy` options, and `verify()` re-probes the copy before it atomically replaces the
+original.
 
 ### Configuration
 
