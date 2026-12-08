@@ -1,0 +1,21 @@
+docs/configuration.md
+  s_f1f6fc3326658c::t_893aff72dedb69 93
+resources/config_schema.py
+  s_f1f6fc3326658c::t_893aff72dedb69 1065
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b275c4c52b6326950bab07e484eca093ed3200f6",
+  "prompts": {},
+  "sessions": {
+    "s_f1f6fc3326658c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a649448-44f6-42c4-b247-aacdc4ab0459",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
