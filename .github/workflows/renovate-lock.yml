@@ -1,0 +1,67 @@
+name: Renovate lock refresh
+
+# Renovate bumps setup/requirements.txt but cannot run `mise run deps:lock` (the hosted app blocks
+# postUpgradeTasks), so the hashed locks go stale and tests/test_requirements_sync.py fails. This
+# workflow regenerates them on Renovate's own PRs and pushes one commit on top.
+#
+# Loop safety: it only runs for renovate/* branches of this repository, only commits when the
+# locks actually changed, and the pushed commit's rerun finds nothing to change. Renovate ignores
+# the commit author below (gitIgnoredAuthors in renovate.json), so it keeps rebasing the branch.
+#
+# A push made with GITHUB_TOKEN does not trigger workflows, so CI would not rerun on the new commit.
+# The push therefore uses LOCK_REFRESH_TOKEN (or RELEASE_PLEASE_TOKEN), a PAT or app token with
+# contents:write, when one is set; without either it falls back to GITHUB_TOKEN and CI must be
+# re-triggered by hand (close and reopen the PR, or push an empty commit).
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - pyproject.toml
+      - setup/requirements*.txt
+      - setup/requirements-build.in
+      - setup/requirements*.lock
+      - mise.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renovate-lock-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: Refresh dependency locks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'renovate/') &&
+      github.event.pull_request.user.login == 'renovate[bot]'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.LOCK_REFRESH_TOKEN || secrets.RELEASE_PLEASE_TOKEN || github.token }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Regenerate lock files
+        run: .mise/tasks/deps/lock
+
+      - name: Commit and push
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if git diff --quiet -- setup/requirements.lock setup/requirements-build.lock; then
+            echo "Locks already current"
+            exit 0
+          fi
+          git config user.name "sma-lock-refresh[bot]"
+          git config user.email "sma-lock-refresh@users.noreply.github.com"
+          git add setup/requirements.lock setup/requirements-build.lock
+          git commit -m "chore(deps): refresh hashed lock files"
+          git push origin "HEAD:refs/heads/${BRANCH}"
