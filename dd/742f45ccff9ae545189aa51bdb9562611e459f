@@ -1,0 +1,29 @@
+CLAUDE.md
+  s_98a439840fd088::t_2dcd1d84f69e53 215-216,233-234
+scripts/plane_close_merged.py
+  s_98a439840fd088::t_3aa1139488d22c 2,7-8,86-90,92-93,106,224
+tests/test_plane_close_merged.py
+  s_98a439840fd088::t_3aa1139488d22c 11,44,285-310
+.github/workflows/plane-close-merged.yml
+  s_98a439840fd088::t_ede5ae27ebbe4f 2-3
+AGENTS.md
+  s_98a439840fd088::t_2dcd1d84f69e53 158-159,176-177
+docs/deployment.md
+  s_98a439840fd088::t_f46014fa8a24d4 467,491-495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dd742f45ccff9ae545189aa51bdb9562611e459f",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
