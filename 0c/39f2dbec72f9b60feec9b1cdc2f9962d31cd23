@@ -1,0 +1,21 @@
+converter/__init__.py
+  s_98a439840fd088::t_22fc404c77723f 99
+tests/test_converter_core_fixes.py
+  s_98a439840fd088::t_ad42572e0baaef 78-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0c39f2dbec72f9b60feec9b1cdc2f9962d31cd23",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
