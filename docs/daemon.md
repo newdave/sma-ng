@@ -44,7 +44,10 @@ only from `sma-ng.yml` and has no CLI flag. The daemon refuses to start when no 
 
 The `daemon.host` and `daemon.port` keys exist in the schema and in `setup/sma-ng.yml.sample`, but `daemon.py` does not
 read them: the listen address always comes from `--host` and `--port`. The Docker image passes
-`--host 0.0.0.0 --port 8585`.
+`--host 0.0.0.0 --port 8585` in its `CMD`, so setting `daemon.host` or `daemon.port` in `sma-ng.yml` has no effect in
+a container. To change the published port, set `PORT` in the compose environment (it maps host `${PORT:-8585}` to
+container port `8585`); the container always listens on `8585`. Overriding the container's `CMD` to use another
+internal port also needs a matching health check, because the image `HEALTHCHECK` probes port `8585`.
 
 ---
 
