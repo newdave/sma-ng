@@ -1,0 +1,47 @@
+daemon.py
+  s_98a439840fd088::t_abb325a90249f9 253
+tests/test_config_schema.py
+  s_98a439840fd088::t_10553581a2f3dc 194-286
+resources/daemon/config.py
+  s_98a439840fd088::t_1399619910463b 294-295,297
+tests/test_threads.py
+  s_98a439840fd088::t_10553581a2f3dc 1196-1211,1256-1270
+  s_98a439840fd088::t_84050e86ed6452 1271
+docs/configuration.md
+  s_98a439840fd088::t_3b36e67d342c8c 86
+  s_98a439840fd088::t_eb5513e4b805ef 78,111
+  s_98a439840fd088::t_640904559fdf47 88,93-94,97,100
+resources/daemon/threads.py
+  s_98a439840fd088::t_10553581a2f3dc 48
+docs/cluster-operations.md
+  s_98a439840fd088::t_640904559fdf47 238,426
+docs/daemon.md
+  s_98a439840fd088::t_640904559fdf47 557,562-563,566,570,844,847,851,900-904,906,1322,1378-1380,1408,1448-1449,1452,1459-1460,1462-1463,1471-1472
+  s_98a439840fd088::t_3b36e67d342c8c 421-422
+resources/daemon/storage.py
+  s_98a439840fd088::t_ff0b2310e39422 161-173,177
+resources/daemon/server.py
+  s_98a439840fd088::t_4d0aabc7166f9c 148-164
+resources/config_schema.py
+  s_98a439840fd088::t_e8c816922eb899 909-911,959,961-963,982-983,992,994-997,1005-1006,1008-1009,1017-1020,1056,1059-1061
+setup/sma-ng.yml.sample
+  s_98a439840fd088::t_37fdb477013e6e 21,26-27,30,33
+tests/test_storage.py
+  s_98a439840fd088::t_946ad02727915d 128-131,134-135,138-145,148-152,154-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "03519657d04bcb84b23a2c97694f287ee39be3eb",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
