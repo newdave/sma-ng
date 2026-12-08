@@ -10,7 +10,7 @@ enable, disable  Set PLANE_ENABLED in this checkout's config/local.env.
 The integration is enabled unless PLANE_ENABLED=false; `disable` is the only opt-out. Agents
 connect to Plane Cloud's hosted MCP server over OAuth (each user signs in once per client), so the
 switch is the agents' instruction to skip Plane, not a lock on the connection. CI reads the same
-switch from its repository variable (scripts/plane_event.py).
+switch from its repository variable (.github/workflows/plane-*.yml).
 
 PLANE_ENABLED comes from the environment or the ignored config/local.env. A linked worktree reads
 its main checkout's file when its own is absent.

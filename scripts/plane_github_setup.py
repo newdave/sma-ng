@@ -5,9 +5,12 @@
     python3 scripts/plane_github_setup.py --dry-run       show the plan; change nothing
     python3 scripts/plane_github_setup.py --repo OWNER/NAME --project DIR
 
-Variables: PLANE_ENABLED (default true), PLANE_WORKSPACE, PLANE_PROJECT, optional
-PLANE_DONE_STATE_ID. Values come from the environment, else from config/local.env in the
-project. The workflows run scripts/plane_event.py against Plane Cloud's MCP server.
+Variables: PLANE_ENABLED (default true), PLANE_TOOLCHAIN_REF (default: the reviewed
+plane-toolchain pin below), PLANE_MCP_URL (default: Plane Cloud), PLANE_WORKSPACE,
+PLANE_PROJECT, optional PLANE_DONE_STATE_ID. Values come from the environment, else from
+config/local.env in the project. The workflows fetch that exact plane-toolchain revision into
+.plane-toolchain and run its plane_event.py against the MCP server. To move the pin, set
+PLANE_TOOLCHAIN_REF to the `Pin:` sha in a plane-toolchain release's notes and re-run this script.
 
 Secret: PLANE_API_KEY is the Plane Bot user's key, read from PLANE_BOT_API_KEY in the
 environment, else from `sops -d` of config/plane.enc.env. It is never taken from an existing
@@ -15,6 +18,7 @@ PLANE_API_KEY (the owner's key), never printed, and reaches `gh secret set` on s
 """
 
 import os
+import re
 import subprocess
 import sys
 
@@ -24,6 +28,9 @@ import _lib  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 REQUIRED = ("PLANE_WORKSPACE", "PLANE_PROJECT")
 OPTIONAL = ("PLANE_DONE_STATE_ID",)
+# plane-toolchain v0.11.0: the commit the workflows fetch. A bare tag is not accepted.
+DEFAULT_TOOLCHAIN_REF = "4322884ae8ab186d98b1836a03a7678e62c9bdbe"
+DEFAULT_MCP_URL = "https://mcp.plane.so/http/api-key/mcp"
 BOT_KEY = "PLANE_BOT_API_KEY"
 APPLY_REMOVED = "--apply was removed: this script now acts by default. Drop --apply to run it, or pass --dry-run to print the plan and change nothing."
 
@@ -59,11 +66,15 @@ def parse(argv):
 def values(project):
   file_vals = _lib.read_env(os.path.join(project, "config", "local.env"))
   vals = {}
-  for k in ("PLANE_ENABLED",) + REQUIRED + OPTIONAL:
+  for k in ("PLANE_ENABLED", "PLANE_TOOLCHAIN_REF", "PLANE_MCP_URL") + REQUIRED + OPTIONAL:
     v = os.environ.get(k) or file_vals.get(k)
     if v:
       vals[k] = v
   vals.setdefault("PLANE_ENABLED", "true")
+  vals.setdefault("PLANE_TOOLCHAIN_REF", DEFAULT_TOOLCHAIN_REF)
+  vals.setdefault("PLANE_MCP_URL", DEFAULT_MCP_URL)
+  if not re.fullmatch(r"[0-9a-f]{40}", vals["PLANE_TOOLCHAIN_REF"]):
+    raise Fail("PLANE_TOOLCHAIN_REF must be a full 40-character lowercase commit sha")
   missing = [k for k in REQUIRED if k not in vals]
   if missing:
     raise Fail("missing " + ", ".join(missing) + ": set in the environment or config/local.env")
