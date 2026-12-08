@@ -1,0 +1,27 @@
+tests/test_ffmpeg_integration.py
+  s_98a439840fd088::t_4dc02097f1410a 1-54
+tests/test_ffmpeg_file_inputs.py
+  s_98a439840fd088::t_fc46a1ef989ccc 65-78
+tests/test_ffmpeg.py
+  s_98a439840fd088::t_417b13ed8c9d62 3-4
+  s_98a439840fd088::t_1b5855bd0dcdd6 210
+converter/ffmpeg.py
+  s_98a439840fd088::t_6ad2cd2cbdd5ce 599
+  s_98a439840fd088::t_668032e3399571 936
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ba53c5c6e350165257cb0a9e3dd6deb9f4982b8c",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
