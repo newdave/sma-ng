@@ -23,7 +23,8 @@ forward them to Autoscan. See [Forwarding other Sonarr/Radarr events](#forwardin
 
 **Choose a profile with a tag.** Tag a series in Sonarr with `sma-profile-<name>` (for example `sma-profile-lq`) to
 convert its files with the profile `<name>` instead of the profile that the routing rule selects. Radarr movies
-work the same way.
+work the same way. The daemon caches each instance's tag list for about 60 seconds, so a new or renamed tag can
+take up to a minute to apply; a failed lookup is retried after about 15 seconds.
 
 **Custom script:** Suitable when Sonarr cannot reach the daemon over HTTP but can run a script on the same host
 as SMA-NG. The script builds the same payload from Sonarr's environment variables, posts it to
@@ -45,6 +46,7 @@ as SMA-NG. The script builds the same payload from Sonarr's environment variable
 | `apikey` | empty | Sonarr API key; an instance without one is never used |
 | `rescan` | `true` | Ask Sonarr to rescan and import the converted file (see below) |
 | `force-rename` | `false` | After the import, run Sonarr's own `RenameFiles` command |
+| `path-mapping` | empty | `local=remote[,local=remote]` when Sonarr sees the files at a different mount point; used by `--arr-rename` |
 
 The full key reference is in [Configuration](configuration.md).
 

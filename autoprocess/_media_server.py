@@ -10,8 +10,34 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 import requests
+
+# Seconds to wait before the single retry of a refresh request.
+RETRY_BACKOFF = 1.0
+
+
+def one_line(text: str, limit: int = 200) -> str:
+  """Collapse all whitespace in *text* so a response body logs on a single line."""
+  return " ".join(str(text).split())[:limit]
+
+
+def post_with_retry(url: str, **kwargs):
+  """``requests.post`` retried once after a short backoff on a 5xx response or a connection error.
+
+  Returns the final response; re-raises the last connection error if the retry fails too.
+  Other exceptions propagate immediately.
+  """
+  try:
+    r = requests.post(url, **kwargs)
+    if r.status_code < 500:
+      return r
+  except (requests.ConnectionError, requests.Timeout):
+    time.sleep(RETRY_BACKOFF)
+    return requests.post(url, **kwargs)
+  time.sleep(RETRY_BACKOFF)
+  return requests.post(url, **kwargs)
 
 
 def path_under(path: str, prefix: str) -> bool:
@@ -106,11 +132,11 @@ def trigger_refresh(
 
     try:
       log.info("Triggering %s [%s] refresh for %s" % (product_label, section, mapped))
-      r = requests.post(url, json=payload, headers=headers, verify=verify, timeout=10)
+      r = post_with_retry(url, json=payload, headers=headers, verify=verify, timeout=10)
       if 200 <= r.status_code < 300:
         log.info("%s [%s] accepted (HTTP %s)" % (product_label, section, r.status_code))
       else:
-        log.warning("%s [%s] returned HTTP %s: %s" % (product_label, section, r.status_code, r.text[:200]))
+        log.warning("%s [%s] returned HTTP %s: %s" % (product_label, section, r.status_code, one_line(r.text)))
     except Exception:
       log.exception("%s [%s] request failed" % (product_label, section))
 

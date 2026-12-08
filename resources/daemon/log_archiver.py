@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import time
+import uuid
 from collections import defaultdict
 
 
@@ -31,36 +32,41 @@ class LogArchiver:
         self._log.exception("LogArchiver: error during archive file pruning")
 
   def _archive_from_db(self, job_db):
-    """Fetch aged DB rows, write .gz files, delete DB rows on success."""
-    records = job_db.get_logs_for_archival(self._archive_after_days)
-    if not records:
-      return 0
+    """Write aged DB rows to .gz files; the DB deletes only the rows written."""
+    return job_db.archive_logs(self._archive_after_days, self._write_batch)
 
+  def _write_batch(self, records):
+    """Write *records* grouped by node and day; return the ids of the rows written."""
     groups = defaultdict(list)
     for r in records:
       ts = r["timestamp"]
       date = ts.date() if hasattr(ts, "date") else ts
       groups[(r["node_id"], date)].append(r)
 
-    all_written = True
+    archived_ids = []
     for (node_id, date), recs in groups.items():
-      if not self._write_archive(node_id, date, recs):
-        all_written = False
-        self._log.warning("LogArchiver: archive write failed for %s — skipping DB deletion" % date)
-
-    if all_written:
-      return job_db.delete_logs_before(self._archive_after_days)
-    return 0
+      if self._write_archive(node_id, date, recs):
+        archived_ids.extend(r["id"] for r in recs)
+      else:
+        self._log.warning("LogArchiver: archive write failed for %s, keeping its rows in the DB" % date)
+    return archived_ids
 
   def _write_archive(self, node_id, date, records):
-    """Write records to <archive_dir>/<node_id>/<YYYY-MM-DD>.jsonl.gz atomically."""
+    """Write records to a new <archive_dir>/<node_id>/<YYYY-MM-DD>.<stamp>.jsonl.gz atomically.
+
+    Archival is hourly with a rolling cutoff, so one day's rows arrive over
+    several runs. Each run writes its own uniquely named file and never
+    replaces an earlier one.
+    """
     node_dir = os.path.join(self._archive_dir, node_id)
     os.makedirs(node_dir, exist_ok=True)
-    filename = "%s.jsonl.gz" % date.isoformat()
-    final_path = os.path.join(node_dir, filename)
+    stamp = "%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), uuid.uuid4().hex[:8])
+    final_path = os.path.join(node_dir, "%s.%s.jsonl.gz" % (date.isoformat(), stamp))
     tmp_path = final_path + ".tmp"
     try:
-      with gzip.open(tmp_path, "wt", encoding="utf-8") as f:
+      # "x": never reuse or clobber an existing file. Plain open() keeps the
+      # umask-derived mode operators expect (mkstemp would force 0600).
+      with gzip.open(tmp_path, "xt", encoding="utf-8") as f:
         for r in records:
           row = dict(r)
           ts = row.get("timestamp")
@@ -69,6 +75,9 @@ class LogArchiver:
           f.write(json.dumps(row) + "\n")
       os.replace(tmp_path, final_path)
       return True
+    except FileExistsError as e:
+      self._log.warning("LogArchiver: failed to write %s: %s" % (final_path, e))
+      return False
     except Exception as e:
       self._log.warning("LogArchiver: failed to write %s: %s" % (final_path, e))
       try:

@@ -982,6 +982,29 @@ class TestGetLogContent:
     body = _get_response_body(h)
     assert "entries" in body
 
+  def test_tail_poll_is_byte_capped_and_resumes_at_next_offset(self, tmp_path):
+    log_file = tmp_path / "test.log"
+    rows = [json.dumps({"level": "INFO", "message": "m%d" % i}) for i in range(10)]
+    log_file.write_text("\n".join(rows) + "\n")
+    line_len = len(rows[0]) + 1
+    h = _make_handler()
+    h.server.config_log_manager.get_all_log_files.return_value = [{"name": "test", "path": str(log_file)}]
+    h.server.config_log_manager.logs_dir = os.path.dirname(str(log_file))
+    seen, offset = [], 0
+    with patch("resources.daemon.handler.LOG_POLL_MAX_BYTES", line_len * 4 + 3):
+      for _ in range(5):
+        h = _make_handler()
+        h.server.config_log_manager.get_all_log_files.return_value = [{"name": "test", "path": str(log_file)}]
+        h.server.config_log_manager.logs_dir = os.path.dirname(str(log_file))
+        h._get_log_content("/logs/test/tail", {"offset": [str(offset)]})
+        body = _get_response_body(h)
+        assert len(body["entries"]) <= 4
+        seen.extend(e["message"] for e in body["entries"])
+        offset = body["next_offset"]
+        if offset >= body["file_size"]:
+          break
+    assert seen == ["m%d" % i for i in range(10)]
+
   def test_returns_empty_entries_for_nonexistent_file(self):
     h = _make_handler()
     h.server.config_log_manager.get_all_log_files.return_value = [{"name": "gone", "path": "/nonexistent/gone.log"}]
@@ -1819,6 +1842,18 @@ class TestQueueDirectory:
     # add_job called only for the mkv
     assert h.server.job_db.add_job.call_count == 1
 
+  def test_skipped_list_is_capped_but_count_is_exact(self, tmp_path):
+    for n in range(5):
+      (tmp_path / ("a%d.mp4" % n)).write_text("x")
+    h = _make_handler()
+    h.server.path_config_manager.should_skip_same_extension.return_value = True
+    with patch("resources.daemon.handler.DIRECTORY_SKIPPED_LIST_LIMIT", 2):
+      h._queue_directory(str(tmp_path), [], None)
+    body = _get_response_body(h)
+    assert body["skipped_count"] == 5
+    assert len(body["skipped"]) == 2
+    assert body["skipped_truncated"] is True
+
   def test_does_not_skip_when_force_convert_true(self, tmp_path):
     """should_skip_same_extension returning False (e.g. force-convert: true)
     keeps the mp4 queued."""
@@ -1879,19 +1914,22 @@ class TestBulkJobsAction:
 
   def test_requeue_succeeds_and_notifies(self):
     h = self._make({"action": "requeue", "ids": [1, 2]})
-    h.server.job_db.get_job.side_effect = lambda jid: {"id": jid, "status": "failed"}
-    h.server.job_db.requeue_job.return_value = True
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "failed"}}
+    h.server.job_db.requeue_jobs.return_value = [1, 2]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["action"] == "requeue"
     assert body["succeeded"] == [1, 2]
     assert body["skipped"] == []
+    h.server.job_db.get_job_statuses.assert_called_once_with([1, 2])
+    h.server.job_db.requeue_jobs.assert_called_once_with([1, 2])
+    h.server.job_db.get_job.assert_not_called()
     h.server.notify_workers.assert_called_once()
 
   def test_requeue_skips_non_failed_jobs(self):
     h = self._make({"action": "requeue", "ids": [1, 2]})
-    h.server.job_db.get_job.side_effect = lambda jid: {"id": jid, "status": "completed" if jid == 2 else "failed"}
-    h.server.job_db.requeue_job.side_effect = lambda jid: jid == 1
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "completed"}}
+    h.server.job_db.requeue_jobs.return_value = [1]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == [1]
@@ -1899,31 +1937,34 @@ class TestBulkJobsAction:
 
   def test_requeue_not_found_marked(self):
     h = self._make({"action": "requeue", "ids": [99]})
-    h.server.job_db.get_job.return_value = None
+    h.server.job_db.get_job_statuses.return_value = {}
+    h.server.job_db.requeue_jobs.return_value = []
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == []
     assert body["not_found"] == [99]
+    h.server.notify_workers.assert_not_called()
 
   def test_cancel_succeeds(self):
     h = self._make({"action": "cancel", "ids": [5]})
-    h.server.job_db.get_job.return_value = {"id": 5, "status": "running"}
-    h.server.cancel_job.return_value = True
+    h.server.job_db.get_job_statuses.return_value = {5: {"id": 5, "status": "running"}}
+    h.server.cancel_jobs.return_value = [5]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == [5]
+    h.server.cancel_jobs.assert_called_once_with([5])
 
   def test_cancel_skips_completed(self):
     h = self._make({"action": "cancel", "ids": [5]})
-    h.server.job_db.get_job.return_value = {"id": 5, "status": "completed"}
-    h.server.cancel_job.return_value = False
+    h.server.job_db.get_job_statuses.return_value = {5: {"id": 5, "status": "completed"}}
+    h.server.cancel_jobs.return_value = []
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["skipped"] == [{"id": 5, "reason": "not_cancellable", "status": "completed"}]
 
   def test_delete_calls_db_and_returns_deleted_ids(self):
     h = self._make({"action": "delete", "ids": [1, 2, 3]})
-    h.server.job_db.get_job.return_value = {"id": 1, "status": "completed"}
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "completed"}}
     h.server.job_db.delete_jobs.return_value = [1, 3]
     h._post_jobs_bulk()
     body = _get_response_body(h)
@@ -1935,7 +1976,7 @@ class TestBulkJobsAction:
     """Running subprocesses must be cancelled before their rows disappear
     so we don't orphan the ffmpeg child process."""
     h = self._make({"action": "delete", "ids": [7]})
-    h.server.job_db.get_job_status.return_value = {"id": 7, "status": "running"}
+    h.server.job_db.get_job_statuses.return_value = {7: {"id": 7, "status": "running"}}
     h.server.job_db.delete_jobs.return_value = [7]
     h._post_jobs_bulk()
     h.server.cancel_job.assert_called_with(7)
@@ -2223,8 +2264,23 @@ class TestPostScanFilter:
     h._post_scan_filter()
     assert h._response_code == 400
 
+  @pytest.mark.parametrize("payload", [{"paths": ["/a.mkv", 7]}, {"paths": [None]}, {"paths": [["/a.mkv"]]}, ["/a.mkv"], "/a.mkv"])
+  def test_non_string_paths_or_non_object_body_returns_400(self, payload):
+    body = json.dumps(payload).encode()
+    h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})
+    h._post_scan_filter()
+    assert h._response_code == 400
+    h.server.job_db.filter_unscanned.assert_not_called()
+
 
 class TestPostScanRecord:
+  def test_non_string_paths_returns_400(self):
+    body = json.dumps({"paths": ["/a.mkv", {"p": 1}]}).encode()
+    h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})
+    h._post_scan_record()
+    assert h._response_code == 400
+    h.server.job_db.record_scanned.assert_not_called()
+
   def test_records_paths(self):
     body = json.dumps({"paths": ["/a.mkv", "/b.mkv"]}).encode()
     h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})
@@ -2567,6 +2623,51 @@ class TestGetBrowse:
     assert any("subdir" in d for d in body["dirs"])
     assert any("movie.mkv" in f for f in body["files"])
     assert not any("readme.txt" in f for f in body["files"])
+    assert body["total"] == 2 and body["offset"] == 0 and body["has_more"] is False
+
+  def _paged_dir(self, tmp_path):
+    allowed = tmp_path / "media"
+    allowed.mkdir()
+    for n in range(2):
+      (allowed / ("d%d" % n)).mkdir()
+    for n in range(3):
+      (allowed / ("f%d.mkv" % n)).write_text("x")
+    return allowed
+
+  def _browse(self, allowed, **params):
+    h = _make_handler()
+    h.server.path_config_manager.routing_match_paths.return_value = [str(allowed)]
+    query = {"path": [str(allowed)]}
+    query.update({k: [str(v)] for k, v in params.items()})
+    h._get_browse(query)
+    return h, _get_response_body(h)
+
+  def test_pages_dirs_then_files(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    names = []
+    offset = 0
+    while True:
+      h, body = self._browse(allowed, limit=2, offset=offset)
+      assert len(body["dirs"]) + len(body["files"]) <= 2
+      names.extend(os.path.basename(x) for x in body["dirs"] + body["files"])
+      if not body["has_more"]:
+        break
+      offset += 2
+    assert names == ["d0", "d1", "f0.mkv", "f1.mkv", "f2.mkv"]
+    assert body["total"] == 5
+
+  def test_default_limit_is_applied(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    with patch("resources.daemon.handler.BROWSE_DEFAULT_LIMIT", 3):
+      h, body = self._browse(allowed)
+    assert body["limit"] == 3 and len(body["dirs"]) + len(body["files"]) == 3 and body["has_more"] is True
+
+  def test_invalid_limit_returns_400(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    from resources.daemon.handler import _BadRequest
+
+    with pytest.raises(_BadRequest):
+      self._browse(allowed, limit=0)
 
 
 # ---------------------------------------------------------------------------
@@ -3023,12 +3124,8 @@ class TestBulkJobActions:
   def test_requeue_partitions_results(self):
     body = json.dumps({"action": "requeue", "ids": [1, 2, 3]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job.side_effect = [
-      {"id": 1, "status": "failed"},
-      {"id": 2, "status": "completed"},
-      None,
-    ]
-    h.server.job_db.requeue_job.side_effect = [True, False]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "completed"}}
+    h.server.job_db.requeue_jobs.return_value = [1]
     h._post_jobs_bulk()
     assert h._response_code == 200
     body = _get_response_body(h)
@@ -3039,11 +3136,8 @@ class TestBulkJobActions:
   def test_cancel_partitions_results(self):
     body = json.dumps({"action": "cancel", "ids": [1, 2]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job.side_effect = [
-      {"id": 1, "status": "running"},
-      {"id": 2, "status": "completed"},
-    ]
-    h.server.cancel_job.side_effect = [True, False]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "running"}, 2: {"id": 2, "status": "completed"}}
+    h.server.cancel_jobs.return_value = [1]
     h._post_jobs_bulk()
     assert h._response_code == 200
     body = _get_response_body(h)
@@ -3053,10 +3147,7 @@ class TestBulkJobActions:
   def test_delete_cancels_running_first(self):
     body = json.dumps({"action": "delete", "ids": [1, 2]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job_status.side_effect = [
-      {"id": 1, "status": "running"},
-      {"id": 2, "status": "failed"},
-    ]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "running"}, 2: {"id": 2, "status": "failed"}}
     h.server.job_db.delete_jobs.return_value = [1, 2]
     h._post_jobs_bulk()
     assert h._response_code == 200

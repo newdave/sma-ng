@@ -8,17 +8,19 @@ with progress reporting.
 """
 
 import codecs
-import functools
 import json
 import locale
+import logging
 import os
 import os.path
 import re
 import signal
-from subprocess import PIPE, Popen
+from subprocess import PIPE, Popen, TimeoutExpired
 from typing import overload
 
 from converter.avcodecs import BaseCodec, video_codec_list
+
+log = logging.getLogger(__name__)
 
 console_encoding = locale.getencoding() or "UTF-8"
 
@@ -412,13 +414,13 @@ class MediaStreamInfo:
     metadata_str = ", ".join(metadata_str)
 
     if self.type == "audio":
-      d = "type=%s, codec=%s, channels=%d, rate=%.0f" % (self.type, self.codec, self.audio_channels, self.audio_samplerate)
+      d = "type=%s, codec=%s, channels=%s, rate=%s" % (self.type, self.codec, self.audio_channels, self.audio_samplerate)
     elif self.type == "video":
-      d = "type=%s, codec=%s, width=%d, height=%d, fps=%.1f" % (self.type, self.codec, self.video_width, self.video_height, self.fps)
+      d = "type=%s, codec=%s, width=%s, height=%s, fps=%s" % (self.type, self.codec, self.video_width, self.video_height, self.fps)
     elif self.type == "subtitle":
       d = "type=%s, codec=%s" % (self.type, self.codec)
     if self.bitrate is not None:
-      d += ", bitrate=%d" % self.bitrate
+      d += ", bitrate=%s" % self.bitrate
 
     if self.metadata:
       value = "MediaStreamInfo(%s, %s)" % (d, metadata_str)
@@ -586,6 +588,23 @@ class MediaInfo:
     return self._of_type("attachment")
 
 
+def file_url(path):
+  """Return *path* as an absolute ``file:`` URL ffmpeg/ffprobe treat strictly as a file.
+
+  A bare name containing ``:`` can be read as a protocol (``concat:``, ``http:``)
+  and one starting with ``-`` as an option. ``file:`` plus an absolute path is
+  neither. Already-prefixed values pass through, so the call is idempotent.
+  """
+  path = str(path)
+  if os.name == "nt" or path.startswith("file:"):
+    return path
+  return "file:" + os.path.abspath(path)
+
+
+def _strip_file_prefix(path):
+  return path[len("file:") :] if str(path).startswith("file:") else path
+
+
 class FFMpeg:
   """
   FFMPeg wrapper object, takes care of calling the ffmpeg binaries,
@@ -594,10 +613,13 @@ class FFMpeg:
   >>> f = FFMpeg()
   """
 
-  DEFAULT_JPEG_QUALITY = 4
   CODECS_LINE_RE = re.compile(r"^ ([A-Z.]{6}) ([^ \=]+) +(.+)$", re.M)
   CODECS_DECODERS_RE = re.compile(r" \(decoders: ([^)]+)\)")
   CODECS_ENCODERS_RE = re.compile(r" \(encoders: ([^)]+)\)")
+  # Seconds a probe/capability query may run before the child is killed. Generous
+  # because first reads on slow NFS/SMB mounts routinely take minutes.
+  PROBE_TIMEOUT = 600
+
   DECODER_SYNONYMS = {"mpeg1video": "mpeg1", "mpeg2video": "mpeg2"}
 
   def __init__(self, ffmpeg_path=None, ffprobe_path=None):
@@ -634,6 +656,24 @@ class FFMpeg:
     if not os.path.exists(self.ffprobe_path):
       raise FFMpegError("ffprobe binary not found: " + self.ffprobe_path)
 
+  def _capability(self, key, cmds, parse):
+    """Run a capability query once per instance and cache the parsed result.
+
+    A failing or hung binary degrades to the parse of empty output (an empty
+    capability set) with one warning, and the failure is not cached, so a later
+    access retries once ffmpeg recovers.
+    """
+    cache = self.__dict__.setdefault("_capability_cache", {})
+    if key in cache:
+      return cache[key]
+    try:
+      raw = self._get_stdout(cmds)
+    except FFMpegError as e:
+      log.warning("FFmpeg capability query %s failed (%s); treating as empty", key, e)
+      return parse("")
+    cache[key] = parse(raw)
+    return cache[key]
+
   @property
   def codecs(self):
     """Return a dict mapping codec names to their encoder/decoder lists.
@@ -642,40 +682,39 @@ class FFMpeg:
     {codec_name: {'encoders': [...], 'decoders': [...]}}. Where a codec is
     its own encoder or decoder, its name appears in the respective list.
     """
-    raw_output = self._get_stdout([self.ffprobe_path, "-hide_banner", "-codecs"])
-    raw_codecs = {line_match.group(2): (line_match.group(1), line_match.group(3)) for line_match in self.CODECS_LINE_RE.finditer(raw_output)}
 
-    codecs: dict = {}
-    for codec, coders in raw_codecs.items():
-      decoders_match = self.CODECS_DECODERS_RE.search(coders[1])
-      encoders_match = self.CODECS_ENCODERS_RE.search(coders[1])
-      self_encoder = [codec] if coders[0][1] == "E" else []
-      self_decoder = [codec] if coders[0][0] == "D" else []
-      codecs[codec] = dict(decoders=(decoders_match and decoders_match.group(1).split()) or self_decoder, encoders=(encoders_match and encoders_match.group(1).split()) or self_encoder)
-    return codecs
+    def parse(raw_output):
+      raw_codecs = {line_match.group(2): (line_match.group(1), line_match.group(3)) for line_match in self.CODECS_LINE_RE.finditer(raw_output)}
+      codecs: dict = {}
+      for codec, coders in raw_codecs.items():
+        decoders_match = self.CODECS_DECODERS_RE.search(coders[1])
+        encoders_match = self.CODECS_ENCODERS_RE.search(coders[1])
+        self_encoder = [codec] if coders[0][1] == "E" else []
+        self_decoder = [codec] if coders[0][0] == "D" else []
+        codecs[codec] = dict(decoders=(decoders_match and decoders_match.group(1).split()) or self_decoder, encoders=(encoders_match and encoders_match.group(1).split()) or self_encoder)
+      return codecs
+
+    return self._capability("codecs", [self.ffprobe_path, "-hide_banner", "-codecs"], parse)
 
   @property
   def hwaccels(self):
     """Return a list of hardware acceleration method names supported by FFmpeg."""
-    return [hwaccel.strip() for hwaccel in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-hwaccels"]).split("\n")[1:] if hwaccel.strip()]
+    return self._capability("hwaccels", [self.ffmpeg_path, "-hide_banner", "-hwaccels"], lambda raw: [h.strip() for h in raw.split("\n")[1:] if h.strip()])
 
-  @functools.cached_property
+  @property
   def bsfs(self):
     """Return the set of bitstream filter names in the FFmpeg build (probed once)."""
-    lines = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-bsfs"]).split("\n")
-    return {line.strip() for line in lines if line.strip() and not line.strip().endswith(":")}
+    return self._capability("bsfs", [self.ffmpeg_path, "-hide_banner", "-bsfs"], lambda raw: {line.strip() for line in raw.split("\n") if line.strip() and not line.strip().endswith(":")})
 
   @property
   def encoders(self):
     """Return a list of all encoder names available in the FFmpeg build."""
-    encoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-encoders"])
-    return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(encoders)]
+    return self._capability("encoders", [self.ffmpeg_path, "-hide_banner", "-encoders"], lambda raw: [m.group(2) for m in self.CODECS_LINE_RE.finditer(raw)])
 
   @property
   def decoders(self):
     """Return a list of all decoder names available in the FFmpeg build."""
-    decoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-decoders"])
-    return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(decoders)]
+    return self._capability("decoders", [self.ffmpeg_path, "-hide_banner", "-decoders"], lambda raw: [m.group(2) for m in self.CODECS_LINE_RE.finditer(raw)])
 
   @property
   def pix_fmts(self):
@@ -684,14 +723,16 @@ class FFMpeg:
     Queries ffmpeg -pix_fmts and parses the bit-depth field (which may be
     a hyphen-separated list of per-component depths) into the maximum value.
     """
-    formats = {}
-    formatlines = [f.strip() for f in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-pix_fmts"]).split("\n")[8:] if f.strip()]
-    for f in formatlines:
-      frmt = [x for x in f.split(" ") if x]
-      if len(frmt) == 5:
-        bitdepth = max([int(b) for b in frmt[4].split("-")])
-        formats[str(frmt[1])] = bitdepth
-    return formats
+
+    def parse(raw):
+      formats = {}
+      for f in [f.strip() for f in raw.split("\n")[8:] if f.strip()]:
+        frmt = [x for x in f.split(" ") if x]
+        if len(frmt) == 5:
+          formats[str(frmt[1])] = max([int(b) for b in frmt[4].split("-")])
+      return formats
+
+    return self._capability("pix_fmts", [self.ffmpeg_path, "-hide_banner", "-pix_fmts"], parse)
 
   def hwaccel_decoder(self, video_codec, hwaccel):
     """Return the FFmpeg decoder name for hardware-accelerated decoding.
@@ -709,7 +750,12 @@ class FFMpeg:
     Returns an empty list if the encoder is not found or has no format list.
     """
     prefix = "Supported pixel formats:"
-    formatline = next((line.strip() for line in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "encoder=%s" % encoder]).split("\n")[1:] if line and line.strip().startswith(prefix)), "")
+    try:
+      raw = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "encoder=%s" % encoder])
+    except FFMpegError as e:
+      log.warning("FFmpeg encoder query for %s failed (%s); treating as empty", encoder, e)
+      return []
+    formatline = next((line.strip() for line in raw.split("\n")[1:] if line and line.strip().startswith(prefix)), "")
     formats = formatline.split(":")
     return formats[1].strip().split(" ") if formats and len(formats) > 1 else []
 
@@ -720,7 +766,12 @@ class FFMpeg:
     Returns an empty list if the decoder is not found or has no format list.
     """
     prefix = "Supported pixel formats:"
-    formatline = next((line.strip() for line in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "decoder=%s" % decoder]).split("\n")[1:] if line and line.strip().startswith(prefix)), "")
+    try:
+      raw = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-h", "decoder=%s" % decoder])
+    except FFMpegError as e:
+      log.warning("FFmpeg decoder query for %s failed (%s); treating as empty", decoder, e)
+      return []
+    formatline = next((line.strip() for line in raw.split("\n")[1:] if line and line.strip().startswith(prefix)), "")
     formats = formatline.split(":")
     return formats[1].strip().split(" ") if formats and len(formats) > 1 else []
 
@@ -751,12 +802,25 @@ class FFMpeg:
       raise FFMpegError("There was an error making all command line parameters a string")
     return Popen(cmds, shell=False, stdin=PIPE, stdout=PIPE, stderr=PIPE, close_fds=(os.name != "nt"), startupinfo=None)
 
-  def _get_stdout(self, cmds):
+  def _get_stdout(self, cmds, timeout=None, check=True):
     """
     Return the decoded stdout output for the command.
+
+    The child is killed and FFMpegError raised after *timeout* seconds
+    (default PROBE_TIMEOUT) so a stalled NFS/SMB read cannot block a worker
+    forever. With *check*, a non-zero exit that produced no output raises
+    FFMpegError; non-zero exits that still printed data are tolerated because
+    ffprobe reports damaged files that way yet prints usable stream info.
     """
     p = self._spawn(cmds)
-    stdout_data, _stderr = p.communicate()
+    try:
+      stdout_data, _stderr = p.communicate(timeout=timeout or self.PROBE_TIMEOUT)
+    except TimeoutExpired:
+      p.kill()
+      p.communicate()
+      raise FFMpegError("%s timed out after %ds" % (os.path.basename(str(cmds[0])), timeout or self.PROBE_TIMEOUT))
+    if check and p.returncode and not stdout_data:
+      raise FFMpegError("%s exited with code %s" % (os.path.basename(str(cmds[0])), p.returncode))
     return stdout_data.decode(console_encoding, errors="ignore")
 
   def framedata(self, fname):
@@ -788,7 +852,7 @@ class FFMpeg:
           "-analyzeduration",
           "100M",
           "-i",
-          fname,
+          file_url(fname),
         ]
       )
       return json.loads(stdout_data)["frames"][0]
@@ -831,7 +895,9 @@ class FFMpeg:
     info = MediaInfo(posters_as_video)
     info.path = fname
 
-    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", fname])
+    # check=False: a damaged file makes ffprobe exit non-zero with empty output,
+    # which stays the documented "not a valid media file" (None) result.
+    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", file_url(fname)], check=False)
     info.parse_ffprobe(stdout_data)
 
     if not info.format.format and len(info.streams) == 0:
@@ -854,21 +920,32 @@ class FFMpeg:
     deduplication, then appends ['-y', outfile] for a real output file or
     ['-f', 'null', '-'] for a null sink (when outfile is falsy).
     """
-    cmds = [self.ffmpeg_path]
+    # -nostdin: the child never reads the (unused) stdin pipe, so it cannot
+    # block on or react to stray terminal input. Inputs become file: URLs.
+    cmds = [self.ffmpeg_path, "-nostdin"]
     if preopts:
       cmds.extend(preopts)
 
-    cmds.extend(FFMpeg._ensure_cuda_frames(preopts, opts))
+    cmds.extend(FFMpeg._file_inputs(FFMpeg._ensure_cuda_frames(preopts, opts)))
     if postopts:
       cmds.extend(postopts)
 
     self.minstrict(cmds)
 
     if outfile:
-      cmds.extend(["-y", outfile])
+      cmds.extend(["-y", file_url(outfile)])
     else:
       cmds.extend(["-f", "null", "-"])
     return cmds
+
+  @staticmethod
+  def _file_inputs(opts):
+    """Rewrite every ``-i <path>`` input in *opts* to an absolute ``file:`` URL."""
+    opts = list(opts)
+    for i, tok in enumerate(opts[:-1]):
+      if tok == "-i":
+        opts[i + 1] = file_url(opts[i + 1])
+    return opts
 
   @staticmethod
   def _ensure_cuda_frames(preopts, opts):
@@ -944,7 +1021,7 @@ class FFMpeg:
 
     infile = opts[opts.index("-i") + 1]
 
-    if not os.path.exists(infile):
+    if not os.path.exists(_strip_file_prefix(infile)):
       raise FFMpegError("Input file doesn't exist: " + infile)
 
     cmds = self.generateCommands(outfile, opts, preopts, postopts)
@@ -1037,55 +1114,3 @@ class FFMpeg:
       # Use the last non-empty line of output as the error detail.
       last_line = next((l for l in reversed(total_output.split("\n")) if l.strip()), "")
       raise FFMpegConvertError("Exited with code %d" % p.returncode, cmd, total_output, last_line, pid=p.pid, returncode=p.returncode)
-
-  def thumbnail(self, fname, time, outfile, size=None, quality=DEFAULT_JPEG_QUALITY):
-    """
-    Create a thumbnal of media file, and store it to outfile
-    @param time: time point (in seconds) (float or int)
-    @param size: Size, if specified, is WxH of the desired thumbnail.
-        If not specified, the video resolution is used.
-    @param quality: quality of jpeg file in range 2(best)-31(worst)
-        recommended range: 2-6
-
-    >>> FFMpeg().thumbnail('test1.ogg', 5, '/tmp/shot.png', '320x240')
-    """
-    return self.thumbnails(fname, [(time, outfile, size, quality)])
-
-  def thumbnails(self, fname, option_list):
-    """
-    Create one or more thumbnails of video.
-    @param option_list: a list of tuples like:
-        (time, outfile, size=None, quality=DEFAULT_JPEG_QUALITY)
-        see documentation of `converter.FFMpeg.thumbnail()` for details.
-
-    >>> FFMpeg().thumbnails('test1.ogg', [(5, '/tmp/shot.png', '320x240'),
-    >>>                                   (10, '/tmp/shot2.png', None, 5)])
-    """
-    if not os.path.exists(fname):
-      raise OSError("No such file: " + fname)
-
-    cmds = [self.ffmpeg_path, "-i", fname, "-y", "-an"]
-    for thumb in option_list:
-      if len(thumb) > 2 and thumb[2]:
-        cmds.extend(["-s", str(thumb[2])])
-
-      cmds.extend(
-        [
-          "-f",
-          "image2",
-          "-vframes",
-          "1",
-          "-ss",
-          str(thumb[0]),
-          thumb[1],
-          "-q:v",
-          str(FFMpeg.DEFAULT_JPEG_QUALITY if len(thumb) < 4 else str(thumb[3])),
-        ]
-      )
-
-    p = self._spawn(cmds)
-    _, stderr_data = p.communicate()
-    if stderr_data == "":
-      raise FFMpegError("Error while calling ffmpeg binary")
-    if any(not os.path.exists(option[1]) for option in option_list):
-      raise FFMpegError("Error creating thumbnail: %s" % stderr_data)

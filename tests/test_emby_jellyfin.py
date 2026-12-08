@@ -141,6 +141,25 @@ class TestTriggerRefresh:
     trigger_refresh([_instance()], "/library/Media/Show/file.mp4", product_label="Emby", logger=log)
     log.warning.assert_called()
 
+  @patch("autoprocess._media_server.time.sleep")
+  @patch("autoprocess._media_server.requests.post")
+  def test_multiline_body_logged_on_one_line(self, mock_post, _sleep):
+    mock_post.return_value = MagicMock(status_code=400, text="<html>\n<p>bad</p>\n</html>")
+    log = MagicMock()
+    trigger_refresh([_instance()], "/library/Media/Show/file.mp4", product_label="Emby", logger=log)
+    assert "\n" not in log.warning.call_args.args[0]
+    assert "<html> <p>bad</p> </html>" in log.warning.call_args.args[0]
+
+  @patch("autoprocess._media_server.time.sleep")
+  @patch("autoprocess._media_server.requests.post")
+  def test_503_retried_once_then_accepted(self, mock_post, mock_sleep):
+    mock_post.side_effect = [MagicMock(status_code=503, text="busy"), MagicMock(status_code=204, text="")]
+    log = MagicMock()
+    trigger_refresh([_instance()], "/library/Media/Show/file.mp4", product_label="Emby", logger=log)
+    assert mock_post.call_count == 2
+    mock_sleep.assert_called_once()
+    log.warning.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # refreshEmby / refreshJellyfin entry points

@@ -1109,13 +1109,30 @@ class TestDaemonServerGracefulRestart:
     server.heartbeat_thread.stop.assert_called_once()
     server.scanner_thread.stop.assert_called_once()
 
-  def test_graceful_restart_calls_execv(self):
+  def test_graceful_restart_sets_flag_without_execv(self):
+    # execv must run on the main thread after serve_forever() returns, not
+    # on the helper thread that interpreter shutdown may kill first.
     server = self._make_restart_server()
-    with patch("http.server.HTTPServer.shutdown"), patch("os.execv") as mock_execv, patch("sys.executable", "/usr/bin/python3"), patch("sys.argv", ["daemon.py", "--port", "8585"]):
+    with patch("http.server.HTTPServer.shutdown") as mock_shutdown, patch("os.execv") as mock_execv:
       server.graceful_restart()
-    mock_execv.assert_called_once()
-    args = mock_execv.call_args[0]
-    assert args[0] == "/usr/bin/python3"
+    assert server.restart_requested is True
+    mock_shutdown.assert_called_once()
+    mock_execv.assert_not_called()
+
+  def test_exec_restart_flushes_logging_then_execs(self):
+    server = self._make_restart_server()
+    server.server_close = MagicMock()
+    calls = []
+    with (
+      patch("resources.daemon.server.logging.shutdown", side_effect=lambda: calls.append("logging")),
+      patch("os.execv", side_effect=lambda *a: calls.append("execv")) as mock_execv,
+      patch("sys.executable", "/usr/bin/python3"),
+      patch("sys.argv", ["daemon.py", "--port", "8585"]),
+    ):
+      server.exec_restart()
+    assert calls == ["logging", "execv"]
+    server.server_close.assert_called_once()
+    mock_execv.assert_called_once_with("/usr/bin/python3", ["/usr/bin/python3", "daemon.py", "--port", "8585"])
 
   def test_graceful_restart_marks_node_offline_when_distributed(self):
     server = self._make_restart_server()

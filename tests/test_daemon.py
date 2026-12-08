@@ -1008,6 +1008,9 @@ def _make_db_with_mock_pool(mock_conn=None, mock_cursor=None):
         db.db_url = "postgresql://mock/test"
         db._node_id = "testnode"
         db._pool = pool_mock
+        db._pool_size = 10
+        db._pool_timeout = 1.0
+        db._pool_slots = threading.BoundedSemaphore(10)
         from resources.log import getLogger
 
         db.log = getLogger("TEST")
@@ -1136,6 +1139,8 @@ class TestPostgreSQLMetricsExpansionMigration:
     for col_name, _sqlite_type, pg_type in _METRICS_EXPANSION_COLUMNS:
       needle = "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS %s %s" % (col_name, pg_type)
       assert any(needle in stmt for stmt in statements), "Expected migration not emitted for column %r (%s)" % (col_name, pg_type)
+    # Existing databases gain the path lookup index on startup.
+    assert "CREATE INDEX IF NOT EXISTS idx_jobs_path_status ON jobs(path, status)" in statements
 
 
 class TestPostgreSQLJobDatabase:
@@ -2141,7 +2146,9 @@ class TestDaemonServerShutdownLifecycle:
 
     server.job_db.mark_node_offline.assert_called_once_with("node-1")
     super_shutdown.assert_called_once_with(server)
-    execv.assert_called_once_with("python3", ["python3", "daemon.py"])
+    # The re-exec happens on the main thread via exec_restart().
+    execv.assert_not_called()
+    assert server.restart_requested is True
 
 
 # ---------------------------------------------------------------------------
@@ -3335,6 +3342,24 @@ class TestPathConfigManagerExtendedYaml:
     assert pcm.is_recycle_bin_path(str(bin_dir / "old.mkv")) is True
     assert pcm.is_recycle_bin_path(str(tmp_path / "elsewhere.mkv")) is False
 
+  def test_is_recycle_bin_path_reads_no_yaml_and_refreshes_on_reload(self, tmp_path):
+    cfg = str(tmp_path / "sma-ng.yml")
+    y = _YAML()
+    old_bin = tmp_path / "trash"
+    new_bin = tmp_path / "bin2"
+    with open(cfg, "w") as f:
+      y.dump({"base": {"converter": {"recycle-bin": str(old_bin)}}}, f)
+    pcm = PathConfigManager(cfg)
+    with patch("resources.yamlconfig.load", side_effect=AssertionError("YAML read per call")):
+      for _ in range(100):
+        assert pcm.is_recycle_bin_path(str(old_bin / "a.mkv")) is True
+      assert pcm.get_recycle_bin(pcm.default_config) == os.path.abspath(str(old_bin))
+    with open(cfg, "w") as f:
+      y.dump({"base": {"converter": {"recycle-bin": str(new_bin)}}}, f)
+    pcm.load_config(cfg)
+    assert pcm.is_recycle_bin_path(str(old_bin / "a.mkv")) is False
+    assert pcm.is_recycle_bin_path(str(new_bin / "a.mkv")) is True
+
   def test_get_args_for_path_returns_default(self, tmp_path):
     cfg = self._yaml(tmp_path, {"default_args": ["--audit", "--debug"]})
     pcm = PathConfigManager(cfg)
@@ -3614,16 +3639,38 @@ class TestPGExtendedMocked:
     params = cur.execute.call_args[0][1]
     assert params == ["n1", "ERROR", 10, 5]
 
-  def test_get_logs_for_archival(self):
+  def test_archive_logs_locks_rows_and_deletes_only_written_ids(self):
+    db, _, _, cur = _make_db_with_mock_pool()
+    cur.fetchall.return_value = [{"id": 1, "node_id": "n1"}, {"id": 2, "node_id": "n1"}, {"id": 3, "node_id": "n2"}]
+    cur.rowcount = 2
+    seen = []
+
+    def write_batch(rows):
+      seen.extend(r["id"] for r in rows)
+      return [3, 1]  # row 2's group failed to write
+
+    assert db.archive_logs(30, write_batch) == 2
+    assert seen == [1, 2, 3]
+    select_sql, select_params = cur.execute.call_args_list[0][0]
+    assert "FOR UPDATE SKIP LOCKED" in select_sql
+    assert select_params == (30,)
+    delete_sql, delete_params = cur.execute.call_args_list[1][0]
+    # Deletes by id, never by a recomputed timestamp cutoff.
+    assert delete_sql == "DELETE FROM logs WHERE id = ANY(%s)"
+    assert delete_params == ([1, 3],)
+
+  def test_archive_logs_skips_delete_when_nothing_written(self):
     db, _, _, cur = _make_db_with_mock_pool()
     cur.fetchall.return_value = [{"id": 1, "node_id": "n1"}]
-    out = db.get_logs_for_archival(30)
-    assert len(out) == 1
+    assert db.archive_logs(30, lambda rows: []) == 0
+    assert cur.execute.call_count == 1
 
-  def test_delete_logs_before_returns_rowcount(self):
+  def test_archive_logs_no_rows_never_calls_writer(self):
     db, _, _, cur = _make_db_with_mock_pool()
-    cur.rowcount = 99
-    assert db.delete_logs_before(30) == 99
+    cur.fetchall.return_value = []
+    writer = MagicMock()
+    assert db.archive_logs(30, writer) == 0
+    writer.assert_not_called()
 
   # ------------------------------------------------------------------
   # cluster_config
@@ -3679,12 +3726,20 @@ class TestPGExtendedMocked:
     assert db.expire_offline_nodes(30) == []
 
   def test_expire_offline_nodes_returns_deleted_ids(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    # First call returns rows; subsequent calls (cleanup_orphaned_commands, DELETE) get empty
+    db, pool, _, cur = _make_db_with_mock_pool()
     cur.fetchall.side_effect = [[{"node_id": "dead1"}, {"node_id": "dead2"}]]
-    cur.rowcount = 2
     out = db.expire_offline_nodes(30)
     assert out == ["dead1", "dead2"]
+    # One statement, one transaction: no window for a reconnecting node to be
+    # deleted between a SELECT and a later DELETE.
+    assert pool.getconn.call_count == 1
+    assert cur.execute.call_count == 1
+    sql, params = cur.execute.call_args[0]
+    delete_nodes = sql.split("DELETE FROM cluster_nodes", 1)[1].split("RETURNING", 1)[0]
+    assert "status = 'offline'" in delete_nodes
+    assert "last_seen < NOW() - make_interval(days => %s)" in delete_nodes
+    assert "DELETE FROM node_commands WHERE node_id IN (SELECT node_id FROM expired)" in sql
+    assert params == (30,)
 
   def test_cleanup_orphaned_commands_noop_for_empty(self):
     db, _, _, _cur = _make_db_with_mock_pool()
@@ -3930,6 +3985,7 @@ class TestPGLibraryAuditMocked:
   def test_release_audit_enumerate_lock_returns_to_pool(self):
     db, pool, _, _ = _make_db_with_mock_pool()
     fake_conn = MagicMock()
+    db._pool_slots.acquire()  # the slot try_acquire_audit_enumerate_lock took
     db.release_audit_enumerate_lock(fake_conn)
     pool.putconn.assert_called_once_with(fake_conn)
 
@@ -3937,9 +3993,10 @@ class TestPGLibraryAuditMocked:
     db, pool, _, _ = _make_db_with_mock_pool()
     fake_conn = MagicMock()
     fake_conn.cursor.return_value.__enter__.side_effect = RuntimeError("boom")
-    # Should NOT raise.
+    db._pool_slots.acquire()  # the slot try_acquire_audit_enumerate_lock took
+    # Should NOT raise; the still-locked connection is closed, not pooled.
     db.release_audit_enumerate_lock(fake_conn)
-    pool.putconn.assert_called_once()
+    pool.putconn.assert_called_once_with(fake_conn, close=True)
 
   def test_upsert_finding_returns_id(self):
     db, _, _, cur = _make_db_with_mock_pool()
@@ -4158,19 +4215,6 @@ class TestPGGetMetricsMocked:
 
 
 class TestConfigLockManagerMore:
-  def test_get_locked_configs(self):
-    from daemon import ConfigLockManager
-
-    log = MagicMock()
-    m = ConfigLockManager(max_per_config=2, logger=log)
-    # Acquire two slots for same config — fills it.
-    m.acquire("/c.yml", 1, "/p1")
-    m.acquire("/c.yml", 2, "/p2")
-    locked = m.get_locked_configs()
-    assert "/c.yml" in locked
-    m.release("/c.yml", 1)
-    m.release("/c.yml", 2)
-
   def test_get_active_jobs_returns_empty_for_unknown_config(self):
     from daemon import ConfigLockManager
 

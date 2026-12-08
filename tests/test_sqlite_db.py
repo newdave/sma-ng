@@ -1,3 +1,5 @@
+import sqlite3
+
 from resources.daemon.constants import STATUS_COMPLETED, STATUS_FAILED, STATUS_PENDING, STATUS_RUNNING, set_node_id_cache
 from resources.daemon.db import _METRICS_EXPANSION_COLUMNS, SQLiteJobDatabase
 
@@ -685,4 +687,91 @@ class TestJobDedupe:
     db.claim_next_job(worker_id=2, node_id="n")
     db.complete_job(done, input_size=1, output_size=1)
     assert db.add_job("/m/b.mkv", "/c.yml", kind="preview", dedupe_window_seconds=3600) is not None
+    db.close()
+
+
+class TestSQLiteStartupRequeue:
+  def test_startup_requeues_running_rows_of_any_node_id(self, tmp_path):
+    """A node id that was not persisted changes on restart; its old running rows must still be requeued."""
+    db = _db(tmp_path)
+    old = db.add_job("/m/old.mkv", "/c.yml")
+    db.claim_next_job(worker_id=1, node_id="previous-run-node")
+    assert db.get_job(old)["status"] == STATUS_RUNNING
+    db.close()
+
+    db = _db(tmp_path)
+    row = db.get_job(old)
+    assert row["status"] == STATUS_PENDING
+    assert row["node_id"] is None and row["worker_id"] is None and row["started_at"] is None
+    # The path is free for dedupe again: no running duplicate blocks it.
+    assert db.find_active_job("/m/old.mkv")["id"] == old
+    db.close()
+
+  def test_mark_node_offline_still_requeues_only_that_node(self, tmp_path):
+    db = _db(tmp_path)
+    a = db.add_job("/m/a.mkv", "/c.yml")
+    db.claim_next_job(worker_id=1, node_id="node-a")
+    b = db.add_job("/m/b.mkv", "/c.yml")
+    db.claim_next_job(worker_id=2, node_id="node-b")
+    assert db._requeue_running_jobs_for_node("node-a") == 1
+    assert db.get_job(a)["status"] == STATUS_PENDING
+    assert db.get_job(b)["status"] == STATUS_RUNNING
+    db.close()
+
+
+class TestSQLiteLargeInLists:
+  """Large path/id lists are chunked under SQLite's bound-variable limit."""
+
+  def _limited_db(self, tmp_path):
+    db = _db(tmp_path)
+    # Older SQLite builds cap bound variables at 999; force that here so the
+    # test does not depend on the local build's (often much higher) limit.
+    db._conn_obj.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    return db
+
+  def test_filter_unscanned_with_5000_paths(self, tmp_path):
+    db = self._limited_db(tmp_path)
+    paths = ["/m/file-%05d.mkv" % i for i in range(5000)]
+    scanned = paths[::3]  # spread across every chunk boundary
+    db.record_scanned(scanned)
+    result = db.filter_unscanned(paths)
+    assert result == [p for p in paths if p not in set(scanned)]
+    db.close()
+
+  def test_delete_jobs_with_many_ids(self, tmp_path):
+    db = self._limited_db(tmp_path)
+    ids = [db.add_job("/m/job-%05d.mkv" % i, "/c.yml") for i in range(1200)]
+    keep = ids[-1]
+    missing = [10_000_000 + i for i in range(1000)]
+    deleted = db.delete_jobs(ids[:-1] + missing)
+    assert sorted(deleted) == sorted(ids[:-1])
+    assert db.get_job(keep) is not None
+    assert db.get_job(ids[0]) is None
+    db.close()
+
+
+class TestSQLitePathStatusIndex:
+  def test_existing_database_gains_path_status_index(self, tmp_path):
+    db_path = tmp_path / "sma-ng.db"
+    raw = sqlite3.connect(str(db_path))
+    raw.execute(
+      "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, "
+      "config TEXT NOT NULL, args TEXT, status TEXT, worker_id INTEGER, node_id TEXT, "
+      "error TEXT, created_at TEXT, started_at TEXT, completed_at TEXT)"
+    )
+    raw.execute("INSERT INTO jobs (path, config, status) VALUES ('/m/a.mkv', '/c.yml', 'pending')")
+    raw.commit()
+    raw.close()
+
+    db = SQLiteJobDatabase(f"sqlite:///{db_path}")
+    with db._conn() as conn:
+      indexes = {row["name"] for row in conn.execute("PRAGMA index_list(jobs)").fetchall()}
+      assert "idx_jobs_path_status" in indexes
+      cols = [row["name"] for row in conn.execute("PRAGMA index_info(idx_jobs_path_status)").fetchall()]
+      assert cols == ["path", "status"]
+      plan_sql = "EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE path = ? AND status IN ('pending', 'running')"
+      plan = " ".join(str(tuple(r)) for r in conn.execute(plan_sql, ("/m/a.mkv",)).fetchall())
+      assert "idx_jobs_path_status" in plan
+    # The pre-existing row is still found through the dedupe lookup.
+    assert db.find_active_job("/m/a.mkv") is not None
     db.close()

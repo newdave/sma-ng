@@ -10,6 +10,15 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from converter.ffmpeg import MediaFormatInfo, MediaInfo, MediaStreamInfo
+from resources import child_events
+
+
+@pytest.fixture(autouse=True)
+def _child_event_channel_off():
+  """The event channel is a process-wide flag: start every test with it off and never leak it."""
+  child_events.enable(False)
+  yield
+  child_events.enable(False)
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 import glob
 import json
 import logging
+import math
 import os
-import re as _re
 import shutil
 import signal
 import subprocess
@@ -11,6 +11,7 @@ import threading
 import time
 from functools import partial
 
+from resources import child_events
 from resources.daemon import job_kinds, metrics_prom
 from resources.daemon.constants import FFMPEG_STDERR_DIR, SCRIPT_DIR, resolve_node_id
 from resources.daemon.context import clear_job_id, set_job_id
@@ -30,16 +31,6 @@ from resources.processor.failures import (
 
 log = getLogger("DAEMON")
 
-# Compiled once at module load; reused for every line of every job's output.
-_FFMPEG_DURATION_RE = _re.compile(r"Duration:\s*(\d+):(\d+):([\d.]+)")
-_FFMPEG_TIME_RE = _re.compile(r"time=(\d+:\d+:\d+)")
-_FFMPEG_PROGRESS_RE = _re.compile(r"\bframe=\s*\d+\b")
-_FFMPEG_FPS_RE = _re.compile(r"\bfps=\s*([\d.]+)")
-_FFMPEG_SPEED_RE = _re.compile(r"\bspeed=\s*([\d.]+)x")
-_FFMPEG_BITRATE_RE = _re.compile(r"\bbitrate=\s*([\d.]+)\s*kbits/s")
-# Marker emitted by manual.py:processFile on success — value is the final
-# output path after local rename, restoreFromOutput, and any arr rename.
-_SMA_FINAL_OUTPUT_RE = _re.compile(r"SMA_FINAL_OUTPUT:\s*(.+)$")
 _DEFAULT_PROGRESS_LOG_INTERVAL = 60  # seconds between progress log entries
 
 # Pre-flight defer window: short enough to recover quickly after a janitor
@@ -51,6 +42,7 @@ PREFLIGHT_DEFER_SECONDS = 300
 JOB_STATUS_POLL_SECONDS = 10.0
 # Grace between SIGTERM and SIGKILL when tearing down a conversion tree.
 KILL_GRACE_SECONDS = 5.0
+_LOCK_TYPE = type(threading.Lock())
 # Back-off after an unexpected error in the worker loop (e.g. DB outage).
 LOOP_ERROR_BACKOFF_SECONDS = 5.0
 # Delays between retries of a terminal job write (fail/requeue) after a DB error.
@@ -254,22 +246,10 @@ def _load_settings_for_preflight(config_file, profile, logger):
     return None
 
 
-def _parse_event(line: str, event: str):
-  """Return the JSON object of the *event* record embedded in a log *line*, or None.
-
-  The daemon log formatter may prefix the record (the prefix can itself hold
-  braces), so every ``{`` is tried as the start of the payload.
-  """
-  decoder = json.JSONDecoder()
-  start = line.find("{")
-  while start >= 0:
-    try:
-      payload, _end = decoder.raw_decode(line, start)
-    except ValueError:
-      payload = None
-    if isinstance(payload, dict) and payload.get("event") == event:
-      return payload
-    start = line.find("{", start + 1)
+def _number(value):
+  """*value* as a float when it is a finite real number (not a bool), else None."""
+  if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+    return float(value)
   return None
 
 
@@ -337,9 +317,12 @@ class ConversionWorker(threading.Thread):
     # Terminal writes parked after a DB outage, keyed by job id: (what, write).
     self._pending_releases = {}
     self._pending_lock = threading.Lock()
-    # Consecutive pre-start errors per job id, shared across the pool's workers.
+    # Consecutive pre-start errors per job id, shared across the pool's
+    # workers and guarded by the pool's lock.
     shared = getattr(pool, "_pre_start_failures", None)
     self._pre_start_failures = shared if isinstance(shared, dict) else {}
+    shared_lock = getattr(pool, "_pre_start_lock", None)
+    self._pre_start_lock = shared_lock if isinstance(shared_lock, _LOCK_TYPE) else threading.Lock()
 
   def stop(self):
     """Signal worker to stop."""
@@ -451,7 +434,6 @@ class ConversionWorker(threading.Thread):
       if self.pool is not None and self.pool._drain_mode.is_set():
         break
 
-      locked = self.config_lock_manager.get_locked_configs()
       profile_caps = None
       profile_costs = None
       profile_weights = None
@@ -466,7 +448,6 @@ class ConversionWorker(threading.Thread):
       job = self.job_db.claim_next_job(
         self.worker_id,
         self.node_id,
-        exclude_configs=locked or None,
         profile_caps=profile_caps or None,
         profile_costs=profile_costs or None,
         profile_weights=profile_weights or None,
@@ -578,7 +559,7 @@ class ConversionWorker(threading.Thread):
       # Conversions keep their original call shape; other kinds name themselves.
       kind_kwargs = {} if is_convert else {"kind": kind.name}
       started = True
-      self._pre_start_failures.pop(job_id, None)
+      self._clear_pre_start_failures(job_id)
       success, final_output, source_duration_secs = self._run_conversion(job_id, path, config_file, args, **kind_kwargs)
       elapsed = time.monotonic() - job_started_at
       output_size = None
@@ -738,14 +719,13 @@ class ConversionWorker(threading.Thread):
     except Exception:
       current = None
     if current and current.get("status") == "cancelled":
-      self._pre_start_failures.pop(job_id, None)
+      self._clear_pre_start_failures(job_id)
       metrics_prom.record_job_terminal("cancelled", elapsed)
       return
     failed = started
     if not started:
-      count = self._pre_start_failures.get(job_id, 0) + 1
+      count = self._count_pre_start_failure(job_id)
       if count > MAX_PRE_START_REQUEUES:
-        self._pre_start_failures.pop(job_id, None)
         failed = True
         cat = categorize_failure(WORKER_SENTINEL_EXCEPTION).value
         reason = "Job start failed %d times in a row (%s: %s); giving up" % (count, type(error).__name__, " ".join(str(error).split()))
@@ -753,7 +733,6 @@ class ConversionWorker(threading.Thread):
         write = lambda: self.job_db.fail_job(job_id, reason, failure_category=cat, failure_cause=WORKER_SENTINEL_EXCEPTION, **owner)  # noqa: E731
         terminal = "failure"
       else:
-        self._pre_start_failures[job_id] = count
         reason = "Interrupted by %s before the job started; requeued" % type(error).__name__
         write = lambda: self.job_db.requeue_interrupted_job(job_id, reason, **owner)  # noqa: E731
         terminal = "requeue"
@@ -772,12 +751,32 @@ class ConversionWorker(threading.Thread):
       metrics_prom.record_failure(cat, WORKER_SENTINEL_EXCEPTION)
     # A pre-start requeue is not terminal: the job runs again, so sma_jobs_total is left alone.
 
+  def _count_pre_start_failure(self, job_id):
+    """Record one more pre-start error for *job_id* and return the new count.
+
+    Past MAX_PRE_START_REQUEUES the entry is dropped: the caller fails the job.
+    """
+    with self._pre_start_lock:
+      count = self._pre_start_failures.get(job_id, 0) + 1
+      if count > MAX_PRE_START_REQUEUES:
+        self._pre_start_failures.pop(job_id, None)
+      else:
+        self._pre_start_failures[job_id] = count
+      return count
+
+  def _clear_pre_start_failures(self, job_id):
+    with self._pre_start_lock:
+      self._pre_start_failures.pop(job_id, None)
+
   def _terminal_write(self, job_id, what, write):
     """Run a terminal write with retries; park it for the worker loop when every attempt fails.
 
     Returns the write's result, or _PARKED. Never raises, so a DB error on the
-    terminal write cannot replace the job's real outcome.
+    terminal write cannot replace the job's real outcome. A terminal outcome
+    (anything but a pre-start requeue) also drops the job's pre-start count.
     """
+    if what != "requeue":
+      self._clear_pre_start_failures(job_id)
     try:
       return self._retry_terminal(what, write, job_id)
     except Exception:
@@ -998,12 +997,17 @@ class ConversionWorker(threading.Thread):
     line_level = logging.INFO
 
     watchdog = None
+    process = None
     try:
       process = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Tool output is not guaranteed UTF-8 (filenames, ffmpeg metadata);
+        # a strict decode error would abort the read loop mid-job.
+        encoding="utf-8",
+        errors="replace",
         env=env,
         # Own process group so timeout/cancel can kill manual.py *and*
         # the ffmpeg it spawns (which inherits and holds the stdout pipe).
@@ -1019,15 +1023,42 @@ class ConversionWorker(threading.Thread):
         self._watchdog = watchdog
       watchdog.start()
 
-      if process.stdout is None:
-        return None
       for line in process.stdout:
         line = line.strip()
         if not line:
           continue
+        # Structured job facts arrive as SMA_EVENT frames (resources/child_events.py).
+        # Frames are machine-only: never re-logged, never added to jobs.output.
+        event = child_events.parse(line)
+        if event is not None:
+          etype = event["type"]
+          if etype == child_events.FINAL_OUTPUT:
+            # Last event wins (covers batched inputs that produce multiple outputs).
+            if isinstance(event.get("path"), str) and event["path"].strip():
+              final_output = event["path"].strip()
+          elif etype == child_events.PROGRESS:
+            # Throttle progress logging; /jobs reads the latest payload.
+            now = time.monotonic()
+            try:
+              progress = self._build_progress_payload(event, total_duration_secs, start_time, now)
+            except Exception:
+              # A bad progress frame must never end the read loop (and the job with it).
+              self.log.debug("Ignoring malformed progress event for job %d" % job_id, exc_info=True)
+              continue
+            self._job_progress[job_id] = progress
+            if now - _last_progress_log >= self.progress_log_interval:
+              config_logger.info("Progress: %s" % json.dumps(progress))
+              _last_progress_log = now
+          else:
+            self._record_child_event(event)
+            # sma.job.summary carries the source duration, the progress-percent denominator.
+            if total_duration_secs is None:
+              total_duration_secs = self._job_telemetry.get("source_duration_seconds")
+          continue
         # Child records carry "SMA_LEVEL=<LEVEL> "; strip it and keep the
         # level. Traceback continuation lines inherit the previous level;
-        # anything else (raw ffmpeg output) stays INFO.
+        # anything else (raw tool output) stays INFO. This frames log levels
+        # only; job facts come from the event frames above.
         level_match = LEVEL_TOKEN_RE.match(line)
         if level_match:
           line_level = getattr(logging, level_match.group(1))
@@ -1038,52 +1069,8 @@ class ConversionWorker(threading.Thread):
           pass
         else:
           line_level = logging.INFO
-        # Capture the final-output marker emitted by manual.py:processFile
-        # so completion logs can show the post-rename output path instead
-        # of the original input path. Last marker wins (covers batched
-        # inputs that produce multiple outputs).
-        marker = _SMA_FINAL_OUTPUT_RE.search(line)
-        if marker:
-          final_output = marker.group(1).strip()
-        # Parse total duration from FFmpeg's initial output line
-        if total_duration_secs is None:
-          dm = _FFMPEG_DURATION_RE.search(line)
-          if dm:
-            total_duration_secs = _hms_to_seconds(dm.group(1), dm.group(2), dm.group(3))
-        tm = _FFMPEG_TIME_RE.search(line)
-        # Throttle FFmpeg progress lines; log all other output immediately.
-        if _FFMPEG_PROGRESS_RE.search(line):
-          now = time.monotonic()
-          progress = self._build_progress_payload(line, tm, total_duration_secs, start_time, now)
-          if progress:
-            self._job_progress[job_id] = progress
-          if now - _last_progress_log >= self.progress_log_interval:
-            if progress:
-              config_logger.info("Progress: %s" % json.dumps(progress))
-            _last_progress_log = now
-        else:
-          config_logger.log(line_level, line)
-          output.add(line)
-        # Capture MediaProcessor's structured ffmpeg.attempts event so the
-        # daemon's /health fallback counters reflect work done in worker
-        # subprocesses. The event is single-line JSON per the logging
-        # contract and SingleLineFormatter compacts it (no space after the
-        # colon), so match the bare event name, not a whitespace-exact
-        # key/value pair. Always parse: the failure class feeds
-        # jobs.failure_category even when no metrics callback is registered
-        # (the callback is gated inside _record_fallback_event).
-        if "ffmpeg.attempts" in line:
-          self._record_fallback_event(line)
-        # manual.py's sma.job.summary event carries the source/output media
-        # facts and the source duration (ffmpeg's own "Duration:" banner is
-        # never printed to this pipe, so it is the only progress-percent
-        # denominator).
-        if "sma.job.summary" in line:
-          self._record_job_summary(line)
-          if total_duration_secs is None:
-            total_duration_secs = self._job_telemetry.get("source_duration_seconds")
-        if "output.verify" in line:
-          self._record_output_verify_event(line)
+        config_logger.log(line_level, line)
+        output.add(line)
 
       # EOF reached; the watchdog still guards this wait.
       process.wait()
@@ -1108,6 +1095,16 @@ class ConversionWorker(threading.Thread):
 
     except Exception as e:
       config_logger.exception("Job %d failed: %s" % (job_id, e))
+      # The finally block drops the process from _job_processes and stops
+      # the watchdog, so nothing else could kill it: an orphaned child
+      # would keep converting (and block on a full pipe) while the job is
+      # retried. Kill the whole tree and reap it before giving up.
+      if process is not None:
+        kill_process_tree(process, own_group=(os.name == "posix"))
+        try:
+          process.wait(timeout=KILL_GRACE_SECONDS)
+        except Exception:
+          self.log.warning("Conversion process for job %d did not exit after kill" % job_id)
       return False, final_output, total_duration_secs
     finally:
       output.flush()
@@ -1116,17 +1113,28 @@ class ConversionWorker(threading.Thread):
       self._job_processes.pop(job_id, None)
       self._job_progress.pop(job_id, None)
 
-  def _record_job_summary(self, line: str) -> None:
-    """Merge a single-line ``sma.job.summary`` JSON record into ``_job_telemetry``.
+  def _record_child_event(self, event: dict) -> None:
+    """Apply one job-fact event frame (other than progress and final output)."""
+    handler = {
+      child_events.FFMPEG_ATTEMPTS: self._record_fallback_event,
+      child_events.JOB_SUMMARY: self._record_job_summary,
+      child_events.OUTPUT_VERIFY: self._record_output_verify_event,
+    }.get(event.get("type"))
+    if handler is None:
+      return  # an event type this daemon does not know: ignore it
+    try:
+      handler(event)
+    except Exception:
+      self.log.exception("Failed to apply %s event" % event.get("type"))
 
-    The record may carry ``source``, ``dest`` (dicts of video_codec,
+  def _record_job_summary(self, payload: dict) -> None:
+    """Merge an ``sma.job.summary`` event into ``_job_telemetry``.
+
+    The event may carry ``source``, ``dest`` (dicts of video_codec,
     video_width, video_height, audio_codec, audio_channels, hdr) and
     ``duration_seconds``. Several records per job merge; later non-null
     values win. Malformed records are ignored.
     """
-    payload = _parse_event(line, "sma.job.summary")
-    if payload is None:
-      return
     # A job where no video encoder ran (stream copy, bypassed conversion)
     # never emits ffmpeg.attempts, so manual.py names the encoder here. An
     # encoder reported by the ladder wins.
@@ -1148,29 +1156,17 @@ class ConversionWorker(threading.Thread):
     if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0:
       self._job_telemetry["source_duration_seconds"] = float(duration)
 
-  def _record_output_verify_event(self, line: str) -> None:
-    """Record the output.verify JSON line the subprocess logs when a finished
+  def _record_output_verify_event(self, payload: dict) -> None:
+    """Record the output.verify event the subprocess sends when a finished
     conversion fails the duration / video-stream check, so the job fails with
     the output_verify_failed cause and the short reason."""
-    payload = _parse_event(line, "output.verify")
-    if payload is None:
-      return
     self._last_attempt_failure_class = OUTPUT_VERIFY_FAILED
     reason = payload.get("reason")
     if isinstance(reason, str) and reason:
       self._last_verify_reason = reason
 
-  def _record_fallback_event(self, line: str) -> None:
-    """Parse a single-line ffmpeg.attempts JSON record and bump daemon counters.
-
-    Worker output lines pass through the daemon's log formatter before
-    arriving here, so the JSON payload may be embedded in a prefix.
-    Tolerate both the bare-JSON case and the wrapped case by locating the
-    first ``{`` and parsing from there.
-    """
-    payload = _parse_event(line, "ffmpeg.attempts")
-    if payload is None:
-      return
+  def _record_fallback_event(self, payload: dict) -> None:
+    """Apply an ffmpeg.attempts event: failure class, encoder and daemon counters."""
     attempts = payload.get("attempts") or []
     if not isinstance(attempts, list):
       return
@@ -1214,32 +1210,30 @@ class ConversionWorker(threading.Thread):
       except Exception:
         self.log.exception("Failed to record fallback counter increment")
 
-  def _build_progress_payload(self, line, time_match, total_duration_secs, start_time, now):
+  def _build_progress_payload(self, event, total_duration_secs, start_time, now):
+    """The /jobs progress dict from an ffmpeg.progress event (shape kept for the API and dashboard)."""
     elapsed_secs = now - start_time
     progress: dict = {"elapsed": _seconds_to_hms(elapsed_secs)}
 
-    if time_match:
-      timecode = time_match.group(1)
-      progress["timecode"] = timecode
-    else:
-      timecode = None
+    time_seconds = _number(event.get("time_seconds"))
+    # Whole seconds, as the HH:MM:SS timecode always reported.
+    current_secs = int(time_seconds) if time_seconds is not None and time_seconds >= 0 else None
+    if current_secs is not None:
+      progress["timecode"] = _seconds_to_hms(current_secs)
 
-    fps_m = _FFMPEG_FPS_RE.search(line)
-    if fps_m:
-      progress["fps"] = round(float(fps_m.group(1)), 1)
+    fps = _number(event.get("fps"))
+    if fps is not None:
+      progress["fps"] = round(fps, 1)
 
-    speed_m = _FFMPEG_SPEED_RE.search(line)
-    speed = float(speed_m.group(1)) if speed_m else None
+    speed = _number(event.get("speed"))
     if speed and speed > 0:
       progress["speed"] = "%.2fx" % speed
 
-    bitrate_m = _FFMPEG_BITRATE_RE.search(line)
-    if bitrate_m:
-      progress["bitrate"] = "%.1fk" % float(bitrate_m.group(1))
+    bitrate = _number(event.get("bitrate_kbps"))
+    if bitrate is not None:
+      progress["bitrate"] = "%.1fk" % bitrate
 
-    if timecode and total_duration_secs and total_duration_secs > 0:
-      parts = timecode.split(":")
-      current_secs = _hms_to_seconds(parts[0], parts[1], parts[2])
+    if current_secs is not None and total_duration_secs and total_duration_secs > 0:
       pct = min(100.0, current_secs / total_duration_secs * 100.0)
       progress["percent"] = round(pct, 1)
 
@@ -1299,6 +1293,7 @@ class WorkerPool:
     self._stopped = False
     # Consecutive pre-start errors per job id, shared so a poison job cannot hop between workers.
     self._pre_start_failures = {}
+    self._pre_start_lock = threading.Lock()
     self._start_workers()
 
   def _make_worker(self, worker_id, template=None):

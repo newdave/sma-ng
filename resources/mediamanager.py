@@ -2,8 +2,11 @@
 
 import os
 import time
+from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from autoprocess._media_server import apply_path_mapping, path_under
 
@@ -11,6 +14,50 @@ from autoprocess._media_server import apply_path_mapping, path_under
 REQUEST_TIMEOUT = 30
 
 ARR_KINDS = ("sonarr", "radarr")
+
+
+def _build_session():
+  """Session that retries connection errors and 502/503/504 on idempotent methods only.
+
+  POST (commands) is never retried on a status code: a command that reached Sonarr/Radarr
+  must not be queued twice.
+  """
+  retry = Retry(
+    total=2,
+    backoff_factor=0.5,
+    status_forcelist=(502, 503, 504),
+    allowed_methods=frozenset({"GET", "HEAD", "PUT", "DELETE"}),
+    raise_on_status=False,
+  )
+  session = requests.Session()
+  adapter = HTTPAdapter(max_retries=retry)
+  session.mount("http://", adapter)
+  session.mount("https://", adapter)
+  return session
+
+
+_SESSION = _build_session()
+
+
+def arr_request(method, url, log, **kwargs):
+  """Send one Sonarr/Radarr request and return the decoded JSON body, or None on any failure.
+
+  Checks the HTTP status and the body type. A failure is logged as one line
+  (``HTTP <code>``, the error class, or ``non-JSON response``) and never raises, so an
+  HTML error page or a 401/404 cannot surface as a ``KeyError``/``JSONDecodeError`` stack.
+  """
+  where = "%s %s" % (method.upper(), urlparse(url).path)
+  try:
+    r = getattr(_SESSION, method)(url, timeout=REQUEST_TIMEOUT, **kwargs)
+    if not r.ok:
+      log.warning("Arr API %s failed: HTTP %s" % (where, r.status_code))
+      return None
+    return r.json()
+  except requests.RequestException as e:
+    log.warning("Arr API %s failed: %s" % (where, type(e).__name__))
+  except ValueError:
+    log.warning("Arr API %s failed: non-JSON response" % where)
+  return None
 
 
 def matching_arr_instances(filepath, settings, kinds=ARR_KINDS):
@@ -50,15 +97,19 @@ def build_api(settings_section, user_agent):
 
 
 def api_command(base_url, headers, payload, log):
-  """POST a command to /api/v3/command and return the response."""
+  """POST a command to /api/v3/command and return the response dict, or None on failure."""
   url = base_url + "/api/v3/command"
   log.debug("API command: %s" % str(payload))
-  r = requests.post(url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT)
-  rstate = r.json()
+  rstate = arr_request("post", url, log, json=payload, headers=headers)
+  if rstate is None:
+    return None
   try:
     rstate = rstate[0]
   except (KeyError, IndexError, TypeError):
     pass
+  if not isinstance(rstate, dict):
+    log.warning("Arr API POST /api/v3/command failed: unexpected response")
+    return None
   log.info("API response: ID %s %s." % (rstate.get("id", "?"), rstate.get("status", "?")))
   return rstate
 
@@ -78,12 +129,11 @@ def wait_for_command(base_url, headers, command_id, log, timeout=300, delay=2, m
   deadline = time.monotonic() + timeout
   status = "unknown"
   while True:
-    try:
-      r = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
-      status = str(r.json().get("status", "unknown")).lower()
-    except Exception as e:
-      log.warning("Command %s poll failed (%s); will retry." % (command_id, type(e).__name__))
+    data = arr_request("get", url, log, headers=headers)
+    if data is None:
+      log.info("Command %s poll failed; will retry." % command_id)
     else:
+      status = str(data.get("status", "unknown")).lower() if isinstance(data, dict) else "unknown"
       if status in ("complete", "completed"):
         return True
       if status in TERMINAL_FAILURE_STATES:
@@ -97,30 +147,9 @@ def wait_for_command(base_url, headers, command_id, log, timeout=300, delay=2, m
     delay = min(delay * 2, max_delay)
 
 
-def api_get(base_url, headers, endpoint, log):
-  """GET /api/v3/{endpoint}."""
-  url = base_url + "/api/v3/" + endpoint
-  r = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
-  return r.json()
-
-
-def api_put(base_url, headers, endpoint, data, log):
-  """PUT /api/v3/{endpoint}."""
-  url = base_url + "/api/v3/" + endpoint
-  r = requests.put(url, json=data, headers=headers, timeout=REQUEST_TIMEOUT)
-  return r.json()
-
-
-def rescan(base_url, headers, command_name, id_field, media_id, log):
-  """Trigger a rescan command and wait for completion. Returns True on success."""
-  cmd = api_command(base_url, headers, {"name": command_name, id_field: media_id}, log)
-  return wait_for_command(base_url, headers, cmd["id"], log)
-
-
 def _arr_media_by_external_id(base_url, headers, endpoint, params, log):
   """Return the Sonarr series / Radarr movie id matching an external id query, or None."""
-  resp = requests.get(base_url + "/api/v3/" + endpoint, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
-  data = resp.json()
+  data = arr_request("get", base_url + "/api/v3/" + endpoint, log, headers=headers, params=params)
   if isinstance(data, dict):
     data = [data]
   for item in data or []:
@@ -130,22 +159,22 @@ def _arr_media_by_external_id(base_url, headers, endpoint, params, log):
   return None
 
 
-def _arr_media_by_parse(base_url, headers, key, file_path):
+def _arr_media_by_parse(base_url, headers, key, file_path, log):
   """Return the id Sonarr/Radarr's title parser maps the file's basename to, or None."""
-  resp = requests.get(base_url + "/api/v3/parse", headers=headers, params={"title": os.path.basename(file_path)}, timeout=REQUEST_TIMEOUT)
-  media = resp.json().get(key) or {}
+  data = arr_request("get", base_url + "/api/v3/parse", log, headers=headers, params={"title": os.path.basename(file_path)})
+  media = (data.get(key) if isinstance(data, dict) else None) or {}
   return media.get("id")
 
 
-def _arr_media_by_path(base_url, headers, endpoint, file_path):
+def _arr_media_by_path(base_url, headers, endpoint, file_path, log):
   """Return the id of the series/movie whose library ``path`` contains *file_path*, or None.
 
   The longest matching path wins so ``/tv/Blade Runner 2099`` beats ``/tv/Blade Runner``.
   """
-  resp = requests.get(base_url + "/api/v3/" + endpoint, headers=headers, timeout=REQUEST_TIMEOUT)
+  data = arr_request("get", base_url + "/api/v3/" + endpoint, log, headers=headers)
   dirpath = os.path.normpath(os.path.dirname(file_path))
   best_id, best_len = None, -1
-  for item in resp.json() or []:
+  for item in data if isinstance(data, list) else []:
     ipath = item.get("path") if isinstance(item, dict) else None
     if not ipath or not item.get("id"):
       continue
@@ -172,10 +201,10 @@ def resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=Non
     media_id = _arr_media_by_external_id(base_url, headers, endpoint, ext_params, log)
     if media_id:
       return media_id
-  media_id = _arr_media_by_parse(base_url, headers, key, file_path)
+  media_id = _arr_media_by_parse(base_url, headers, key, file_path, log)
   if media_id:
     return media_id
-  return _arr_media_by_path(base_url, headers, endpoint, file_path)
+  return _arr_media_by_path(base_url, headers, endpoint, file_path, log)
 
 
 def rescan_via_arr(base_url, headers, arr_type, file_path, log, tvdbid=None, tmdbid=None):
@@ -207,7 +236,7 @@ def rescan_via_arr(base_url, headers, arr_type, file_path, log, tvdbid=None, tmd
 
     log.info("rescan_via_arr: triggering %s for id=%s" % (payload["name"], media_id))
     cmd = api_command(base_url, headers, payload, log)
-    return cmd.get("id")
+    return cmd.get("id") if cmd else None
   except Exception:
     log.exception("rescan_via_arr: unexpected error for %s" % file_path)
     return None
@@ -238,20 +267,10 @@ def downloaded_scan_via_arr(base_url, headers, arr_type, file_path, log):
       payload = {"name": "DownloadedMoviesScan", "path": file_path, "importMode": "Move"}
     log.info("downloaded_scan_via_arr: triggering %s for %s" % (payload["name"], file_path))
     cmd = api_command(base_url, headers, payload, log)
-    return cmd.get("id")
+    return cmd.get("id") if cmd else None
   except Exception:
     log.exception("downloaded_scan_via_arr: unexpected error for %s" % file_path)
     return None
-
-
-def rename(base_url, headers, file_id, command_name_files, command_name_all, id_field, media_id, log):
-  """Trigger a rename command."""
-  if file_id:
-    payload = {"name": command_name_files, "files": [file_id], id_field: media_id}
-  else:
-    payload = {"name": command_name_all, id_field + "s": [media_id]}
-  cmd = api_command(base_url, headers, payload, log)
-  wait_for_command(base_url, headers, cmd["id"], log)
 
 
 def _find_file_id(records, file_path, path_mapping=None):
@@ -285,10 +304,12 @@ _ARR_RENAME_SPECS = {
 }
 
 
-def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=None):
+def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=None, tvdbid=None, tmdbid=None):
   """Trigger Sonarr/Radarr's built-in RenameFiles command for a specific file.
 
-  Looks up the file record by matching *file_path* against the path field in
+  Resolves the series/movie id with :func:`resolve_arr_media_id` (external id,
+  title parse, then library path) so numeric titles that the parser rejects still
+  rename. Looks up the file record by matching *file_path* against the path field in
   the episodefile (Sonarr) or moviefile (Radarr) list, then issues a
   RenameFiles command for that file ID.  Polls until the command completes.
 
@@ -298,28 +319,16 @@ def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=Non
   spec = _ARR_RENAME_SPECS["sonarr" if arr_type == "sonarr" else "radarr"]
   label, files_endpoint, id_field = spec["label"], spec["files_endpoint"], spec["id_field"]
   try:
-    parse_resp = requests.get(
-      base_url + "/api/v3/parse",
-      headers=headers,
-      params={"title": os.path.basename(file_path)},
-      timeout=REQUEST_TIMEOUT,
-    )
-    parse_data = parse_resp.json()
-    media = parse_data.get(spec["parse_key"]) or {}
-    media_id = media.get("id")
+    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid)
     if not media_id:
-      log.warning("rename_via_arr: %s could not parse %s for %s" % (label, spec["parse_key"], file_path))
+      log.warning("rename_via_arr: %s could not resolve %s for %s" % (label, spec["parse_key"], file_path))
       return None
 
-    files_resp = requests.get(
-      base_url + "/api/v3/" + files_endpoint,
-      headers=headers,
-      params={id_field: media_id},
-      timeout=REQUEST_TIMEOUT,
-    )
-    file_records = files_resp.json()
+    file_records = arr_request("get", base_url + "/api/v3/" + files_endpoint, log, headers=headers, params={id_field: media_id})
     if isinstance(file_records, dict):
       file_records = [file_records]
+    if file_records is None:
+      return None
     file_id = _find_file_id(file_records, file_path, path_mapping)
 
     if not file_id:
@@ -328,16 +337,12 @@ def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=Non
 
     log.info("rename_via_arr: triggering %s RenameFiles for %s=%s fileId=%s" % (label, id_field, media_id, file_id))
     cmd = api_command(base_url, headers, {"name": "RenameFiles", id_field: media_id, "files": [file_id]}, log)
-    if not wait_for_command(base_url, headers, cmd["id"], log):
+    if not cmd or not cmd.get("id") or not wait_for_command(base_url, headers, cmd["id"], log):
       log.warning("rename_via_arr: %s RenameFiles command did not complete successfully" % label)
       return None
 
-    updated = requests.get(
-      base_url + "/api/v3/" + files_endpoint + "/" + str(file_id),
-      headers=headers,
-      timeout=REQUEST_TIMEOUT,
-    )
-    return updated.json().get("path")
+    updated = arr_request("get", base_url + "/api/v3/" + files_endpoint + "/" + str(file_id), log, headers=headers)
+    return updated.get("path") if isinstance(updated, dict) else None
   except Exception:
     log.exception("rename_via_arr: unexpected error for %s" % file_path)
     return None

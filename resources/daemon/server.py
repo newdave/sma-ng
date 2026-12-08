@@ -1,6 +1,7 @@
 import configparser
 import ipaddress
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -142,6 +143,9 @@ class DaemonServer(ThreadingHTTPServer):
     self.node_id = resolve_node_id()
     self.detected_hwaccel: str = ""
     self.started_at = datetime.now().astimezone()
+    # Set by graceful_restart(); main() re-execs via exec_restart() once
+    # serve_forever() returns on the main thread.
+    self.restart_requested = False
     self.version = _VERSION
     self.commit = _COMMIT
     self._cli_api_key = cli_api_key
@@ -159,6 +163,23 @@ class DaemonServer(ThreadingHTTPServer):
     self._fallback_counters_lock = threading.Lock()
     # key: (from_tier, to_tier, reason) -> count
     self.fallback_counters: dict[tuple[str, str, str], int] = {}
+
+    # Optional start-up removal of leftover SMA temp files (*.sma, *.smatmp,
+    # zero-byte *.mp4) from the output directory. Opt-in (default off), never
+    # touches other files, and runs before the worker pool so no job of this
+    # node can be writing there yet. Skipped under --smoke-test.
+    clear_dir = path_config_manager.output_directory
+    if clear_dir and path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
+      try:
+        freed = storage.clear_output_directory(clear_dir, path_config_manager.temp_extension)
+        logger.info(
+          json.dumps(
+            {"event": "storage.clear_on_start", "output_dir": clear_dir, "freed_bytes": freed},
+            sort_keys=True,
+          )
+        )
+      except Exception:
+        logger.exception("storage.clear_on_start failed for %s" % clear_dir)
 
     # Start worker threads via WorkerPool — each worker gets its own Event
     # so workers never race to clear a shared flag.
@@ -198,20 +219,6 @@ class DaemonServer(ThreadingHTTPServer):
         self.node_id,
         lambda: storage.output_dir_usage(path_config_manager.output_directory),
       )
-      # Optional fresh-start wipe of the output-directory so leftover
-      # partials from a prior daemon don't waste disk (SMA-NG can't
-      # resume transcodes across restarts). Skipped under --smoke-test.
-      if path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
-        try:
-          freed = storage.clear_output_directory(output_dir)
-          logger.info(
-            json.dumps(
-              {"event": "storage.clear_on_start", "output_dir": output_dir, "freed_bytes": freed},
-              sort_keys=True,
-            )
-          )
-        except Exception:
-          logger.exception("storage.clear_on_start failed for %s" % output_dir)
 
     # Start heartbeat thread (only does real work with PostgreSQL backend)
     self.heartbeat_thread = HeartbeatThread(
@@ -465,11 +472,27 @@ class DaemonServer(ThreadingHTTPServer):
     Returns True if the job was cancelled (either by killing a running process
     or by marking a pending job as cancelled in the database).
     """
-    process = self._job_processes.get(job_id)
     # Mark the row first so the worker's guarded complete/fail is discarded.
     cancelled = self.job_db.cancel_job(job_id)
+    return self._stop_job_process(job_id) or cancelled
+
+  def cancel_jobs(self, job_ids):
+    """Cancel many jobs with one set-based DB update, then stop the processes of those that were running.
+
+    Returns the ids cancelled (rows updated, or running processes stopped).
+    """
+    ids = list(job_ids)
+    cancelled = set(self.job_db.cancel_jobs(ids))
+    for job_id in ids:
+      if self._stop_job_process(job_id):
+        cancelled.add(job_id)
+    return [j for j in ids if j in cancelled]
+
+  def _stop_job_process(self, job_id):
+    """Kill the process tree of a running job. Returns True when a process was found."""
+    process = self._job_processes.get(job_id)
     if process is None:
-      return cancelled
+      return False
     # Hand the kill to the owning worker's watchdog (kills manual.py and its
     # ffmpeg child); fall back to a background tree-kill if no worker owns it.
     pool = getattr(self, "worker_pool", None)
@@ -517,13 +540,18 @@ class DaemonServer(ThreadingHTTPServer):
       self.logger.error("Configuration reload failed; keeping previous runtime settings.")
       return False
 
-    # Re-apply runtime settings from CLI/config only.
-    self.api_key = self._cli_api_key or self.path_config_manager.api_key
-    self.basic_auth = self._cli_basic_auth or self.path_config_manager.basic_auth
-    self.trusted_networks = list(self.path_config_manager.trusted_networks or [])
-    self.allowed_hosts = list(getattr(self.path_config_manager, "allowed_hosts", None) or [])
-    # One assignment: handlers read this snapshot, so a request never sees old and new settings mixed.
-    self.auth = AuthSettings(self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts)
+    # Re-apply runtime settings from CLI/config only. The auth settings are
+    # swapped together as one AuthSettings snapshot, which each request reads
+    # once, so a request never pairs an old key with new trusted networks (or
+    # the reverse). The individual attributes mirror it for other readers.
+    auth = AuthSettings(
+      self._cli_api_key or self.path_config_manager.api_key,
+      self._cli_basic_auth or self.path_config_manager.basic_auth,
+      list(self.path_config_manager.trusted_networks or []),
+      list(getattr(self.path_config_manager, "allowed_hosts", None) or []),
+    )
+    self.auth = auth
+    self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts = auth
     new_ffmpeg_dir = self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir
     for worker in self.worker_pool._workers:
       worker.ffmpeg_dir = new_ffmpeg_dir
@@ -673,10 +701,29 @@ class DaemonServer(ThreadingHTTPServer):
     self.library_audit_worker_thread.join(timeout=5)
 
   def graceful_restart(self):
-    """Drain active conversions then re-exec the daemon process."""
+    """Drain active conversions, then stop serve_forever() for a re-exec.
+
+    Runs on a helper thread (SIGHUP, /restart, cluster restart command), so
+    it must not call execv itself: once serve_forever() returns the main
+    thread exits and interpreter shutdown can kill this daemon thread before
+    execv runs, leaving the process stopped instead of restarted. It sets
+    ``restart_requested`` and main() calls exec_restart() on the main thread.
+    """
     self.logger.info("Graceful restart — waiting for active conversions to finish...")
+    self.restart_requested = True
     self._stop_and_drain("restarting")
     super().shutdown()
+
+  def exec_restart(self):
+    """Replace this process with a fresh daemon. Call from the main thread."""
+    self.logger.info("Re-executing daemon process.")
+    try:
+      self.server_close()
+    except Exception:
+      self.logger.warning("Could not close the listening socket before restart", exc_info=True)
+    # Flush every handler (including the buffered database log handler)
+    # before execv replaces the process image and drops their buffers.
+    logging.shutdown()
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
   def shutdown(self):

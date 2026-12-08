@@ -4,6 +4,7 @@ import json
 import os
 import re as _re
 import threading
+import time
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
@@ -25,6 +26,7 @@ from resources.daemon.docs_ui import (
   _load_dashboard_html,
   _load_docs_template,
   _load_metrics_html,
+  _read_text_cached,
   _render_markdown_to_html,
   doc_file_for_slug,
   generated_doc_markdown,
@@ -56,6 +58,52 @@ from resources.daemon.webhook_parsing import arr_payload_paths, parse_generic_we
 
 if TYPE_CHECKING:
   from resources.daemon.server import DaemonServer
+
+# Most bytes one /logs/<name>/tail (or ?offset=) poll reads; a larger backlog is returned over several polls.
+LOG_POLL_MAX_BYTES = 2 * 1024 * 1024
+
+# /browse pages its listing: entries per response (dirs first, then files) when ?limit is omitted, and the ceiling.
+BROWSE_DEFAULT_LIMIT = 5000
+BROWSE_MAX_LIMIT = 20000
+
+# A directory submission returns at most this many `skipped` entries; `skipped_count` stays exact.
+DIRECTORY_SKIPPED_LIST_LIMIT = 1000
+
+# ARR tag lists change rarely but were fetched (10 s timeout) on every webhook.
+_ARR_TAG_TTL_SECONDS = 60.0
+_ARR_TAG_FAILURE_TTL_SECONDS = 15.0
+_arr_tag_cache = {}
+_arr_tag_cache_lock = threading.Lock()
+
+
+def _arr_tag_labels(base_url, api_key):
+  """Return ``{tag_id: label}`` for an ARR instance, cached ~60 s; ``None`` when the lookup failed.
+
+  Failures are cached briefly so a down instance does not stall every webhook for the request timeout.
+  """
+  key = (base_url, api_key)
+  now = time.monotonic()
+  with _arr_tag_cache_lock:
+    hit = _arr_tag_cache.get(key)
+  if hit is not None and hit[0] > now:
+    return hit[1]
+  try:
+    response = requests.get(base_url + "/api/v3/tag", headers={"X-Api-Key": api_key}, timeout=10)
+    response.raise_for_status()
+    payload = response.json()
+  except Exception:
+    with _arr_tag_cache_lock:
+      _arr_tag_cache[key] = (now + _ARR_TAG_FAILURE_TTL_SECONDS, None)
+    return None
+  labels_by_id = {}
+  if isinstance(payload, list):
+    for row in payload:
+      if isinstance(row, dict) and isinstance(row.get("id"), int) and isinstance(row.get("label"), str):
+        labels_by_id[row["id"]] = row["label"]
+  with _arr_tag_cache_lock:
+    _arr_tag_cache[key] = (now + _ARR_TAG_TTL_SECONDS, labels_by_id)
+  return labels_by_id
+
 
 _LOCAL_TIMEZONE = datetime.now().astimezone().tzinfo
 
@@ -589,10 +637,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
     try:
       data = json.loads(body)
       if not isinstance(data, dict):
-        raise ValueError("Body must be a JSON object")
+        raise ValueError("body must be a JSON object")
       paths = data.get("paths", [])
       if not isinstance(paths, list):
         raise ValueError("paths must be a list")
+      if not all(isinstance(p, str) for p in paths):
+        raise ValueError("paths must be a list of strings")
       return paths
     except (json.JSONDecodeError, ValueError) as e:
       self.send_json_response(400, {"error": str(e)})
@@ -782,17 +832,17 @@ class WebhookHandler(BaseHTTPRequestHandler):
     if offset < 0:
       self.send_json_response(400, {"error": "offset must be a non-negative integer"})
       return
-    stored = self.server.job_db.get_job_output(job_id)
+    stored = self.server.job_db.get_job_output_since(job_id, offset)
     if stored is None:
       self.send_json_response(404, {"error": "Job not found"})
       return
-    text, dropped = stored
+    text, start, dropped = stored
     data = text.encode("utf-8")
-    body = data[max(offset - dropped, 0) :]
+    body = data[max(offset - start, 0) :]
     self.send_response(200)
     self.send_header("Content-Type", "text/plain; charset=utf-8")
     self.send_header("Content-Length", str(len(body)))
-    self.send_header("X-Next-Offset", str(dropped + len(data)))
+    self.send_header("X-Next-Offset", str(start + len(data)))
     self.send_header("X-Output-Dropped", str(dropped))
     self.end_headers()
     self.wfile.write(body)
@@ -815,6 +865,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
   def _get_browse(self, query):
     """List directories and media files under a path, constrained to configured roots."""
     path = query.get("path", [""])[0].strip()
+    limit = min(max(self._query_int(query, "limit", BROWSE_DEFAULT_LIMIT, minimum=1), 1), BROWSE_MAX_LIMIT)
+    offset = self._query_int(query, "offset", 0)
     pcm = self.server.path_config_manager
 
     # Sources of valid roots: routing-rule match paths and scan-path entries.
@@ -866,7 +918,15 @@ class WebhookHandler(BaseHTTPRequestHandler):
             ext = os.path.splitext(entry.name)[1].lower()
             if ext in pcm.media_extensions:
               files.append(os.path.join(path, entry.name))
-      self.send_json_response(200, {"dirs": dirs, "files": files})
+      # Page the (dirs first, then files) listing so a huge directory cannot produce an unbounded response.
+      total = len(dirs) + len(files)
+      page_dirs = dirs[offset : offset + limit]
+      file_start = max(offset - len(dirs), 0)
+      page_files = files[file_start : file_start + (limit - len(page_dirs))] if len(page_dirs) < limit else []
+      self.send_json_response(
+        200,
+        {"dirs": page_dirs, "files": page_files, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(page_dirs) + len(page_files) < total},
+      )
     except PermissionError:
       self.send_json_response(403, {"error": "Permission denied"})
 
@@ -957,6 +1017,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       except ValueError:
         raise _BadRequest(400, "Invalid 'offset' parameter")
 
+    next_offset = None
     # Get current file size for tail polling
     try:
       file_size = os.path.getsize(log_path)
@@ -971,9 +1032,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
       # Handle log rotation: if offset > file_size, reset to 0
       if offset_param > file_size:
         offset_param = 0
-      raw_lines = self._read_from_offset(log_path, offset_param)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES, logs_dir)
     elif offset_param is not None:
-      raw_lines = self._read_from_offset(log_path, offset_param)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES, logs_dir)
     elif job_id_filter is not None:
       raw_lines = self._iter_job_lines(log_path, job_id_filter)
     else:
@@ -999,7 +1060,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
           continue
       entries.append(entry)
 
-    self.send_json_response(200, {"entries": list(entries), "file_size": file_size})
+    payload = {"entries": list(entries), "file_size": file_size}
+    if next_offset is not None:
+      # Where to resume: equals file_size unless the per-poll byte cap cut the read short.
+      payload["next_offset"] = next_offset
+    self.send_json_response(200, payload)
 
   @staticmethod
   def _iter_job_lines(log_path, job_id):
@@ -1038,15 +1103,36 @@ class WebhookHandler(BaseHTTPRequestHandler):
     return data.decode("utf-8", errors="replace").splitlines()[-n:]
 
   @staticmethod
-  def _read_from_offset(filepath, offset):
-    """Read lines from a file starting at byte offset."""
+  def _read_capped(filepath, offset, max_bytes, root):
+    """Read lines from byte *offset*, at most *max_bytes* bytes.
+
+    The resolved path must lie inside *root*, else nothing is read (defence in depth for the
+    log whitelist in ``_get_log_content``).
+
+    Returns ``(lines, next_offset)``. When the cap cuts the read short, the cut is moved back to the last newline
+    so no line is split, and ``next_offset`` is where the next poll must resume.
+    """
+    resolved = os.path.realpath(filepath)
+    real_root = os.path.realpath(root)
+    if not resolved.startswith(real_root.rstrip(os.sep) + os.sep):
+      return [], offset
     try:
-      with open(filepath, "rb") as f:
+      with open(resolved, "rb") as f:
         f.seek(offset)
-        data = f.read()
+        data = f.read(max_bytes + 1)
     except OSError:
-      return []
-    return data.decode("utf-8", errors="replace").splitlines()
+      return [], offset
+    if len(data) > max_bytes:
+      data = data[:max_bytes]
+      cut = data.rfind(b"\n")
+      if cut >= 0:
+        data = data[: cut + 1]
+    return data.decode("utf-8", errors="replace").splitlines(), offset + len(data)
+
+  @staticmethod
+  def _read_from_offset(filepath, offset):
+    """Read lines from a file starting at byte offset (capped at LOG_POLL_MAX_BYTES)."""
+    return WebhookHandler._read_capped(filepath, offset, LOG_POLL_MAX_BYTES, os.path.dirname(os.path.realpath(filepath)))[0]
 
   def _get_scan(self, query):
     # Filter a list of paths to those not yet recorded as scanned.
@@ -1147,8 +1233,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(404, {"error": "Not found"})
       return
     try:
-      with open(md_file, "r", encoding="utf-8") as f:
-        md_content = f.read()
+      md_content = _read_text_cached(md_file)
       self.send_html_response(200, _load_docs_template(slug, version=self.server.version) % _render_markdown_to_html(md_content))
     except FileNotFoundError:
       self.send_html_response(404, "<h1>Page not found</h1>")
@@ -1387,11 +1472,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(400, {"error": "ids must be integers"})
       return
 
+    # One query for every id instead of a read per id.
+    statuses = self.server.job_db.get_job_statuses(ids)
+
     if action == "delete":
       # Cancel any running subprocesses first so we don't orphan ffmpeg
       # children when their job rows disappear.
       for jid in ids:
-        current = self.server.job_db.get_job_status(jid)
+        current = statuses.get(jid)
         if current and current.get("status") == "running":
           try:
             self.server.cancel_job(jid)
@@ -1403,22 +1491,16 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(200, {"action": action, "succeeded": deleted, "skipped": [], "not_found": not_found})
       return
 
-    succeeded, skipped, not_found = [], [], []
-    for jid in ids:
-      job = self.server.job_db.get_job(jid)
-      if job is None:
-        not_found.append(jid)
-        continue
-      if action == "requeue":
-        if self.server.job_db.requeue_job(jid):
-          succeeded.append(jid)
-        else:
-          skipped.append({"id": jid, "reason": "not_failed", "status": job.get("status")})
-      else:  # cancel
-        if self.server.cancel_job(jid):
-          succeeded.append(jid)
-        else:
-          skipped.append({"id": jid, "reason": "not_cancellable", "status": job.get("status")})
+    found = [j for j in dict.fromkeys(ids) if j in statuses]
+    not_found = [j for j in ids if j not in statuses]
+    if action == "requeue":
+      done = set(self.server.job_db.requeue_jobs(found))
+      reason = "not_failed"
+    else:  # cancel
+      done = set(self.server.cancel_jobs(found))
+      reason = "not_cancellable"
+    succeeded = [j for j in found if j in done]
+    skipped = [{"id": j, "reason": reason, "status": statuses[j].get("status")} for j in found if j not in done]
 
     if action == "requeue" and succeeded:
       self.server.notify_workers()
@@ -1825,24 +1907,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if not base_url or not api_key:
         continue
 
-      try:
-        response = requests.get(
-          base_url + "/api/v3/tag",
-          headers={"X-Api-Key": api_key},
-          timeout=10,
-        )
-        response.raise_for_status()
-        payload = response.json()
-      except Exception:
+      labels_by_id = _arr_tag_labels(base_url, api_key)
+      if labels_by_id is None:
         self.server.logger.warning("Unable to fetch %s tag labels for profile override; using routing profile." % arr_type)
         continue
-
-      labels_by_id = {}
-      if isinstance(payload, list):
-        for row in payload:
-          if isinstance(row, dict) and isinstance(row.get("id"), int) and isinstance(row.get("label"), str):
-            labels_by_id[row["id"]] = row["label"]
-
       labels = [labels_by_id[x] for x in tag_ids if x in labels_by_id]
       profile = self._extract_profile_from_tag_labels(labels)
       if profile:
@@ -1907,10 +1975,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
         "directory": path,
         "queued": queued,
         "duplicates": duplicates,
-        "skipped": skipped,
+        "skipped": skipped[:DIRECTORY_SKIPPED_LIST_LIMIT],
         "queued_count": len(queued),
         "duplicate_count": len(duplicates),
         "skipped_count": len(skipped),
+        "skipped_truncated": len(skipped) > DIRECTORY_SKIPPED_LIST_LIMIT,
       },
     )
 

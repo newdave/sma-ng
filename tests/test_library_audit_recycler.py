@@ -8,7 +8,9 @@ actually calls.
 
 from __future__ import annotations
 
+import errno
 import os
+import shutil
 
 import pytest
 
@@ -53,7 +55,56 @@ class TestNextCollisionDst:
 # ---------------------------------------------------------------------------
 
 
+def _force_exdev(monkeypatch):
+  """Make os.rename fail as it does across filesystems."""
+
+  def exdev(_src, _dst):
+    raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+  monkeypatch.setattr(os, "rename", exdev)
+
+
 class TestMoveToRecycleBin:
+  def test_same_filesystem_renames_without_copying(self, tmp_path, monkeypatch):
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"data")
+    inode = src.stat().st_ino
+
+    def no_copy(*_a, **_kw):
+      raise AssertionError("file data must not be copied on the same filesystem")
+
+    monkeypatch.setattr(shutil, "copy2", no_copy)
+    dst = move_to_recycle_bin(str(src), str(tmp_path / "bin"))
+    assert dst == str(tmp_path / "bin" / "movie.mkv")
+    assert os.stat(dst).st_ino == inode
+    assert not src.exists()
+
+  def test_exdev_falls_back_to_copy_and_unlink(self, tmp_path, monkeypatch):
+    _force_exdev(monkeypatch)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"data")
+    bin_dir = tmp_path / "bin"
+    (bin_dir).mkdir()
+    (bin_dir / "movie.mkv").write_bytes(b"old")
+    dst = move_to_recycle_bin(str(src), str(bin_dir))
+    assert dst == str(bin_dir / "movie.2.mkv")
+    assert open(dst, "rb").read() == b"data"
+    assert open(bin_dir / "movie.mkv", "rb").read() == b"old"
+    assert not src.exists()
+    assert list(bin_dir.glob("*.smatmp")) == []
+
+  def test_non_exdev_rename_error_propagates(self, tmp_path, monkeypatch):
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"data")
+
+    def denied(_src, _dst):
+      raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(os, "rename", denied)
+    with pytest.raises(PermissionError):
+      move_to_recycle_bin(str(src), str(tmp_path / "bin"))
+    assert src.exists()
+
   def test_returns_none_when_no_bin_configured(self, tmp_path):
     src = tmp_path / "src.mkv"
     src.write_bytes(b"x")
@@ -116,6 +167,7 @@ class TestMoveToRecycleBin:
     assert not src.exists()
 
   def test_copy_failure_propagates_and_preserves_source(self, tmp_path, monkeypatch):
+    _force_exdev(monkeypatch)
     src = tmp_path / "movie.mkv"
     src.write_bytes(b"data")
     bin_dir = tmp_path / "bin"
@@ -137,6 +189,7 @@ class TestMoveToRecycleBin:
     assert leftover == []
 
   def test_replace_failure_cleans_up_tmpfile(self, tmp_path, monkeypatch):
+    _force_exdev(monkeypatch)
     src = tmp_path / "movie.mkv"
     src.write_bytes(b"data")
     bin_dir = tmp_path / "bin"
@@ -156,6 +209,7 @@ class TestMoveToRecycleBin:
   def test_tmpfile_unlink_failure_is_swallowed(self, tmp_path, monkeypatch):
     """If both the copy AND the cleanup fail, the original copy
     exception is still raised — the cleanup is best-effort."""
+    _force_exdev(monkeypatch)
     src = tmp_path / "movie.mkv"
     src.write_bytes(b"data")
     bin_dir = tmp_path / "bin"

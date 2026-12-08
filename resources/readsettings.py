@@ -798,17 +798,26 @@ class ReadSettings:
     return output
 
   @staticmethod
-  def _arr_to_dict(name: str, instance: SonarrInstance, path: str) -> dict[str, Any]:
-    """Translate a SonarrInstance + path into the legacy instance dict shape."""
-    parsed = urlparse(instance.url)
+  def _split_service_url(url: str, default_http_port: int) -> tuple[str, int, bool, str]:
+    """Split a validated service URL into ``(host, port, ssl, webroot)``.
+
+    The schema guarantees ``http(s)://host``. An IPv6 host keeps its brackets so
+    ``scheme + host + ":" + port`` consumers rebuild a valid URL. The port falls
+    back to 443 for https and *default_http_port* for http.
+    """
+    parsed = urlparse(url)
     ssl = parsed.scheme == "https"
     host = parsed.hostname or ""
-    port = parsed.port if parsed.port else (443 if ssl else 80)
-    webroot = parsed.path or ""
-    if webroot and not webroot.startswith("/"):
-      webroot = "/" + webroot
-    if webroot.endswith("/"):
-      webroot = webroot[:-1]
+    if ":" in host:
+      host = "[" + host + "]"
+    port = parsed.port or (443 if ssl else default_http_port)
+    webroot = "/" + parsed.path.strip("/") if parsed.path.strip("/") else ""
+    return host, port, ssl, webroot
+
+  @staticmethod
+  def _arr_to_dict(name: str, instance: SonarrInstance, path: str) -> dict[str, Any]:
+    """Translate a SonarrInstance + path into the legacy instance dict shape."""
+    host, port, ssl, webroot = ReadSettings._split_service_url(instance.url, 80)
     section = name if name == "main" else f"{instance.__class__.__name__.replace('Instance', '').lower()}-{name}"
     # ^ keeps log messages descriptive, e.g. "sonarr-kids", "radarr-main".
     return {
@@ -823,6 +832,7 @@ class ReadSettings:
       "rescan": instance.rescan,
       "in-progress-check": instance.in_progress_check,
       "blockreprocess": instance.block_reprocess,
+      "path-mapping": ReadSettings._as_dict(instance.path_mapping, key_separator="="),
     }
 
   def _build_autoscan_instances(self, cfg: SmaConfig) -> list[dict[str, Any]]:
@@ -856,15 +866,7 @@ class ReadSettings:
   @staticmethod
   def _autoscan_to_dict(name: str, instance: AutoscanInstance, path: str) -> dict[str, Any]:
     """Translate an AutoscanInstance + path into a legacy-shaped dict."""
-    parsed = urlparse(instance.url)
-    ssl = parsed.scheme == "https"
-    host = parsed.hostname or ""
-    port = parsed.port if parsed.port else (443 if ssl else 3030)
-    webroot = parsed.path or ""
-    if webroot and not webroot.startswith("/"):
-      webroot = "/" + webroot
-    if webroot.endswith("/"):
-      webroot = webroot[:-1]
+    host, port, ssl, webroot = ReadSettings._split_service_url(instance.url, 3030)
     section = name if name == "main" else f"autoscan-{name}"
     return {
       "section": section,
@@ -907,15 +909,7 @@ class ReadSettings:
 
   @staticmethod
   def _media_server_to_dict(kind: str, name: str, instance: EmbyInstance | JellyfinInstance, path: str) -> dict[str, Any]:
-    parsed = urlparse(instance.url)
-    ssl = parsed.scheme == "https"
-    host = parsed.hostname or ""
-    port = parsed.port if parsed.port else (443 if ssl else 8096)
-    webroot = parsed.path or ""
-    if webroot and not webroot.startswith("/"):
-      webroot = "/" + webroot
-    if webroot.endswith("/"):
-      webroot = webroot[:-1]
+    host, port, ssl, webroot = ReadSettings._split_service_url(instance.url, 8096)
     section = name if name == "main" else f"{kind}-{name}"
     return {
       "section": section,
@@ -945,13 +939,13 @@ class ReadSettings:
         "path-mapping": {},
         "plexmatch": True,
       }
-    parsed = urlparse(instance.url)
+    host, port, ssl, _webroot = ReadSettings._split_service_url(instance.url, 32400)
     return {
-      "host": parsed.hostname,
-      "port": parsed.port if parsed.port else (443 if parsed.scheme == "https" else 32400),
+      "host": host,
+      "port": port,
       "refresh": instance.refresh,
       "token": instance.token,
-      "ssl": parsed.scheme == "https",
+      "ssl": ssl,
       "ignore-certs": instance.ignore_certs,
       "path-mapping": ReadSettings._as_dict(instance.path_mapping, key_separator="="),
       "plexmatch": instance.plexmatch,

@@ -1193,6 +1193,35 @@ class TestScannerRecordsOnlyHandledFiles:
 # ---------------------------------------------------------------------------
 
 
+def test_recycle_bin_default_age_keeps_old_media(tmp_path):
+  import os
+  import time
+
+  from resources.daemon.config import PathConfigManager
+
+  media = tmp_path / "old.mkv"
+  media.write_bytes(b"x")
+  old = time.time() - 365 * 86400
+  os.utime(media, (old, old))
+  pcm = PathConfigManager()
+  cleaner = _make_cleaner(path_config_manager=mock.MagicMock(), max_age_days=pcm.recycle_bin_max_age_days, min_free_gb=0)
+  assert cleaner._clean_directory(str(tmp_path)) == 0
+  assert media.exists()
+
+
+def test_recycle_bin_default_never_deletes_for_space_pressure(tmp_path):
+  from resources.daemon.config import PathConfigManager
+
+  media = tmp_path / "recent.mkv"
+  media.write_bytes(b"x")
+  pcm = PathConfigManager()
+  cleaner = _make_cleaner(path_config_manager=mock.MagicMock(), max_age_days=pcm.recycle_bin_max_age_days, min_free_gb=pcm.recycle_bin_min_free_gb)
+  with mock.patch.object(cleaner, "_free_gb", return_value=0.0):
+    assert cleaner._clean_directory(str(tmp_path)) == 0
+  assert media.exists()
+  assert pcm.recycle_bin_min_free_gb == 0
+
+
 class TestHeartbeatMaintenanceThrottle:
   def _run_ticks(self, ht, ticks):
     count = [0]
@@ -1236,6 +1265,22 @@ class TestHeartbeatMaintenanceThrottle:
     with mock.patch("resources.daemon.threads.LogArchiver"):
       ht._maybe_run_maintenance()
     db.cleanup_old_jobs.assert_not_called()
+
+  def test_default_config_deletes_no_logs_nodes_or_archives(self):
+    from resources.daemon.config import PathConfigManager
+
+    db = mock.MagicMock()
+    db.is_distributed = True
+    ht = self._ht(db)
+    pcm = PathConfigManager()
+    ht.server.path_config_manager = pcm
+    ht.log_ttl_days = pcm.log_ttl_days
+    with mock.patch("resources.daemon.threads.LogArchiver") as archiver:
+      ht._maybe_run_maintenance()
+    db.cleanup_old_logs.assert_not_called()
+    db.expire_offline_nodes.assert_not_called()
+    db.cleanup_old_jobs.assert_not_called()
+    archiver.assert_not_called()  # no archive dir by default, so nothing is archived or pruned
 
   def test_maintenance_skips_job_pruning_when_retention_zero(self):
     db = mock.MagicMock()
@@ -1394,3 +1439,104 @@ class TestScannerSharedQueueRules:
     result, db = self._scan(tmp_path, pcm)
     assert result == 0
     db.add_job.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Scanner: remembers same-extension skips, stops promptly
+# ---------------------------------------------------------------------------
+
+
+class TestScannerSameExtensionMemory:
+  def _setup(self, tmp_path, count=3):
+    files = []
+    for i in range(count):
+      p = tmp_path / ("ep%d.mp4" % i)
+      p.write_bytes(b"")
+      files.append(str(p))
+    pcm = mock.MagicMock()
+    pcm.media_extensions = frozenset([".mp4"])
+    pcm.get_config_for_path.return_value = "/default.ini"
+    pcm.get_profile_for_path.return_value = None
+    pcm.strict_routing = False
+    pcm.should_skip_same_extension.return_value = True
+    pcm.is_recycle_bin_path.return_value = False
+    pcm._cfg = object()
+    db = mock.MagicMock()
+    # Same-extension skips are never recorded, so the DB keeps reporting them unscanned.
+    db.filter_unscanned.side_effect = lambda batch: list(batch)
+    scanner = _make_scanner([{"path": str(tmp_path)}], job_db=db, path_config_manager=pcm)
+    return scanner, pcm, db, files
+
+  def test_second_scan_of_unchanged_converted_library_does_no_per_file_work(self, tmp_path):
+    scanner, pcm, db, files = self._setup(tmp_path)
+    assert scanner._scan({"path": str(tmp_path)}) == 0
+    assert pcm.should_skip_same_extension.call_count == len(files)
+    db.record_scanned.assert_not_called()
+    pcm.should_skip_same_extension.reset_mock()
+    db.filter_unscanned.reset_mock()
+
+    assert scanner._scan({"path": str(tmp_path)}) == 0
+    pcm.should_skip_same_extension.assert_not_called()
+    db.filter_unscanned.assert_not_called()
+    db.add_job.assert_not_called()
+
+  def test_config_reload_re_evaluates_skipped_files(self, tmp_path):
+    scanner, pcm, db, files = self._setup(tmp_path)
+    scanner._scan({"path": str(tmp_path)})
+    pcm._cfg = object()  # load_config swaps the validated config
+    pcm.should_skip_same_extension.return_value = False
+    db.add_job.return_value = 7
+    assert scanner._scan({"path": str(tmp_path)}) == len(files)
+
+  def test_new_file_is_still_evaluated(self, tmp_path):
+    scanner, pcm, db, files = self._setup(tmp_path)
+    scanner._scan({"path": str(tmp_path)})
+    pcm.should_skip_same_extension.reset_mock()
+    (tmp_path / "new.mp4").write_bytes(b"")
+    scanner._scan({"path": str(tmp_path)})
+    assert pcm.should_skip_same_extension.call_count == 1
+
+
+class TestScannerStopsPromptly:
+  def test_walk_stops_when_scanner_is_stopped(self, tmp_path):
+    for i in range(20):
+      d = tmp_path / ("show%02d" % i)
+      d.mkdir()
+      (d / "ep.mkv").write_bytes(b"")
+    db = mock.MagicMock()
+    db.filter_unscanned.side_effect = lambda batch: list(batch)
+    scanner = _make_scanner([{"path": str(tmp_path)}], job_db=db)
+    real_scandir = os.scandir
+    calls = []
+
+    def _scandir(path):
+      calls.append(path)
+      if len(calls) == 3:
+        scanner.stop()
+      return real_scandir(path)
+
+    with mock.patch("resources.daemon.threads.os.scandir", side_effect=_scandir):
+      assert scanner._scan({"path": str(tmp_path)}) == 0
+    assert len(calls) == 3
+    db.filter_unscanned.assert_not_called()
+    db.add_job.assert_not_called()
+
+  def test_queue_loop_stops_when_scanner_is_stopped(self, tmp_path):
+    for i in range(5):
+      (tmp_path / ("ep%d.mkv" % i)).write_bytes(b"")
+    db = mock.MagicMock()
+    db.filter_unscanned.side_effect = lambda batch: list(batch)
+    scanner = _make_scanner([{"path": str(tmp_path)}], job_db=db)
+    pcm = scanner.path_config_manager
+    pcm.strict_routing = False
+    pcm.should_skip_same_extension.return_value = False
+    pcm.is_recycle_bin_path.return_value = False
+    pcm.get_profile_for_path.return_value = None
+
+    def _add_job(*args, **kwargs):
+      scanner.stop()
+      return 9
+
+    db.add_job.side_effect = _add_job
+    assert scanner._scan({"path": str(tmp_path)}) == 1
+    assert db.add_job.call_count == 1

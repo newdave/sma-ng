@@ -24,12 +24,21 @@ DEFAULTS_DIR="${CONFIG_DIR}/defaults"
 
 log() { printf '[entrypoint] %s\n' "$*" >&2; }
 
+# Hand a file the entrypoint itself created to the runtime user. Files an operator
+# put in the config directory are never chowned: it is often a bind mount of host files.
+own_file() {
+    if [ "$(id -u)" = "0" ]; then
+        chown ubuntu:ubuntu "$1" 2>/dev/null || true
+    fi
+}
+
 # Copy $1 to $2 if $2 does not exist yet.
 seed_file() {
     src="$1"
     dst="$2"
     if [ ! -f "$dst" ]; then
         cp "$src" "$dst"
+        own_file "$dst"
         log "Seeded $(basename "$dst") (first run)"
     fi
 }
@@ -106,7 +115,8 @@ fi
 
 # ── ensure directories exist ───────────────────────────────────────────────────
 
-mkdir -p "$CONFIG_DIR" "$DEFAULTS_DIR"
+[ -d "$CONFIG_DIR" ] || { mkdir -p "$CONFIG_DIR" && own_file "$CONFIG_DIR"; }
+[ -d "$DEFAULTS_DIR" ] || { mkdir -p "$DEFAULTS_DIR" && own_file "$DEFAULTS_DIR"; }
 
 # ── seed user config files (skipped if already present) ───────────────────────
 
@@ -119,9 +129,10 @@ seed_file "$SETUP_DIR/custom.py.sample"       "$CONFIG_DIR/custom.py"
 # ── always refresh defaults/ with the latest shipped samples ──────────────────
 # These are read-only reference copies — users should never edit them.
 
-cp "$SETUP_DIR/sma-ng.yml.sample" "$DEFAULTS_DIR/sma-ng.yml.sample"
-cp "$SETUP_DIR/daemon.env.sample"      "$DEFAULTS_DIR/daemon.env.sample"
-cp "$SETUP_DIR/custom.py.sample"       "$DEFAULTS_DIR/custom.py.sample"
+for _sample in sma-ng.yml.sample daemon.env.sample custom.py.sample; do
+    cp "$SETUP_DIR/$_sample" "$DEFAULTS_DIR/$_sample"
+    own_file "$DEFAULTS_DIR/$_sample"
+done
 
 log "defaults/ refreshed with latest samples"
 
@@ -134,16 +145,31 @@ FFPROBE="/usr/local/bin/ffprobe"
 
 CONFIG="$CONFIG_DIR/sma-ng.yml"
 
-# sed -i is not POSIX; use a temp file for portability across BusyBox/GNU.
+# Rewrite $CONFIG in place with the sed arguments given in $@, keeping its inode,
+# mode and owner (cat > file, not mv): a single-file bind mount cannot be replaced
+# by rename. A failed write (read-only mount, root-squash NFS) warns and carries on
+# with the unpatched config instead of aborting the container under `set -e`.
+# sed -i is not POSIX; the rewrite goes through a temp file.
+_rewrite_config() {
+    _tmp="$(mktemp)" || { log "WARNING: cannot create temp file; $CONFIG left unpatched"; return 0; }
+    if sed "$@" "$CONFIG" > "$_tmp" && cat "$_tmp" > "$CONFIG"; then
+        :
+    else
+        log "WARNING: $CONFIG is not writable; left unpatched"
+    fi
+    rm -f "$_tmp"
+}
+
 # The schema-generated sample puts ffmpeg/ffprobe under base.converter, i.e.
 # four spaces of indentation. Only patch lines that still hold the bare
-# default — user-defined absolute paths are left alone.
+# default — user-defined absolute paths are left alone — and touch the file
+# only when such a line is present, so an already-patched config is not rewritten.
 _patch_yaml() {
     key="$1"; val="$2"
-    tmp="${CONFIG}.patching"
-    sed "s|^    ${key}: ffmpeg\$|    ${key}: ${val}|; \
-         s|^    ${key}: ffprobe\$|    ${key}: ${val}|" \
-        "$CONFIG" > "$tmp" && mv "$tmp" "$CONFIG"
+    if grep -Eq "^    ${key}: (ffmpeg|ffprobe)\$" "$CONFIG"; then
+        _rewrite_config -e "s|^    ${key}: ffmpeg\$|    ${key}: ${val}|" \
+                        -e "s|^    ${key}: ffprobe\$|    ${key}: ${val}|"
+    fi
 }
 
 _patch_yaml "ffmpeg"  "$FFMPEG"
@@ -154,8 +180,7 @@ log "FFmpeg: $FFMPEG  FFprobe: $FFPROBE"
 # ── GPU auto-detection (first-run only; preserves user edits on restart) ──────
 if [ "$_config_is_new" = "true" ]; then
     GPU="$(/app/scripts/detect-gpu.sh 2>/dev/null || echo software)"
-    tmp="${CONFIG}.patching"
-    sed "s|^    gpu:.*|    gpu: ${GPU}|" "$CONFIG" > "$tmp" && mv "$tmp" "$CONFIG"
+    _rewrite_config -e "s|^    gpu:.*|    gpu: ${GPU}|"
     log "GPU: ${GPU} (auto-detected)"
 fi
 
@@ -163,7 +188,4 @@ log "Config directory ready: $CONFIG_DIR"
 
 # ── hand off to the container CMD ─────────────────────────────────────────────
 set_runtime_env
-if [ "$(id -u)" = "0" ]; then
-    chown -R ubuntu:ubuntu "$CONFIG_DIR" "$DEFAULTS_DIR" 2>/dev/null || true
-fi
 drop_privileges "$@"

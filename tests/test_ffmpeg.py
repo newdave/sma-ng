@@ -1,5 +1,7 @@
 """Tests for converter/ffmpeg.py - stream info parsing and command generation."""
 
+import os
+
 import pytest
 
 from converter.ffmpeg import FFMpeg, MediaFormatInfo, MediaInfo, MediaStreamInfo
@@ -205,7 +207,7 @@ class TestGenerateCommands:
     assert cmds[0] == "/usr/bin/ffmpeg"
     assert "-i" in cmds
     assert cmds[-2] == "-y"
-    assert cmds[-1] == "output.mp4"
+    assert cmds[-1] == "file:" + os.path.abspath("output.mp4")
 
   def test_preopts_before_opts(self):
     class MockFFMpeg:

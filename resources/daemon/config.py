@@ -192,11 +192,6 @@ class ConfigLockManager:
     with self._master_lock:
       return bool(self._active_configs.get(config_path))
 
-  def get_locked_configs(self):
-    """Return config paths where all concurrency slots are full."""
-    with self._master_lock:
-      return {c for c, jobs in self._active_configs.items() if len(jobs) >= self.max_per_config}
-
   def get_active_jobs(self, config_path):
     """Get active jobs for a config as a list of dicts."""
     with self._master_lock:
@@ -300,42 +295,13 @@ class PathConfigManager:
     # Only the daemon owns a cluster identity; CLI tools that borrow this class
     # for routing (repair.py, rename.py) must not write one into sma-ng.yml.
     self._persist_node_id = persist_node_id
-    self.path_rewrites = []
-    self.default_config = DEFAULT_PROCESS_CONFIG
-    self.default_args = []
-    self.api_key = None
-    self.basic_auth = None
-    self.trusted_networks = []
-    self.allowed_hosts = []
-    self.db_url = None
-    self.ffmpeg_dir = None
-    self.workers = 1
-    self.strict_routing = False
-    self.job_timeout_seconds = 0
-    self.shutdown_grace_seconds = 100
-    self.progress_log_interval = 60
-    self.smoke_test = False
-    self.recycle_bin_max_age_days = 3
-    self.job_dedupe_window_seconds = 21600
-    self.job_retention_days = 0
-    self.recycle_bin_min_free_gb = 50.0
-    self.recycle_bin_interval_seconds = 300
-    self.media_extensions = frozenset([".mp4", ".mkv", ".avi", ".mov", ".ts"])
-    self.scan_paths = []
-    from resources.config_schema import AuditSettings, ConfigWatchSettings
-
-    self.config_watch = ConfigWatchSettings()
-    self.audit_settings = AuditSettings()
+    # Pre-load values come from the schema defaults so DaemonConfig stays the
+    # single source of truth if config load is skipped or fails.
     self._config_file = None
-    self._node_id = None
-    self._log_ttl_days = 30
-    self._node_expiry_days: int = 0
-    self._log_archive_dir: str | None = None
-    self._log_archive_after_days: int = 0
-    self._log_delete_after_days: int = 0
-    self._storage_janitor_interval_seconds: int = 900
-    self._storage_janitor_max_age_seconds: int = 21600
-    self._storage_clear_on_start: bool = True
+    self._apply_smaconfig(SmaConfig(), DEFAULT_PROCESS_CONFIG)
+    # Without a config file only the --smoke-test flag may drive the smoke path;
+    # the schema's smoke-test: true must not run it or silence the janitor.
+    self.smoke_test = False
 
     self._loader = ConfigLoader(logger=self.log)
     self._cfg: SmaConfig | None = None  # validated config tree, populated by load_config
@@ -360,11 +326,6 @@ class PathConfigManager:
       self.log.exception("Error loading daemon config: %s" % e)
       raise
 
-    self._cfg = cfg
-    # Invalidate per-profile converter cache used by should_skip_same_extension.
-    self._converter_cache = {}
-    self._apply_smaconfig(cfg, config_file)
-
     # Merge DB-shared cluster config if distributed. DB provides shared
     # defaults; only keys explicitly set in the local YAML override DB
     # values. We use raw dict merging on the daemon section so we can
@@ -378,11 +339,20 @@ class PathConfigManager:
           merged_daemon = {**db_daemon, **local_daemon}
           merged_full = cfg.model_dump(by_alias=True)
           merged_full["daemon"] = merged_daemon
-          merged_cfg = SmaConfig.model_validate(merged_full)
-          self._cfg = merged_cfg
-          self._apply_smaconfig(merged_cfg, config_file)
+          cfg = SmaConfig.model_validate(merged_full)
       except Exception:
         self.log.warning("Failed to fetch cluster config from DB; using local only")
+
+    # Handler and worker threads read these attributes while a reload runs.
+    # Project the final config onto a shallow copy, then swap every
+    # attribute in one dict update, so readers see either the old state or
+    # the new one, never a mix, and a failing projection changes nothing.
+    staged = copy.copy(self)
+    staged._cfg = cfg
+    # Invalidate per-profile converter cache used by should_skip_same_extension.
+    staged._converter_cache = {}
+    staged._apply_smaconfig(cfg, config_file)
+    self.__dict__.update(staged.__dict__)
 
     self.log.debug("Loaded config from %s" % config_file)
     self.log.debug("Default config: %s" % self.default_config)
@@ -458,6 +428,8 @@ class PathConfigManager:
     self._storage_janitor_interval_seconds = int(d.storage_janitor_interval_seconds or 0)
     self._storage_janitor_max_age_seconds = int(d.storage_janitor_max_age_seconds or 0)
     self._storage_clear_on_start = bool(d.storage_clear_on_start)
+    recycle_bin = (cfg.base.converter.recycle_bin or "").strip()
+    self._recycle_bin = os.path.normpath(os.path.abspath(recycle_bin)) if recycle_bin else None
     if self.path_rewrites:
       self.log.debug("Path rewrites (%d):" % len(self.path_rewrites))
       for rewrite in self.path_rewrites:
@@ -809,9 +781,12 @@ class PathConfigManager:
   def get_recycle_bin(self, config_path):
     """Return the recycle-bin path from a sma-ng.yml config, or None.
 
-    Reads ``base.converter.recycle-bin`` from the YAML. INI fallback was
-    removed in the four-bucket cutover.
+    For the daemon's loaded config this is the value cached at (re)load;
+    any other path is read from its YAML ``base.converter.recycle-bin``.
+    INI fallback was removed in the four-bucket cutover.
     """
+    if self._cfg is not None and config_path == self.default_config:
+      return self._recycle_bin
     try:
       if not config_path.endswith((".yaml", ".yml")):
         return None
@@ -828,10 +803,13 @@ class PathConfigManager:
       return None
 
   def is_recycle_bin_path(self, path):
-    """Return True if path is inside any configured recycle-bin directory."""
+    """Return True if path is inside the configured recycle-bin directory.
+
+    Uses the path cached by the last (re)load: this runs per file in scans
+    and directory webhooks, so it must not parse sma-ng.yml.
+    """
+    recycle_bin = self._recycle_bin
+    if not recycle_bin:
+      return False
     path = os.path.normpath(os.path.abspath(path))
-    for config_path in self.get_all_configs():
-      recycle_bin = self.get_recycle_bin(config_path)
-      if recycle_bin and (path == recycle_bin or path.startswith(recycle_bin + os.sep)):
-        return True
-    return False
+    return path == recycle_bin or path.startswith(recycle_bin + os.sep)

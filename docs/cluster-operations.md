@@ -131,6 +131,11 @@ The daemon reads the database URL only from `sma-ng.yml`; environment variables 
 PostgreSQL on the same machine for a small single-host setup, and on a stable host or managed service for a
 multi-host cluster. SQLite suits only a single daemon on one host.
 
+Each daemon opens up to `2 × workers + 8` PostgreSQL connections: two per worker (the job and its watchdog) plus a
+fixed share for the heartbeat, scanner, library audit and HTTP requests. A node with 4 workers uses at most 16.
+Keep the sum across all nodes below the server's `max_connections` (100 by default). When every pooled connection
+is busy, a caller waits up to 30 seconds for one to come free instead of failing at once.
+
 ### Path strategy
 
 The safest layout gives every node the same media roots under the same paths:
@@ -235,7 +240,7 @@ while throughput improves. Set a per-host value with `workers:` under `hosts.<ho
 
 Finished jobs are kept indefinitely: `daemon.job-retention-days` defaults to `0`, which disables automatic pruning.
 Set it only when you want history deleted, and note that lifetime job totals survive pruning. Offline node rows are
-removed after `daemon.node-expiry-days` (default `7`).
+removed only when you opt in with `daemon.node-expiry-days` (default `0` = keep forever).
 
 ### Verification checklist
 
@@ -423,7 +428,7 @@ The daemon log shows `Recovered N jobs from M stale node(s)`; node IDs are not l
 partitioned and comes back, its workers notice that their jobs were requeued, stop the local FFmpeg and discard the
 results instead of overwriting the new owner's row.
 
-If the node never comes back, its row is deleted after `daemon.node-expiry-days` (default `7`). To remove it sooner,
+If the node never comes back, its row stays unless `daemon.node-expiry-days` is set (default `0` = keep forever). To remove it,
 the delete call works only while the node is offline:
 
 ```bash

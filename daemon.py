@@ -82,7 +82,7 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
 def _log_auth_summary(log, path_config_manager, api_key, basic_auth):
   """Log the authentication mode and the Host allow-list (or that keyless access is open to DNS rebinding)."""
   trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
-  exempt = "; %d trusted network(s) exempt" % len(trusted) if trusted else ""
+  exempt = "; %d trusted network(s) exempt: %s" % (len(trusted), ", ".join(str(n) for n in trusted)) if trusted else ""
   if api_key:
     log.info("Authentication: ENABLED (API key required%s)" % exempt)
   elif basic_auth:
@@ -96,12 +96,16 @@ def _log_auth_summary(log, path_config_manager, api_key, basic_auth):
     log.warning("Keyless access is open to DNS rebinding: set daemon.allowed-hosts to the host names clients use (see docs/daemon.md)")
 
 
-def _create_job_database(db_url, logger):
-  """Create the configured job database backend."""
+def _create_job_database(db_url, logger, workers=4):
+  """Create the configured job database backend.
+
+  The PostgreSQL connection pool is sized from *workers* so every worker and
+  daemon thread can hold a connection at once.
+  """
   # Labels are logged: never include credentials from the URL.
   if db_url.startswith("sqlite:"):
     return SQLiteJobDatabase(db_url, logger=logger), "SQLite: %s" % redact_db_url(db_url)
-  return PostgreSQLJobDatabase(db_url, logger=logger), "PostgreSQL: %s" % redact_db_url(db_url)
+  return PostgreSQLJobDatabase(db_url, logger=logger, workers=workers), "PostgreSQL: %s" % redact_db_url(db_url)
 
 
 def run_smoke_test(path_config_manager, ffmpeg_dir, logger):
@@ -240,7 +244,7 @@ def main():
   if not db_url:
     log.error("No database URL configured. Set daemon.db_url in sma-ng.yml (sqlite:////data/sma-ng.db for single-node Docker, or PostgreSQL for cluster mode).")
     sys.exit(1)
-  job_db, db_label = _create_job_database(db_url, log)
+  job_db, db_label = _create_job_database(db_url, log, workers=workers)
 
   if job_db.is_distributed:
     from resources.daemon.db_log_handler import PostgreSQLLogHandler
@@ -261,7 +265,6 @@ def main():
   from resources.daemon.constants import FFMPEG_STDERR_DIR
 
   log.info("FFmpeg failure stderr sidecars: %s" % FFMPEG_STDERR_DIR)
-  log.debug("Concurrency: One process per config (jobs for same config queue)")
   if job_timeout_seconds:
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
@@ -342,6 +345,11 @@ def main():
     signal.signal(signal.SIGHUP, _restart)
 
     server.serve_forever()
+
+    # graceful_restart() runs on a helper thread and only stops the loop;
+    # the re-exec happens here so interpreter shutdown cannot pre-empt it.
+    if server.restart_requested is True:
+      server.exec_restart()
 
   except Exception as e:
     log.exception("Server error: %s" % e)

@@ -1,5 +1,5 @@
 """Extended tests for converter/__init__.py covering tag(), convert(), probe(),
-framedata(), thumbnail(), and thumbnails() delegation paths."""
+framedata() delegation paths."""
 
 from unittest.mock import patch
 
@@ -72,26 +72,6 @@ class TestConverterProbeFramedata:
     with patch.object(c.ffmpeg, "framedata", side_effect=FFMpegError("bad")):
       result = c.framedata("movie.mkv")
     assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Converter.thumbnail / thumbnails delegation
-# ---------------------------------------------------------------------------
-
-
-class TestConverterThumbnails:
-  def test_thumbnail_delegates(self):
-    c = _make_converter()
-    with patch.object(c.ffmpeg, "thumbnail") as mock_thumb:
-      c.thumbnail("movie.mkv", 5, "/tmp/out.jpg", "320x240")
-    mock_thumb.assert_called_once_with("movie.mkv", 5, "/tmp/out.jpg", "320x240", 4)
-
-  def test_thumbnails_delegates(self):
-    c = _make_converter()
-    opts = [(5, "/tmp/t1.jpg"), (10, "/tmp/t2.jpg")]
-    with patch.object(c.ffmpeg, "thumbnails") as mock_thumbs:
-      c.thumbnails("movie.mkv", opts)
-    mock_thumbs.assert_called_once_with("movie.mkv", opts)
 
 
 # ---------------------------------------------------------------------------
@@ -566,3 +546,24 @@ class TestMediaInfoCoverArtAndUnknown:
   def test_unknown_video_never_primary(self):
     info = _parsed(_v(0, "none"), _v(1, "h264"))
     assert info.video.index == 1
+
+
+class TestConvertDoesNotMutateInfo:
+  def test_durationless_source_info_left_untouched(self, tmp_path):
+    c = _make_converter()
+    src = tmp_path / "in.h264"
+    src.write_bytes(b"x")
+    info = _make_info(duration=0)
+
+    def fake_convert(outfile, optlist, timeout=10, preopts=None, postopts=None):
+      yield 5.0, ""
+
+    with patch.object(c.ffmpeg, "convert", side_effect=fake_convert):
+      list(
+        c.convert(
+          str(tmp_path / "out.mp4"),
+          {"format": "mp4", "source": [str(src)], "audio": [{"codec": "aac"}], "subtitle": [], "video": {"codec": "h264"}},
+          info=info,
+        )
+      )
+    assert info.format.duration == 0

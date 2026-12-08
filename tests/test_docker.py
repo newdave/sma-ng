@@ -287,8 +287,36 @@ class TestDockerfileRuntime:
   def test_healthcheck_present(self, dockerfile):
     assert any(i == "HEALTHCHECK" for i, _ in dockerfile)
 
-  def test_healthcheck_uses_health_endpoint(self, dockerfile_raw):
-    assert "/health" in dockerfile_raw
+  def test_healthcheck_uses_helper_script(self, dockerfile, dockerfile_raw):
+    # No inline `python3 -c` in the Dockerfile: the probe lives in a shipped helper.
+    health = next(rest for i, rest in dockerfile if i == "HEALTHCHECK")
+    assert "scripts/docker_healthcheck.py" in health
+    assert "python3 -c" not in dockerfile_raw
+    assert "/health" in _read("scripts/docker_healthcheck.py")
+
+  def test_healthcheck_helper_exit_codes(self):
+    import importlib.util
+    from unittest import mock
+
+    spec = importlib.util.spec_from_file_location("docker_healthcheck", os.path.join(PROJECT_ROOT, "scripts", "docker_healthcheck.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ok = mock.MagicMock()
+    ok.__enter__.return_value.status = 200
+    with mock.patch.object(mod.urllib.request, "urlopen", return_value=ok) as urlopen:
+      assert mod.main(["x", "9999"]) == 0
+      assert urlopen.call_args[0][0] == "http://localhost:9999/health"
+    with mock.patch.object(mod.urllib.request, "urlopen", side_effect=OSError("down")):
+      assert mod.main(["x"]) == 1
+
+  def test_inline_python_hook_fails_closed_and_covers_all_shell(self):
+    cfg = _load_yaml(".pre-commit-config.yaml")
+    hook = next(h for repo in cfg["repos"] for h in repo["hooks"] if h["id"] == "no-inline-python-in-shell")
+    assert "rg " not in hook["entry"]
+    assert "grep -nE" in hook["entry"]
+    pattern = re.compile(hook["files"])
+    for path in ("triggers/sonarr/x.sh", "setup/sma-host.sh", "docker/Dockerfile", ".mise/tasks/dev/lint"):
+      assert pattern.search(path), path
 
   def test_entrypoint_uses_tini(self, dockerfile):
     entrypoints = _instructions_of("ENTRYPOINT", dockerfile)
@@ -382,6 +410,75 @@ class TestComposeBaseService:
   def test_env_file_configured(self, compose):
     env_file = compose["services"]["sma-software"]["env_file"]
     assert any("daemon.env" in str(e) for e in env_file)
+
+
+class TestDockerfileLockedDependencies:
+  def test_image_installs_from_hashed_locks(self, dockerfile_raw):
+    assert "COPY setup/requirements.lock setup/requirements-build.lock ./" in dockerfile_raw
+    assert "pip install --require-hashes --no-deps -r requirements-build.lock" in dockerfile_raw
+    assert "pip install --require-hashes --no-warn-script-location -r requirements.lock" in dockerfile_raw
+
+  def test_pip_tooling_not_upgraded_unpinned(self, dockerfile_raw):
+    assert "--upgrade pip" not in dockerfile_raw
+    assert "-r requirements.txt" not in dockerfile_raw
+
+  def test_lock_changes_trigger_image_build_and_cache_key(self, docker_workflow):
+    assert "setup/requirements*.lock" in str(docker_workflow)
+    script = _read("scripts/ci-image-changed.sh")
+    assert "requirements(-build)?\\.lock" in script
+
+  def test_lock_task_exists(self):
+    task = os.path.join(PROJECT_ROOT, ".mise", "tasks", "deps", "lock")
+    assert os.access(task, os.X_OK)
+    text = _read(".mise/tasks/deps/lock")
+    assert "#MISE description=" in text and "--generate-hashes" in text
+
+
+class TestDockerfileAppOwnership:
+  def test_app_not_rechowned(self, dockerfile):
+    # COPY --chown already owns /app; a recursive chown would store the tree twice in the layers.
+    for instr, rest in dockerfile:
+      if instr == "RUN" and "chown -R" in rest:
+        assert "/app" not in rest.split("chown -R", 1)[1]
+
+  def test_pip_install_build_artifacts_removed(self, dockerfile):
+    run = next(rest for i, rest in dockerfile if i == "RUN" and "pip install" in rest and "/app" in rest and "--no-deps" in rest)
+    assert "rm -rf /app/build /app/*.egg-info" in run
+
+  def test_rewritten_entry_scripts_stay_owned_by_ubuntu(self, dockerfile):
+    run = next(rest for i, rest in dockerfile if i == "RUN" and "#!/venv/bin/python3" in rest)
+    assert "chown ubuntu:ubuntu" in run
+
+
+class TestComposeSharedAnchor:
+  def test_every_service_merges_the_shared_block(self, compose):
+    shared = compose["x-sma-common"]
+    raw = _read("docker/docker-compose.yml")
+    assert raw.count("    <<: *sma\n") == len(compose["services"]) == 6
+    for name, service in compose["services"].items():
+      for key in ("image", "restart", "stop_grace_period", "ports", "volumes", "env_file", "networks"):
+        assert service[key] == shared[key], (name, key)
+      assert service["profiles"]
+
+
+class TestComposeAppArmor:
+  def test_no_profile_disables_apparmor(self, compose):
+    # apparmor=unconfined is a nested-LXC workaround; it is opt-in via the override example.
+    for name, service in compose["services"].items():
+      assert "apparmor=unconfined" not in (service.get("security_opt") or []), name
+
+  def test_override_example_documents_opt_in(self):
+    example = _read("docker/docker-compose.override.yml.example")
+    for name in _load_yaml("docker/docker-compose.yml")["services"]:
+      assert f"{name}:" in example
+    assert "apparmor=unconfined" in example
+    assert "LXC" in example
+    assert "services: {}" in example  # copying it unchanged must stay a valid no-op
+
+  def test_deployment_docs_explain_opt_in(self):
+    doc = _read("docs/deployment.md")
+    assert "AppArmor on nested LXC hosts" in doc
+    assert "docker-compose.override.yml" in doc
 
 
 class TestComposeGpuProfiles:
@@ -518,50 +615,67 @@ def dockerignore():
   return _read(".dockerignore")
 
 
+def _allowed_entries(dockerignore):
+  lines = [line.strip() for line in dockerignore.splitlines()]
+  lines = [line for line in lines if line and not line.startswith("#")]
+  return {line[1:].rstrip("/") for line in lines if line.startswith("!")}, lines
+
+
 class TestDockerignore:
-  def test_excludes_git(self, dockerignore):
-    assert ".git" in dockerignore
+  def test_default_deny_allow_list(self, dockerignore):
+    # `*` first, then explicit re-includes: dev dirs, agent dirs and staged secrets stay out of the context.
+    _, lines = _allowed_entries(dockerignore)
+    assert lines[0] == "*"
 
-  def test_excludes_venv(self, dockerignore):
-    assert "venv/" in dockerignore
+  def test_dockerfile_copy_sources_are_allowed(self, dockerfile, dockerignore):
+    allowed, _ = _allowed_entries(dockerignore)
+    sources = []
+    for instr, rest in dockerfile:
+      if instr != "COPY" or "--from=" in rest:
+        continue
+      args = [a for a in rest.split() if not a.startswith("--")]
+      sources.extend(args[:-1])
+    assert sources
+    for src in sources:
+      if src == ".":
+        continue  # the context root itself; the allow-list decides its content
+      assert src.rstrip("/") in allowed or src.split("/")[0] in allowed, src
 
-  def test_excludes_tests(self, dockerignore):
-    assert "tests/" in dockerignore
+  @pytest.mark.parametrize(
+    "path",
+    ["daemon.py", "manual.py", "rename.py", "repair.py", "converter", "resources", "autoprocess", "triggers", "setup", "scripts"]
+    + ["docs", "CHANGELOG.md", "pyproject.toml", "mise.toml", "README.md", "license.md", "sma-webhook.sh", "logo.png"],
+  )
+  def test_runtime_paths_allowed(self, dockerignore, path):
+    allowed, _ = _allowed_entries(dockerignore)
+    assert path in allowed
 
-  def test_excludes_pycache(self, dockerignore):
-    assert "__pycache__" in dockerignore
+  @pytest.mark.parametrize(
+    "path",
+    [".git", ".worktrees", ".plane", ".codegraph", ".deploy-staging", ".gstack", ".omnigent", ".polly", ".agents", ".grok", ".mise"]
+    + [".mcp.json", "cov.json", "config", "tests", "venv", ".claude", ".codex", ".github"],
+  )
+  def test_dev_and_secret_paths_not_allowed(self, dockerignore, path):
+    allowed, _ = _allowed_entries(dockerignore)
+    assert path not in allowed
 
-  def test_excludes_dist_and_build(self, dockerignore):
-    assert "dist/" in dockerignore
-    assert "build/" in dockerignore
+  def test_excludes_pycache_and_bytecode(self, dockerignore):
+    assert "**/__pycache__" in dockerignore
+    assert "**/*.py[cod]" in dockerignore
 
-  def test_excludes_coverage_artefacts(self, dockerignore):
-    assert "coverage.xml" in dockerignore or ".coverage" in dockerignore
-
-  def test_excludes_config_dir(self, dockerignore):
-    # Runtime state injected via volume — must not be baked into the image
-    assert "config/" in dockerignore
-
-  def test_excludes_logs_dir(self, dockerignore):
-    assert "logs/" in dockerignore or "logs" in dockerignore
-
-  def test_excludes_pre_commit(self, dockerignore):
-    assert ".pre-commit-config.yaml" in dockerignore
+  def test_excludes_operator_local_overrides(self, dockerignore):
+    assert "setup/local.yml" in dockerignore
 
   def test_ships_operator_docs_and_changelog(self, dockerignore):
     # The daemon renders docs/*.md and CHANGELOG.md at /docs — excluding
     # them from the image breaks the docs webui in production.
-    lines = [line.strip() for line in dockerignore.splitlines()]
-    assert "docs/" not in lines
-    assert "!CHANGELOG.md" in lines
+    allowed, _ = _allowed_entries(dockerignore)
+    assert {"docs", "CHANGELOG.md"} <= allowed
 
   def test_excludes_planning_docs(self, dockerignore):
     lines = [line.strip() for line in dockerignore.splitlines()]
     assert "docs/prps/" in lines
     assert "docs/tasks/" in lines
-
-  def test_excludes_github_dir(self, dockerignore):
-    assert ".github" in dockerignore
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -19,19 +19,19 @@ daemon:
   stale-seconds: 120
   progress-log-interval: 30
   smoke-test: true
-  recycle-bin-max-age-days: 30
-  recycle-bin-min-free-gb: 50
+  recycle-bin-max-age-days: 0
+  recycle-bin-min-free-gb: 0
   recycle-bin-interval-seconds: 300
   job-dedupe-window-seconds: 21600
   job-retention-days: 0
-  log-ttl-days: 30
-  node-expiry-days: 7
+  log-ttl-days: 0
+  node-expiry-days: 0
   log-archive-dir: ''
   log-archive-after-days: 7
-  log-delete-after-days: 30
+  log-delete-after-days: 0
   storage-janitor-interval-seconds: 900
   storage-janitor-max-age-seconds: 21600
-  storage-clear-on-start: true
+  storage-clear-on-start: false
   concurrency-budget: 6
   default-args: []
   scan-paths: []

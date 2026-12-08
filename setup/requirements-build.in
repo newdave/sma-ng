@@ -1,0 +1,5 @@
+# Build tooling for the image venv (pip install --require-hashes -r setup/requirements-build.lock).
+# Pinned via the lock; refresh with `mise run deps:lock`.
+pip
+setuptools
+wheel
