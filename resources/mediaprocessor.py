@@ -836,7 +836,7 @@ from mutagen.mp4 import MP4
 
 from converter import Converter, FFMpegConvertError
 from converter.avcodecs import QSV_ONLY_HW_FLAGS, QSV_SURFACE_FMT_MAP, BaseCodec, _default_vaapi_render_node, _drop_flag_pairs, parse_filter_segments, video_codec_list
-from converter.ffmpeg import TerminatedBySignal, is_unknown_stream
+from converter.ffmpeg import FFMpeg, TerminatedBySignal, is_unknown_stream
 
 _QSV_SURFACE_FMT_MAP = QSV_SURFACE_FMT_MAP
 _QSV_ONLY_CODEC_FLAGS = QSV_ONLY_HW_FLAGS | {"-global_quality", "-low_power", "-async_depth"}
@@ -4095,6 +4095,10 @@ class MediaProcessor(FileOpsMixin):
     # Look up which codecs and which decoders/encoders are available in this build of ffmpeg
     codecs = codecs or self.converter.ffmpeg.codecs
 
+    # A codec missing from ffprobe's list has no decoders; keep the other hwaccel pre-options
+    source_decoders = (codecs.get(video_codec) or {}).get("decoders", [])
+    decoder_prefix = FFMpeg.DECODER_SYNONYMS.get(video_codec, video_codec)
+
     # Lookup which hardware acceleration platforms are available in this build of ffmpeg
     hwaccels = self.converter.ffmpeg.hwaccels
 
@@ -4153,7 +4157,7 @@ class MediaProcessor(FileOpsMixin):
         # If there's a decoder for this acceleration platform, also use it
         decoder = self.converter.ffmpeg.hwaccel_decoder(video_codec, self.settings.hwoutputfmt.get(hwaccel, hwaccel))
         self.log.debug("Decoder: %s." % decoder)
-        if decoder in codecs[video_codec]["decoders"] and decoder in self.settings.hwaccel_decoders:
+        if decoder in source_decoders and decoder in self.settings.hwaccel_decoders:
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is also supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
@@ -4165,7 +4169,7 @@ class MediaProcessor(FileOpsMixin):
     if "-vcodec" not in opts:
       # No matching decoder found for hwaccel, see if there's still a valid decoder that may not match
       for decoder in self.settings.hwaccel_decoders:
-        if decoder in codecs[video_codec]["decoders"] and decoder in self.settings.hwaccel_decoders and decoder.startswith(video_codec):
+        if decoder in source_decoders and decoder.startswith(decoder_prefix):
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
