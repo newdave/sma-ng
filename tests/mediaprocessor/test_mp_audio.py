@@ -522,6 +522,14 @@ class TestAudioStageHelpers:
     plan = mp._audio_bitrate_limits(self._stream("aac", 256000), _aplan(abitrate=512), ["aac"])
     assert (plan.acodec, plan.abitrate) == ("aac", 256)
 
+  def test_bitrate_limits_unknown_source_bitrate_uses_channel_default(self):
+    mp = _make_mp()
+    mp.settings.abitrate = 0
+    mp.settings.amaxbitrate = 0
+    for bitrate in (None, 0):
+      plan = mp._audio_bitrate_limits(self._stream("flac", bitrate, channels=6), _aplan(acodec="aac", audio_channels=6, abitrate=0), ["aac"])
+      assert plan.abitrate == 6 * mp.default_channel_bitrate
+
   def test_bitrate_limits_max_bitrate_forces_first_codec(self):
     mp = _make_mp()
     mp.settings.abitrate = 128

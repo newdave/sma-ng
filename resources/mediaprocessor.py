@@ -3594,7 +3594,9 @@ class MediaProcessor(FileOpsMixin):
     if self.settings.abitrate == 0:
       self.log.debug("Attempting to set bitrate based on source stream bitrate.")
       try:
-        abitrate = (((a.bitrate / 1000) if a.bitrate else 0) / a.audio_channels) * audio_channels
+        if not a.bitrate:
+          raise ValueError("source stream reports no bitrate")
+        abitrate = ((a.bitrate / 1000) / a.audio_channels) * audio_channels
       except Exception:
         self.log.warning("Unable to determine audio bitrate from source stream %s, defaulting to %d per channel." % (a.index, self.default_channel_bitrate))
         abitrate = audio_channels * self.default_channel_bitrate
