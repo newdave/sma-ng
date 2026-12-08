@@ -1,0 +1,28 @@
+resources/daemon/config.py
+  s_98a439840fd088::t_10946de2e0de73 369,373-382
+  s_98a439840fd088::t_603e853a717272 383
+tests/test_cluster.py
+  s_98a439840fd088::t_62eaf9758831bd 972-1011
+resources/daemon/worker.py
+  s_98a439840fd088::t_e6d446d3636cfa 54,341-342,345-346,585,745,750,777-793,798-799,801-802,1337
+resources/daemon/server.py
+  s_98a439840fd088::t_10946de2e0de73 463-472
+tests/test_worker_start_errors.py
+  s_98a439840fd088::t_7d23b94489c54d 235-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7e18856254b1583b2a1bc4ccbf81a3132cf26146",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
