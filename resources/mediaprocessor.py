@@ -848,6 +848,7 @@ OUTPUT_DURATION_MIN_SLACK = 1.0
 # Conversion maps exactly one video stream (the single options["video"] dict) and isValidSource
 # rejects sources without a video stream, so a good output always has exactly one.
 OUTPUT_EXPECTED_VIDEO_STREAMS = 1
+from resources import child_events
 from resources.analyzer import AnalyzerRecommendations, build_recommendations
 from resources.config_schema import FallbackPolicy
 from resources.extensions import bad_sub_extensions, subtitle_codec_extensions
@@ -1164,7 +1165,9 @@ class MediaProcessor(FileOpsMixin):
           self.removeFile(rs)
         self.log.warning("Output verification failed (%s), keeping source %s, moved the output to %s [output-verify]." % (problem, inputfile, failed))
         # One structured line so the daemon worker records the failure class and reason.
-        self.log.info(json.dumps({"event": "output.verify", "failure_class": OUTPUT_VERIFY_FAILED, "reason": problem}, sort_keys=True))
+        verify_event = {"event": "output.verify", "failure_class": OUTPUT_VERIFY_FAILED, "reason": problem}
+        self.log.info(json.dumps(verify_event, sort_keys=True))
+        child_events.emit(child_events.OUTPUT_VERIFY, verify_event)
         return None
       # Only a verified re-encode may be swapped for a smaller stream copy; the
       # fallback verifies the copy itself before it replaces the re-encode.
@@ -5711,6 +5714,7 @@ class MediaProcessor(FileOpsMixin):
       # re-encode, so the worker must not attribute it to the job.
       payload["copy_fallback"] = True
     self.log.info(json.dumps(payload, sort_keys=True))
+    child_events.emit(child_events.FFMPEG_ATTEMPTS, payload)
 
   def _write_ffmpeg_stderr_sidecar(self, e):
     """Persist the full ffmpeg stderr from a failed convert to a sidecar file.
@@ -6066,7 +6070,11 @@ class MediaProcessor(FileOpsMixin):
     """
     if not sys.stdout.isatty():
       if debug:
-        print(debug.strip(), flush=True)
+        if child_events.enabled():
+          # Daemon child: send the numbers over the event channel instead of the raw stats line.
+          child_events.emit(child_events.PROGRESS, child_events.progress_payload(debug))
+        else:
+          print(debug.strip(), flush=True)
       return
     try:
       divider = 100 / width

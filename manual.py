@@ -25,6 +25,7 @@ import tmdbsimple as tmdb
 
 from converter.avcodecs import attachment_codec_list, audio_codec_list, subtitle_codec_list, video_codec_list
 from converter.ffmpeg import TerminatedBySignal
+from resources import child_events
 from resources.config_loader import ConfigError, ConfigLoader
 from resources.daemon.context import set_job_id
 from resources.extensions import tmdb_api_key
@@ -583,6 +584,7 @@ def emit_job_summary(info=None, dest_info=None, encoder=None):
       payload["duration_seconds"] = duration
     if len(payload) > 1:
       log.info(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+      child_events.emit(child_events.JOB_SUMMARY, payload)
   except Exception:
     # Telemetry must never fail a conversion.
     log.debug("Could not emit the job summary event", exc_info=True)
@@ -856,10 +858,12 @@ def processFile(
     )
     if arr_renamed_path:
       output["output"] = arr_renamed_path
-    # Emit a parseable marker so the daemon worker can use the final
-    # output path (post-rename, post-arr-rename) in its "Job N completed"
-    # log line instead of the original input path.
+    # Report the final output path (post-rename, post-arr-rename) so the
+    # daemon worker names it in its "Job N completed" log line instead of
+    # the original input path. The log line is for humans; the worker reads
+    # the event.
     log.info("SMA_FINAL_OUTPUT: %s", output["output"])
+    child_events.emit(child_events.FINAL_OUTPUT, {"path": output["output"]})
     return True
   else:
     log.error("There was an error processing file %s, no output data received" % inputfile)
@@ -1163,8 +1167,10 @@ def main():
   # worker finds and ingests it by that name after this process exits.
   if args.get("job_id"):
     set_job_id(args["job_id"])
-    # Daemon-launched child: tag each record with its level for the worker.
+    # Daemon-launched child: tag each record with its level for the worker
+    # and report job facts over the structured event channel.
     enable_level_token()
+    child_events.enable()
 
   # Setup the silent mode
   silent = args["auto"]
