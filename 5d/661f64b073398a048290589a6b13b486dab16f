@@ -1,0 +1,25 @@
+docs/docker-quickstart.md
+  s_98a439840fd088::t_266c94ff25a30b 370-373,376
+  s_98a439840fd088::t_eedbdd87ea527e 374-375
+tests/test_entrypoint.py
+  s_98a439840fd088::t_2feb2dee8ce756 268-314
+docker/docker-entrypoint.sh
+  s_98a439840fd088::t_bc807a67f70574 148
+  s_98a439840fd088::t_9dfc4bb5a0e4e4 27-34,41,118-119,132-135,149-162,165-166,169-172,183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5d661f64b073398a048290589a6b13b486dab16f",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
