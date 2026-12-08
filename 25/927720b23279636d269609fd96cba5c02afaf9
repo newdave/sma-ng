@@ -1,0 +1,29 @@
+resources/daemon/handler.py
+  s_98a439840fd088::t_4d1a8552ea4680 486-487,491-492
+tests/test_handler.py
+  s_98a439840fd088::t_4d1a8552ea4680 2055-2062,2065-2071
+tests/test_sqlite_db.py
+  s_98a439840fd088::t_4d1a8552ea4680 1-2,720-750
+docs/daemon.md
+  s_98a439840fd088::t_4d1a8552ea4680 196-197
+docs/openapi.yaml
+  s_98a439840fd088::t_4d1a8552ea4680 2060-2065,2094-2099
+resources/daemon/db.py
+  s_98a439840fd088::t_4d1a8552ea4680 598-609,1418-1419,1421-1426,1448-1449,1451-1453
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "25927720b23279636d269609fd96cba5c02afaf9",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
