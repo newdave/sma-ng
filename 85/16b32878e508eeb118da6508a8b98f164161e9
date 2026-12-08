@@ -1,0 +1,31 @@
+tests/test_log_archiver.py
+  s_98a439840fd088::t_1d9f2c00443d24 22-61,64,84,86-88,92,94-126,128-143,174-180,191,194,201,216-217,220-221
+resources/daemon/log_archiver.py
+  s_98a439840fd088::t_15d48375c0045d 4,6,36-37,39-40,47,49-53,56-61,64-66,68
+resources/daemon/db.py
+  s_98a439840fd088::t_0d40501fb32cf9 1320,2938-2947,2956,2960-2966
+docs/daemon.md
+  s_98a439840fd088::t_325fee719150f3 1399,1417-1419,1421,1424-1427,1431-1436,1438-1439,1466
+tests/test_daemon.py
+  s_98a439840fd088::t_0c957b61ea13f4 3615-3635,3638-3639,3641,3643-3646
+tests/test_sqlite_db_extra.py
+  s_98a439840fd088::t_0c957b61ea13f4 318
+tests/test_cluster.py
+  s_98a439840fd088::t_0c957b61ea13f4 750,759,820-823,843,845,848,857,859
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8516b32878e508eeb118da6508a8b98f164161e9",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
