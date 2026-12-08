@@ -19,6 +19,7 @@ _COMMIT = get_commit()
 
 from resources.daemon import metrics_prom, storage
 from resources.daemon.constants import resolve_node_id
+from resources.daemon.handler import AuthSettings
 from resources.daemon.threads import (
   ConfigWatcherThread,
   HeartbeatThread,
@@ -39,6 +40,15 @@ SHUTDOWN_MAX_DRAIN_SECONDS = 24 * 3600
 SHUTDOWN_KILL_WAIT_SECONDS = 30
 # How often serve_forever's service_actions() checks worker-thread liveness.
 WORKER_LIVENESS_CHECK_SECONDS = 30
+# Most HTTP connections handled at once; each holds one thread. Further
+# connections get an immediate 503 instead of a thread, so a flood of idle or
+# stalled clients cannot exhaust threads and memory.
+MAX_CONCURRENT_CONNECTIONS = 64
+# Minimum gap between "connection limit reached" warnings.
+CONNECTION_LIMIT_LOG_SECONDS = 60
+_BUSY_RESPONSE = (
+  b'HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 47\r\n\r\n{"error": "Too many connections, retry later"}\n'
+)
 
 
 def _is_public_ip_address(value):
@@ -115,6 +125,9 @@ class DaemonServer(ThreadingHTTPServer):
     progress_log_interval=60,
   ):
     super().__init__(server_address, handler_class)
+    self.max_connections = MAX_CONCURRENT_CONNECTIONS
+    self._connection_slots = threading.BoundedSemaphore(self.max_connections)
+    self._last_connection_limit_log = 0.0
     self.job_db = job_db
     self.path_config_manager = path_config_manager
     self.config_log_manager = config_log_manager
@@ -124,6 +137,8 @@ class DaemonServer(ThreadingHTTPServer):
     self.api_key = api_key
     self.basic_auth = basic_auth  # (username, password) tuple or None
     self.trusted_networks = list(getattr(path_config_manager, "trusted_networks", None) or [])
+    self.allowed_hosts = list(getattr(path_config_manager, "allowed_hosts", None) or [])
+    self.auth = AuthSettings(self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts)
     self.stale_seconds = stale_seconds
     self.node_id = resolve_node_id()
     self.detected_hwaccel: str = ""
@@ -401,6 +416,52 @@ class DaemonServer(ThreadingHTTPServer):
     with self._fallback_counters_lock:
       return [{"from": from_tier, "to": to_tier, "reason": reason, "count": count} for (from_tier, to_tier, reason), count in sorted(self.fallback_counters.items())]
 
+  def process_request(self, request, client_address):
+    """Start a handler thread only while a connection slot is free; refuse the rest with 503.
+
+    Runs on the serve_forever thread, so it never blocks waiting for a slot.
+    """
+    if not self._connection_slots.acquire(blocking=False):
+      self._refuse_busy(request)
+      return
+    try:
+      super().process_request(request, client_address)
+    except BaseException:
+      self._connection_slots.release()
+      raise
+
+  def process_request_thread(self, request, client_address):
+    try:
+      super().process_request_thread(request, client_address)
+    finally:
+      self._connection_slots.release()
+
+  def handle_error(self, request, client_address):
+    """Log a request that raised as one line: client address and exception class, never request content.
+
+    Replaces socketserver's default, which prints a multi-line traceback to stderr outside logging.
+    """
+    exc_type = sys.exc_info()[0]
+    name = exc_type.__name__ if exc_type is not None else "unknown error"
+    host = client_address[0] if isinstance(client_address, (tuple, list)) and client_address else "unknown"
+    if exc_type is not None and issubclass(exc_type, (ConnectionError, TimeoutError)):
+      self.logger.debug("HTTP connection from %s ended early: %s" % (host, name))
+      return
+    self.logger.error("HTTP request from %s failed: %s" % (host, name))
+
+  def _refuse_busy(self, request):
+    """Answer an over-limit connection with a best-effort 503 and close it at once."""
+    now = time.monotonic()
+    if now - self._last_connection_limit_log >= CONNECTION_LIMIT_LOG_SECONDS:
+      self._last_connection_limit_log = now
+      self.logger.warning("HTTP connection limit (%d) reached; refusing new connections with 503" % self.max_connections)
+    try:
+      request.setblocking(False)
+      request.send(_BUSY_RESPONSE)
+    except OSError:
+      pass
+    self.shutdown_request(request)
+
   def notify_workers(self):
     """Wake all worker threads by setting each worker's individual event."""
     self.worker_pool.notify()
@@ -480,15 +541,17 @@ class DaemonServer(ThreadingHTTPServer):
       return False
 
     # Re-apply runtime settings from CLI/config only. The auth settings are
-    # swapped together so a request never pairs an old key with new
-    # trusted networks (or the reverse).
-    self.__dict__.update(
-      {
-        "api_key": self._cli_api_key or self.path_config_manager.api_key,
-        "basic_auth": self._cli_basic_auth or self.path_config_manager.basic_auth,
-        "trusted_networks": list(self.path_config_manager.trusted_networks or []),
-      }
+    # swapped together as one AuthSettings snapshot, which each request reads
+    # once, so a request never pairs an old key with new trusted networks (or
+    # the reverse). The individual attributes mirror it for other readers.
+    auth = AuthSettings(
+      self._cli_api_key or self.path_config_manager.api_key,
+      self._cli_basic_auth or self.path_config_manager.basic_auth,
+      list(self.path_config_manager.trusted_networks or []),
+      list(getattr(self.path_config_manager, "allowed_hosts", None) or []),
     )
+    self.auth = auth
+    self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts = auth
     new_ffmpeg_dir = self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir
     for worker in self.worker_pool._workers:
       worker.ffmpeg_dir = new_ffmpeg_dir
@@ -630,7 +693,7 @@ class DaemonServer(ThreadingHTTPServer):
       try:
         self.job_db.mark_node_offline(self.node_id)
       except Exception as e:
-        self.logger.warning("Could not mark this node offline during %s: %s" % (action, e))
+        self.logger.warning("Could not mark this node offline during %s: %s" % (action, type(e).__name__))
 
     self.heartbeat_thread.join(timeout=5)
     self.scanner_thread.join(timeout=5)

@@ -7,6 +7,8 @@ from resources.daemon.job_kinds import forbidden_arg
 _ARR_TVDB_RE = _re.compile(r"\{tvdb-(\d+)\}", _re.IGNORECASE)
 _ARR_TMDB_RE = _re.compile(r"\{tmdb-(\d+)\}", _re.IGNORECASE)
 _ARR_PROFILE_TAG_PREFIX = "sma-profile-"
+# Webhook max_retries is clamped to 0..MAX_WEBHOOK_RETRIES so a failing job cannot retry forever.
+MAX_WEBHOOK_RETRIES = 10
 
 
 def _extract_arr_tags(tags):
@@ -17,7 +19,9 @@ def _extract_arr_tags(tags):
   """
   tag_ids = []
   tag_labels = []
-  for tag in tags or []:
+  if not isinstance(tags, list):
+    return tag_ids, tag_labels
+  for tag in tags:
     if isinstance(tag, int):
       tag_ids.append(tag)
       continue
@@ -53,6 +57,28 @@ def _extract_profile_from_tag_labels(tag_labels):
   return None
 
 
+def _dict(value):
+  """Return *value* when it is a dict, else an empty dict (malformed nested payload objects)."""
+  return value if isinstance(value, dict) else {}
+
+
+def _parse_max_retries(value):
+  """Return *value* as an int clamped to 0..MAX_WEBHOOK_RETRIES, or None when it is not an integer.
+
+  Accepts a JSON integer or a string of digits (optionally signed); rejects bools, floats, lists and other text.
+  """
+  if isinstance(value, bool):
+    return None
+  if isinstance(value, str):
+    text = value.strip()
+    if not _re.fullmatch(r"[+-]?[0-9]+", text):
+      return None
+    value = int(text)
+  if not isinstance(value, int):
+    return None
+  return min(max(value, 0), MAX_WEBHOOK_RETRIES)
+
+
 def parse_generic_webhook_body(body_text, content_type, send_json_response):
   """Parse generic webhook input into (path, extra_args, config_override, max_retries)."""
   if not body_text:
@@ -73,7 +99,10 @@ def parse_generic_webhook_body(body_text, content_type, send_json_response):
         if extra_args is None:
           extra_args = []
         config_override = data.get("config")
-        max_retries = int(data.get("max_retries", 0))
+        max_retries = _parse_max_retries(data.get("max_retries", 0))
+        if max_retries is None:
+          send_json_response(400, {"error": "max_retries must be an integer"})
+          return None, [], None, 0
         if isinstance(extra_args, str):
           extra_args = shlex.split(extra_args)
         if not isinstance(extra_args, list) or not all(isinstance(a, str) for a in extra_args):
@@ -121,6 +150,9 @@ def parse_sonarr_body(body_text, send_json_response, forward_event=None):
   except (json.JSONDecodeError, ValueError):
     send_json_response(400, {"error": "Invalid JSON"})
     return None, [], None, []
+  if not isinstance(data, dict):
+    send_json_response(400, {"error": "Body must be a JSON object"})
+    return None, [], None, []
 
   event_type = data.get("eventType", "")
   if event_type == "Test":
@@ -133,14 +165,15 @@ def parse_sonarr_body(body_text, send_json_response, forward_event=None):
       send_json_response(400, {"error": "Unsupported eventType '%s'; only 'Download' is handled" % event_type})
     return None, [], None, []
 
-  episode_file = data.get("episodeFile") or {}
-  path = episode_file.get("path", "").strip()
+  path = _dict(data.get("episodeFile")).get("path")
+  path = path.strip() if isinstance(path, str) else ""
   if not path:
     send_json_response(400, {"error": "episodeFile.path is missing or empty"})
     return None, [], None, []
 
-  series = data.get("series") or {}
-  episodes = data.get("episodes") or []
+  series = _dict(data.get("series"))
+  episodes = data.get("episodes")
+  episodes = [e for e in episodes if isinstance(e, dict)] if isinstance(episodes, list) else []
   tag_ids, tag_labels = _extract_arr_tags(series.get("tags") or [])
   profile_override = _extract_profile_from_tag_labels(tag_labels)
   args = ["--tv"]
@@ -184,6 +217,9 @@ def parse_radarr_body(body_text, send_json_response, forward_event=None):
   except (json.JSONDecodeError, ValueError):
     send_json_response(400, {"error": "Invalid JSON"})
     return None, [], None, []
+  if not isinstance(data, dict):
+    send_json_response(400, {"error": "Body must be a JSON object"})
+    return None, [], None, []
 
   event_type = data.get("eventType", "")
   if event_type == "Test":
@@ -196,13 +232,13 @@ def parse_radarr_body(body_text, send_json_response, forward_event=None):
       send_json_response(400, {"error": "Unsupported eventType '%s'; only 'Download' is handled" % event_type})
     return None, [], None, []
 
-  movie_file = data.get("movieFile") or {}
-  path = movie_file.get("path", "").strip()
+  path = _dict(data.get("movieFile")).get("path")
+  path = path.strip() if isinstance(path, str) else ""
   if not path:
     send_json_response(400, {"error": "movieFile.path is missing or empty"})
     return None, [], None, []
 
-  movie = data.get("movie") or {}
+  movie = _dict(data.get("movie"))
   tag_ids, tag_labels = _extract_arr_tags(movie.get("tags") or [])
   profile_override = _extract_profile_from_tag_labels(tag_labels)
   args = ["--movie"]

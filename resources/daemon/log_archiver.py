@@ -48,7 +48,7 @@ class LogArchiver:
       if self._write_archive(node_id, date, recs):
         archived_ids.extend(r["id"] for r in recs)
       else:
-        self._log.warning("LogArchiver: write failed for %s/%s, keeping its rows in the DB" % (node_id, date))
+        self._log.warning("LogArchiver: archive write failed for %s, keeping its rows in the DB" % date)
     return archived_ids
 
   def _write_archive(self, node_id, date, records):

@@ -79,6 +79,14 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
   return default
 
 
+def _log_host_allow_list(log, allowed_hosts, keyless_possible):
+  """Log the Host allow-list size, or warn once that keyless access is open to DNS rebinding."""
+  if allowed_hosts:
+    log.info("Host allow-list: %d name(s)" % len(allowed_hosts))
+  elif keyless_possible:
+    log.warning("Keyless access is open to DNS rebinding: set daemon.allowed-hosts to the host names clients use (see docs/daemon.md)")
+
+
 def _create_job_database(db_url, logger, workers=4):
   """Create the configured job database backend.
 
@@ -260,6 +268,7 @@ def main():
     log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
   else:
     log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
+  _log_host_allow_list(log, list(getattr(path_config_manager, "allowed_hosts", None) or []), bool(trusted) or not (api_key or basic_auth))
 
   # Show config mappings
   log.debug("Config to log file mappings:")

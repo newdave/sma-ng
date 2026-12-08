@@ -127,7 +127,9 @@ page opens a single in-page dialog asking for the key.
 - **Cancel.** Cancel (or Escape) stops asking and shows an "API key required: enter key" button in the corner, which
   reopens the dialog.
 - **No key configured.** When the daemon has no API key, or the browser is inside `daemon.trusted-networks`,
-  the pages work without a dialog.
+  the pages work without a dialog. Their actions still have to be same-origin, and, when `daemon.allowed-hosts` is
+  set, reach the daemon by a listed name; see
+  [Cross-site and DNS-rebinding protection](#cross-site-and-dns-rebinding-protection).
 
 To forget a stored key, clear the site data for the daemon's address in your browser.
 
@@ -202,7 +204,7 @@ returns more detail when credentials are supplied.
 | `POST` | `/admin/config` | Yes | Store the shared cluster base config (PostgreSQL only) |
 | `POST` | `/admin/delete-failed` | Yes | Delete every failed job |
 | `POST` | `/admin/delete-offline-nodes` | Yes | Delete every node that is not online |
-| `POST` | `/admin/delete-all-jobs` | Yes | Delete every job |
+| `POST` | `/admin/delete-all-jobs` | Yes | Cancel running jobs, then delete every job |
 | `POST` | `/library/audit` | Yes | Trigger an audit. Body: `{"paths": [...]}` (optional; default `daemon.audit.paths`) |
 | `POST` | `/library/findings/<id>/ack` | Yes | Acknowledge a finding |
 | `POST` | `/library/findings/<id>/dismiss` | Yes | Dismiss a finding |
@@ -282,8 +284,8 @@ root, including one that reaches outside through `..` or a symlink, is refused w
 `Path is outside configured media roots` and queues nothing. A daemon with no roots configured accepts any path.
 Symlinks inside a root that point outside it are therefore refused; submit the real path or add its root.
 
-The JSON body may name the path as `path`, `file` or `input`, and may add `max_retries` (an integer). A directory path
-queues one job per media file. An optional `X-SMA-Request-Source` header labels the request in the Prometheus job
+The JSON body may name the path as `path`, `file` or `input`, and may add `max_retries` (an integer
+from 0 to 10; a smaller value counts as 0 and a larger one as 10). A directory path queues one job per media file. An optional `X-SMA-Request-Source` header labels the request in the Prometheus job
 counters; an unrecognised value is recorded as `webhook` (`cli` for `POST /jobs`).
 
 **Responses.** The generic webhook, `/convert` and `POST /jobs` (for `convert`) answer with these status codes:
@@ -322,7 +324,7 @@ curl -X POST http://localhost:8585/jobs \
 | `path` | required | File or directory, as the daemon sees it |
 | `kind` | `convert` | `convert`, `preview`, `repair`, `audit` or `rename` |
 | `args` | `[]` | Extra tool arguments (list, or one string split like a shell) |
-| `profile` | routing | Profile for `convert` and `preview`; otherwise chosen by path routing |
+| `profile` | routing | Profile for `convert` and `preview`; otherwise chosen by path routing. Must be defined under `profiles:`, else `400` with the known `profiles` list |
 | `priority` | `0` (`preview`: `100`) | Queue priority |
 
 | Kind | Runs | Directory | Success |
@@ -436,9 +438,7 @@ daemon:
 Trust comes with three caveats:
 
 - A browser on a trusted network could be driven by a hostile page. Requests that are allowed only because of the
-  network therefore must be same-origin: a `POST`, `PUT`, `PATCH` or `DELETE` whose `Origin` header names another
-  host gets `403 Cross-origin request rejected`. Requests that carry the key are not subject to this check, and
-  non-browser clients send no `Origin`.
+  network therefore must be same-origin; see [Cross-site and DNS-rebinding protection](#cross-site-and-dns-rebinding-protection).
 - Inside Docker with `ports:` publishing (the bundled compose file), connections that pass through docker-proxy,
   such as host-loopback and IPv6 clients when the daemon binds IPv4, arrive with the bridge gateway (for example
   `172.17.0.1`) as the peer address. Trusting that address or `172.16.0.0/12` trusts every such client, and
@@ -455,7 +455,69 @@ them returns `403`. Parent directories of a root can be listed to navigate down,
 root.
 
 Request limits: bodies larger than 1 MiB are rejected with `413`; non-integer or negative `limit`, `offset`, `days`,
-`lines`, or `Content-Length` values return `400` with a JSON error.
+`lines`, or `Content-Length` values return `400` with a JSON error. So does a body that is not valid UTF-8, or that
+is not a JSON object where an endpoint expects one (for example a list or a bare number). An unexpected server error
+is logged as one line, `HTTP request from <address> failed: <exception class>`, without the request content.
+
+Connection limits: a client that sends nothing for 30 seconds (idle, a stalled header or a stalled body) is
+disconnected without a response, and a single response write that takes longer than 30 seconds is abandoned. A slow
+client that keeps sending, such as a 1 MiB upload over a poor link, is not cut off. The daemon serves at most 64 connections at once; a connection beyond that gets an immediate
+`503 Service Unavailable` with `Retry-After: 1` and is closed, and the log shows `HTTP connection limit (64) reached`
+at most once a minute. Clients that poll (`sma`, the dashboard, log tails) open a new connection per request, so
+they retry on the next poll.
+
+### Cross-site and DNS-rebinding protection
+
+A request that needs no key, because no API key or Basic credentials are configured or because the client is in
+`daemon.trusted-networks`, passes two extra checks. Requests that carry a valid key or Basic credentials skip both.
+
+- **Cross-site requests.** A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sent on behalf of another site gets
+  `403 Cross-origin request rejected`. The daemon treats a request as cross-site when the browser's `Sec-Fetch-Site`
+  header says `cross-site`, or, without that header, when the `Origin` header names a host other than `Host` or
+  `X-Forwarded-Host` (or is `null`). `Sec-Fetch-Site: same-origin` is accepted even when a reverse proxy rewrites
+  `Host`. `curl`, `sma`, Sonarr, Radarr and the trigger scripts send no `Origin`, so they are not affected. `GET`
+  requests are not checked. This check alone does not stop DNS rebinding: a rebound page is same-origin to the
+  browser.
+- **Unknown host names.** A hostile page can point its own DNS name at your daemon (DNS rebinding) and then read and
+  write through the browser as if it were same-origin. To block that, list the names you reach the daemon by in
+  `daemon.allowed-hosts`. A keyless request whose `Host` header names anything else gets `403 Host not allowed`, and
+  keyless `/health` and `/status` calls get the minimal view. IP addresses, `localhost` and requests without a `Host`
+  header always pass. Names are matched exactly (no wildcards), without the port and case-insensitively;
+  internationalised names are stored in their ASCII (`xn--`) form.
+
+The Host check applies to every keyless request, browser or not, because a rebinding `GET` looks exactly like `curl`.
+So list every name your clients use, not only the one you type into the browser: the Docker service or container name
+(`sma-ng`) that Sonarr, Radarr, the trigger scripts and the `sma` command call, any DNS names, and the name a reverse
+proxy forwards. A client that reaches the daemon by an unlisted name without the key gets `403 Host not allowed`.
+
+```yaml
+daemon:
+  trusted-networks:
+    - 10.30.0.0/16
+  allowed-hosts:
+    - sma.example.lan
+    - sma-ng
+```
+
+The default `allowed-hosts: []` checks no `Host`. Without it, a keyless daemon is open to DNS rebinding from any page
+a browser on the network visits; set `allowed-hosts`, or require an API key and leave `trusted-networks` empty. At
+start the daemon logs `Host allow-list: N name(s)`, or, when keyless access is possible and the list is empty, the
+warning `Keyless access is open to DNS rebinding: set daemon.allowed-hosts ...`.
+
+**Behind a reverse proxy.** A plain-HTTP proxy that rewrites `Host` (nginx's default `proxy_pass` behaviour) gives
+the daemon its upstream address as `Host`, and browsers send no `Sec-Fetch-Site` on plain HTTP, so dashboard actions
+look cross-site unless the proxy passes the public name. Either keep the original `Host` or add `X-Forwarded-Host`
+(browsers cannot set that header on a cross-site request, and the daemon answers no CORS preflight):
+
+```nginx
+location / {
+  proxy_pass http://sma-ng:8585;
+  proxy_set_header Host $http_host;              # or keep Host and add:
+  proxy_set_header X-Forwarded-Host $http_host;
+}
+```
+
+With `proxy_set_header Host`, add the public name to `allowed-hosts` when the list is set.
 
 ---
 
@@ -548,6 +610,7 @@ shown here.
 | `username` / `password` | Optional HTTP Basic credentials, accepted on the same routes as the API key (default: empty). |
 | `db-url` | SQLite (`sqlite:////data/sma-ng.db`) or PostgreSQL URL for job persistence. Required; the daemon refuses to start without it. It is read only from `sma-ng.yml`. |
 | `trusted-networks` | Client networks (CIDR or address) exempt from the API key, by TCP peer address (default: `[]`). See [Authentication](#authentication) |
+| `allowed-hosts` | Host names allowed in the `Host` header of keyless requests; IP addresses and `localhost` always pass (default: `[]`, no check). See [Authentication](#authentication) |
 | `ffmpeg-dir` | Directory containing `ffmpeg`/`ffprobe` binaries, prepended to PATH for each conversion |
 | `node-id` | Stable identity in cluster mode (auto-generated UUID on first start; override for human-readable identity) |
 | `media-extensions` | File extensions treated as media for directory submission, scanning and `/browse` (default: `.mkv`, `.m4v`, `.avi`, `.mov`, `.wmv`, `.ts`, `.flv`, `.webm`) |

@@ -36,6 +36,44 @@ class TestTrustedNetworks:
     assert cfg.daemon.trusted_networks == ["10.30.0.0/16"]
 
 
+class TestAllowedHosts:
+  def test_names_are_lowercased_and_trailing_dot_dropped(self):
+    cfg = SmaConfig.model_validate({"daemon": {"allowed-hosts": ["SMA.Example.lan.", "sma-ng"]}})
+    assert cfg.daemon.allowed_hosts == ["sma.example.lan", "sma-ng"]
+
+  def test_default_is_empty(self):
+    assert SmaConfig.model_validate({}).daemon.allowed_hosts == []
+
+  def test_scalar_string_becomes_single_entry(self):
+    assert SmaConfig.model_validate({"daemon": {"allowed-hosts": "sma.lan"}}).daemon.allowed_hosts == ["sma.lan"]
+
+  @pytest.mark.parametrize("bad", ["http://sma.lan", "sma.lan:8585", "", "sma lan", ["nested"]])
+  def test_rejects_entries_that_are_not_bare_host_names(self, bad):
+    with pytest.raises(ValidationError, match="allowed-hosts"):
+      SmaConfig.model_validate({"daemon": {"allowed-hosts": [bad]}})
+
+  def test_rejects_wildcards(self):
+    with pytest.raises(ValidationError, match="wildcards are not supported"):
+      SmaConfig.model_validate({"daemon": {"allowed-hosts": ["*.example.lan"]}})
+
+  @pytest.mark.parametrize("ip", ["10.30.10.40", "::1"])
+  def test_rejects_ip_literals(self, ip):
+    with pytest.raises(ValidationError, match="IP addresses always pass"):
+      SmaConfig.model_validate({"daemon": {"allowed-hosts": [ip]}})
+
+  def test_idna_names_are_normalised_to_punycode(self):
+    cfg = SmaConfig.model_validate({"daemon": {"allowed-hosts": ["Bücher.example"]}})
+    assert cfg.daemon.allowed_hosts == ["xn--bcher-kva.example"]
+
+  def test_rejects_invalid_idna_name(self):
+    with pytest.raises(ValidationError, match="allowed-hosts"):
+      SmaConfig.model_validate({"daemon": {"allowed-hosts": ["a" * 70 + ".lan"]}})
+
+  def test_rejects_non_list(self):
+    with pytest.raises(ValidationError, match="allowed-hosts"):
+      SmaConfig.model_validate({"daemon": {"allowed-hosts": {"a": 1}}})
+
+
 class TestSecretRedaction:
   def test_daemon_secrets_redacted(self):
     data = {

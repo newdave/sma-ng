@@ -117,7 +117,12 @@ def resolve_media_path(path_config_manager, path):
     return None
   real = os.path.realpath(path)
   for root in configured_roots(path_config_manager):
-    if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
+    if real == root:
+      return root  # the configured root itself, not the request value
+    # Normalise first, then require the allow-listed root prefix (with a trailing
+    # separator, so /media2 never matches /media) before the path is returned.
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    if real.startswith(prefix):
       return real
   return None
 
