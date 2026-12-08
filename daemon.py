@@ -79,23 +79,11 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
   return default
 
 
-def _log_auth_summary(log, path_config_manager, mode):
-  """Log the authentication mode and the Host allow-list (or that keyless access is open to DNS rebinding).
-
-  *mode* is ``"api-key"``, ``"basic"`` or None; the credentials themselves are never passed in.
-  """
-  trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
-  exempt = "; %d trusted network(s) exempt: %s" % (len(trusted), ", ".join(str(n) for n in trusted)) if trusted else ""
-  if mode == "api-key":
-    log.info("Authentication: ENABLED (API key required%s)" % exempt)
-  elif mode == "basic":
-    log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
-  else:
-    log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
-  allowed_hosts = list(getattr(path_config_manager, "allowed_hosts", None) or [])
+def _log_host_allow_list(log, allowed_hosts, keyless_possible):
+  """Log the Host allow-list size, or warn once that keyless access is open to DNS rebinding."""
   if allowed_hosts:
     log.info("Host allow-list: %d name(s)" % len(allowed_hosts))
-  elif trusted or mode is None:
+  elif keyless_possible:
     log.warning("Keyless access is open to DNS rebinding: set daemon.allowed-hosts to the host names clients use (see docs/daemon.md)")
 
 
@@ -272,7 +260,15 @@ def main():
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
     log.debug("Job timeout: disabled")
-  _log_auth_summary(log, path_config_manager, "api-key" if api_key else "basic" if basic_auth else None)
+  trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
+  exempt = "; %d trusted network(s) exempt: %s" % (len(trusted), ", ".join(str(n) for n in trusted)) if trusted else ""
+  if api_key:
+    log.info("Authentication: ENABLED (API key required%s)" % exempt)
+  elif basic_auth:
+    log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
+  else:
+    log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
+  _log_host_allow_list(log, list(getattr(path_config_manager, "allowed_hosts", None) or []), bool(trusted) or not (api_key or basic_auth))
 
   # Show config mappings
   log.debug("Config to log file mappings:")

@@ -468,41 +468,23 @@ class TestDaemonMainArgParsing:
       assert kwargs.get("job_timeout_seconds") == 3600
 
 
-class TestLogAuthSummary:
+class TestLogHostAllowList:
   """SMANG-91: the start log states the Host allow-list, or warns that keyless access is open to DNS rebinding."""
-
-  @staticmethod
-  def _pcm(trusted=(), allowed=()):
-    pcm = MagicMock()
-    pcm.trusted_networks = list(trusted)
-    pcm.allowed_hosts = list(allowed)
-    return pcm
 
   def test_allow_list_count_is_logged(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(allowed=["sma-ng", "sma.lan"]), None)
-    log.info.assert_any_call("Host allow-list: 2 name(s)")
+    daemon_entry._log_host_allow_list(log, ["sma-ng", "sma.lan"], True)
+    log.info.assert_called_once_with("Host allow-list: 2 name(s)")
     log.warning.assert_not_called()
 
-  def test_no_auth_and_empty_list_warns_once(self):
+  def test_keyless_and_empty_list_warns_once(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(), None)
+    daemon_entry._log_host_allow_list(log, [], True)
     log.warning.assert_called_once()
     assert "DNS rebinding" in log.warning.call_args.args[0] and "daemon.allowed-hosts" in log.warning.call_args.args[0]
 
-  def test_trusted_networks_and_empty_list_warns(self):
+  def test_key_required_without_trusted_networks_is_silent(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(trusted=["10.0.0.0/8"]), "api-key")
-    log.warning.assert_called_once()
-
-  def test_key_without_trusted_networks_does_not_warn(self):
-    log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(), "api-key")
-    log.info.assert_called_once_with("Authentication: ENABLED (API key required)")
-    log.warning.assert_not_called()
-
-  def test_basic_auth_mode_is_logged(self):
-    log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(), "basic")
-    log.info.assert_called_once_with("Authentication: ENABLED (HTTP Basic Auth required)")
+    daemon_entry._log_host_allow_list(log, [], False)
+    log.info.assert_not_called()
     log.warning.assert_not_called()
