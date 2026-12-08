@@ -1,3 +1,5 @@
+import sqlite3
+
 from resources.daemon.constants import STATUS_COMPLETED, STATUS_FAILED, STATUS_PENDING, STATUS_RUNNING, set_node_id_cache
 from resources.daemon.db import _METRICS_EXPANSION_COLUMNS, SQLiteJobDatabase
 
@@ -714,4 +716,35 @@ class TestSQLiteStartupRequeue:
     assert db._requeue_running_jobs_for_node("node-a") == 1
     assert db.get_job(a)["status"] == STATUS_PENDING
     assert db.get_job(b)["status"] == STATUS_RUNNING
+    db.close()
+
+
+class TestSQLiteLargeInLists:
+  """Large path/id lists are chunked under SQLite's bound-variable limit."""
+
+  def _limited_db(self, tmp_path):
+    db = _db(tmp_path)
+    # Older SQLite builds cap bound variables at 999; force that here so the
+    # test does not depend on the local build's (often much higher) limit.
+    db._conn_obj.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    return db
+
+  def test_filter_unscanned_with_5000_paths(self, tmp_path):
+    db = self._limited_db(tmp_path)
+    paths = ["/m/file-%05d.mkv" % i for i in range(5000)]
+    scanned = paths[::3]  # spread across every chunk boundary
+    db.record_scanned(scanned)
+    result = db.filter_unscanned(paths)
+    assert result == [p for p in paths if p not in set(scanned)]
+    db.close()
+
+  def test_delete_jobs_with_many_ids(self, tmp_path):
+    db = self._limited_db(tmp_path)
+    ids = [db.add_job("/m/job-%05d.mkv" % i, "/c.yml") for i in range(1200)]
+    keep = ids[-1]
+    missing = [10_000_000 + i for i in range(1000)]
+    deleted = db.delete_jobs(ids[:-1] + missing)
+    assert sorted(deleted) == sorted(ids[:-1])
+    assert db.get_job(keep) is not None
+    assert db.get_job(ids[0]) is None
     db.close()

@@ -2057,6 +2057,12 @@ paths:
                     type: integer
                   already_scanned:
                     type: integer
+        "400":
+          description: Body is not a JSON object, or paths is not a list of strings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /scan/record:
     post:
@@ -2085,6 +2091,12 @@ paths:
                 properties:
                   recorded:
                     type: integer
+        "400":
+          description: Body is not a JSON object, or paths is not a list of strings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /browse:
     get:

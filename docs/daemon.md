@@ -193,8 +193,8 @@ returns more detail when credentials are supplied.
 | `POST` | `/reload` | Yes | Reload `sma-ng.yml` without restarting |
 | `POST` | `/restart` | Yes | Graceful restart. Query: `?node=<id>` targets one node (PostgreSQL) |
 | `POST` | `/shutdown` | Yes | Graceful shutdown. Query: `?node=<id>` targets one node (PostgreSQL) |
-| `POST` | `/scan/filter` | Yes | Filter unscanned paths for large lists. Body: `{"paths": [...]}` |
-| `POST` | `/scan/record` | Yes | Mark paths as scanned. Body: `{"paths": [...]}` |
+| `POST` | `/scan/filter` | Yes | Filter unscanned paths for large lists. Body: `{"paths": [...]}` (strings; anything else is 400) |
+| `POST` | `/scan/record` | Yes | Mark paths as scanned. Body: `{"paths": [...]}` (strings; anything else is 400) |
 | `POST` | `/admin/nodes/<node_id>/<action>` | Yes | Node action: `approve`, `reject`, `drain`, `pause`, `resume`, `restart`, `shutdown`, `delete`, `push-config` |
 | `POST` | `/admin/config` | Yes | Store the shared cluster base config (PostgreSQL only) |
 | `POST` | `/admin/delete-failed` | Yes | Delete every failed job |

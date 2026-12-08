@@ -595,6 +595,18 @@ _STATS_TOTAL_SQL = """
 """
 
 
+# Rows per SQLite ``IN (?, ...)`` query: well under the oldest bound-variable
+# limit (999), matching the scanner's batch size.
+SQLITE_IN_CHUNK = 500
+
+
+def _chunks(items, size=SQLITE_IN_CHUNK):
+  """Yield consecutive slices of *items* holding at most *size* elements."""
+  items = list(items)
+  for start in range(0, len(items), size):
+    yield items[start : start + size]
+
+
 def _sqlite_archiving_delete(conn, where_sql, params=()):
   """Archive the finished rows matching *where_sql*, then delete every matching row.
 
@@ -1403,11 +1415,15 @@ class SQLiteJobDatabase:
     ids = [int(j) for j in (job_ids or [])]
     if not ids:
       return []
-    placeholders = ", ".join("?" for _ in ids)
+    existing = []
+    # One transaction; chunked so a large id list stays under SQLite's bound-variable limit.
     with self._conn() as conn:
-      existing = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE id IN (%s)" % placeholders, ids).fetchall()]
-      if existing:
-        _sqlite_archiving_delete(conn, "id IN (%s)" % placeholders, ids)
+      for chunk in _chunks(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        found = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE id IN (%s)" % placeholders, chunk).fetchall()]
+        if found:
+          _sqlite_archiving_delete(conn, "id IN (%s)" % placeholders, chunk)
+          existing.extend(found)
     if existing:
       self.log.info("Deleted %d jobs by id" % len(existing))
     return existing
@@ -1429,9 +1445,12 @@ class SQLiteJobDatabase:
   def filter_unscanned(self, paths):
     if not paths:
       return []
-    placeholders = ", ".join("?" for _ in paths)
+    already = set()
+    # Chunked so a large path list stays under SQLite's bound-variable limit.
     with self._conn() as conn:
-      already = {row["path"] for row in conn.execute("SELECT path FROM scanned_files WHERE path IN (%s)" % placeholders, paths).fetchall()}
+      for chunk in _chunks(paths):
+        placeholders = ", ".join("?" for _ in chunk)
+        already.update(row["path"] for row in conn.execute("SELECT path FROM scanned_files WHERE path IN (%s)" % placeholders, chunk).fetchall())
     return [p for p in paths if p not in already]
 
   def record_scanned(self, paths):
