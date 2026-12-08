@@ -28,18 +28,39 @@ log()  { echo "[deluge_post_process] $*" >&2; }
 info() { log "INFO: $*"; }
 err()  { log "ERROR: $*"; }
 
-AUTH_ARGS=()
+# Credentials go to curl as a config on stdin (curl -K -), never in argv where
+# `ps` would show them. Mirrors sma_curl in triggers/lib/common.sh.
+_curl_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
+    printf '%s' "$v"
+}
+
+SMA_CURL_AUTH_CONFIG=""
 if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-    AUTH_ARGS=(-H "X-API-Key: ${DAEMON_API_KEY}")
+    SMA_CURL_AUTH_CONFIG="header = \"X-API-Key: $(_curl_quote "${DAEMON_API_KEY}")\""
+elif [[ -n "${DAEMON_USERNAME:-}" && -n "${DAEMON_PASSWORD:-}" ]]; then
+    SMA_CURL_AUTH_CONFIG="user = \"$(_curl_quote "${DAEMON_USERNAME}:${DAEMON_PASSWORD}")\""
 fi
+
+# sma_curl ARGS... - request bodies must use -d "$body", never stdin.
+sma_curl() {
+    if [[ -n "$SMA_CURL_AUTH_CONFIG" ]]; then
+        printf '%s\n' "$SMA_CURL_AUTH_CONFIG" | curl -K - "$@"
+    else
+        curl "$@"
+    fi
+}
 
 submit_file() {
     local filepath="$1"
     local payload
     payload=$(python3 "$HELPER" path-payload "$filepath")
-    curl -sf -X POST \
+    sma_curl -sf -X POST \
         -H "Content-Type: application/json" \
-        ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
         -d "$payload" \
         "${DAEMON_BASE}/webhook/generic" > /dev/null
 }
