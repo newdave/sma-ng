@@ -1428,6 +1428,11 @@ duplicate deletions.
 
 Cleanup is off by default (`log-ttl-days: 0` keeps logs forever); set a positive number of days to opt in.
 
+When log archival is active (`log-archive-dir` set and `log-archive-after-days` above `0`, see Log Archival),
+`log-ttl-days` does not delete anything. The archiver is then the only thing that removes log rows, and it deletes
+only rows it has written to an archive file, so no log is lost before it is archived. Rows that could not be
+archived stay in the database and are retried every hour.
+
 ### Config Is Per Node
 
 Each node reads its own `sma-ng.yml`; the daemon never merges config from the database. `mise run deploy:config`
@@ -1459,7 +1464,8 @@ nodes are never expired automatically regardless of the threshold.
 ### Log Archival
 
 By default, log rows older than `log-ttl-days` are deleted from PostgreSQL. Log archival
-provides an alternative: aged rows are moved to compressed JSONL files on the local filesystem
+provides an alternative: while archival is active, `log-ttl-days` is not applied (so a short TTL cannot delete
+rows before they are archived) and aged rows are moved to compressed JSONL files on the local filesystem
 before being removed from the database.
 
 Configure archival in `sma-ng.yml`:

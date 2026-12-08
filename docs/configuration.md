@@ -91,7 +91,7 @@ image, whose CMD shim maps `SMA_WORKERS` to `--workers` (see [Daemon Mode](daemo
 | `recycle-bin-interval-seconds` | int | `300` | Seconds between recycle-bin cleanup sweeps (minimum `60`) |
 | `job-dedupe-window-seconds` | int | `21600` | Skip a path whose job completed within this many seconds (`0` = disabled); pending and running duplicates are always skipped |
 | `job-retention-days` | int | `0` | Opt-in: delete finished jobs older than this many days, checked hourly. `0` (the default) keeps job history forever. A positive value permanently deletes job rows, but the lifetime job totals reported by `/stats` are kept; jobs inside the dedupe window are never deleted |
-| `log-ttl-days` | int | `0` | Opt-in, cluster mode: delete log rows in PostgreSQL older than this many days. `0` (the default) keeps them forever |
+| `log-ttl-days` | int | `0` | Opt-in, cluster mode: delete log rows in PostgreSQL older than this many days. `0` (the default) keeps them forever. Ignored while log archiving is active (`log-archive-dir` set and `log-archive-after-days` above `0`); the archiver then removes rows |
 | `node-expiry-days` | int | `0` | Opt-in, cluster mode: hard-delete offline nodes after this many days. `0` (the default) keeps node records forever |
 | `log-archive-dir` | path | empty | Cluster mode: directory for gzipped JSONL log archives (empty = archival disabled) |
 | `log-archive-after-days` | int | `7` | Cluster mode: move log rows older than this to `log-archive-dir` |
@@ -926,7 +926,7 @@ generated for you (see the
 | ------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `url` | string | required | Full base URL including scheme and port (e.g. `http://sonarr.local:8989`). Must be `http://` or `https://` with a host (`sonarr:8989` is rejected); keep IPv6 hosts in brackets. A missing port falls back to the scheme default, `80` or `443` |
 | `apikey` | string | | API key |
-| `path-mapping` | string | | Map SMA-NG paths to the paths Sonarr/Radarr sees (`local=remote`, comma-separated); used by `--arr-rename` to find the file's record |
+| `path-mapping` | string | | Map SMA-NG paths to the paths Sonarr/Radarr sees (`local=remote`, comma-separated); used to find the series and file record for the rescan and `--arr-rename` |
 | `force-rename` | bool | `false` | After import, trigger Sonarr/Radarr's own RenameFiles command. When enabled, SMA's naming templates are skipped and the arr instance applies its configured naming format instead. Requires `rescan = true`. |
 | `rescan` | bool | `true` | Trigger library rescan after processing |
 | `block-reprocess` | bool | `false` | Prevent reprocessing same-extension files |

@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.81](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.80...sma-ng-v3.2.81) (2026-12-08)
+
+
+### Bug Fixes
+
+* **arr:** apply path-mapping to arr path-fallback media lookup (SMANG-127) ([#363](https://github.com/newdave/sma-ng/issues/363)) ([c1577f6](https://github.com/newdave/sma-ng/commit/c1577f6eb14cca0039c3b4e577c8620e71ff2c50))
+* **shell:** keep daemon credentials out of curl argv in post_process scripts (SMANG-124) ([#364](https://github.com/newdave/sma-ng/issues/364)) ([4fb9f21](https://github.com/newdave/sma-ng/commit/4fb9f21958f3e80fb1a2a95aed5c4baf76271584))
+
 ## [3.2.80](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.79...sma-ng-v3.2.80) (2026-12-08)
 
 

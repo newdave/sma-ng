@@ -558,7 +558,9 @@ def live_server():
   if not db_url:
     pytest.skip("TEST_DB_URL not set")
   from resources.log import getLogger
+  from tests.conftest import reset_pg_database
 
+  reset_pg_database(db_url)
   job_db = PostgreSQLJobDatabase(db_url)
   server = DaemonServer(
     ("127.0.0.1", 0),
@@ -2244,7 +2246,7 @@ class TestHTTPEndpoints:
     data, status = self._get(live_server, "/configs")
     assert status == 200
     assert "default_config" in data
-    assert "path_configs" in data
+    assert "routing" in data
 
   def test_not_found_returns_404(self, live_server):
     _data, status = self._get(live_server, "/nonexistent")
@@ -2314,8 +2316,8 @@ class TestHTTPEndpoints:
     jid = live_server.job_db.add_job("/old.mkv", "/cfg.ini")
     live_server.job_db.start_job(jid, worker_id=1)
     live_server.job_db.complete_job(jid)
-    with live_server.job_db._cursor() as cur:
-      cur.execute("UPDATE jobs SET completed_at = datetime('now', '-2 days') WHERE id = ?", (jid,))
+    with live_server.job_db._conn() as conn, conn.cursor() as cur:
+      cur.execute("UPDATE jobs SET completed_at = NOW() - INTERVAL '2 days' WHERE id = %s", (jid,))
     data, status = self._post(live_server, "/cleanup?days=1")
     assert status == 200
     assert data["deleted"] == 1
@@ -2353,9 +2355,7 @@ class TestHTTPEndpoints:
   def test_webhook_rejects_recycle_bin_path(self, live_server, tmp_path):
     recycle = tmp_path / "recycle"
     recycle.mkdir()
-    ini = tmp_path / "sma-ng.yml"
-    ini.write_text("[Converter]\nrecycle-bin = %s\n" % recycle)
-    live_server.path_config_manager.default_config = str(ini)
+    live_server.path_config_manager._recycle_bin = str(recycle)
 
     f = recycle / "movie.mkv"
     f.touch()
@@ -2367,9 +2367,7 @@ class TestHTTPEndpoints:
     recycle = tmp_path / "recycle"
     subdir = recycle / "Movies"
     subdir.mkdir(parents=True)
-    ini = tmp_path / "sma-ng.yml"
-    ini.write_text("[Converter]\nrecycle-bin = %s\n" % recycle)
-    live_server.path_config_manager.default_config = str(ini)
+    live_server.path_config_manager._recycle_bin = str(recycle)
 
     f = subdir / "movie.mkv"
     f.touch()
@@ -2382,9 +2380,7 @@ class TestHTTPEndpoints:
     recycle.mkdir()
     media = tmp_path / "media"
     media.mkdir()
-    ini = tmp_path / "sma-ng.yml"
-    ini.write_text("[Converter]\nrecycle-bin = %s\n" % recycle)
-    live_server.path_config_manager.default_config = str(ini)
+    live_server.path_config_manager._recycle_bin = str(recycle)
 
     f = media / "movie.mkv"
     f.touch()
@@ -2676,6 +2672,9 @@ class TestAuthentication:
     db_url = os.environ.get("TEST_DB_URL")
     if not db_url:
       pytest.skip("TEST_DB_URL not set")
+    from tests.conftest import reset_pg_database
+
+    reset_pg_database(db_url)
     return db_url
 
   def test_no_api_key_allows_all(self):

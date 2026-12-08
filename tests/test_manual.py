@@ -1420,4 +1420,18 @@ class TestTriggerRescan:
       patch("resources.mediamanager.wait_for_command", return_value=True),
     ):
       triggerRescan("/tv/show/ep.mp4", MagicMock(), tvdbid="424855", tmdbid=1234)
-    assert rescan.call_args.kwargs == {"tvdbid": "424855", "tmdbid": 1234}
+    assert rescan.call_args.kwargs == {"tvdbid": "424855", "tmdbid": 1234, "path_mapping": None}
+
+  def test_passes_path_mapping_to_rescan_and_rename(self):
+    mapping = {"/media/tv": "/data/tv"}
+    inst = dict(self.INSTANCE, rename=True, **{"path-mapping": mapping})
+    with (
+      patch("manual.find_arr_instance", return_value=(inst, "sonarr")),
+      patch("resources.mediamanager.rescan_via_arr", return_value=7) as rescan,
+      patch("resources.mediamanager.downloaded_scan_via_arr", return_value=8),
+      patch("resources.mediamanager.rename_via_arr", return_value="/new.mp4") as ren,
+      patch("resources.mediamanager.wait_for_command", return_value=True),
+    ):
+      triggerRescan("/media/tv/show/ep.mp4", MagicMock())
+    assert rescan.call_args.kwargs["path_mapping"] == mapping
+    assert ren.call_args.kwargs["path_mapping"] == mapping

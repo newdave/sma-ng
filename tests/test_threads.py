@@ -699,12 +699,16 @@ class TestHeartbeatThread:
     db.poll_node_command.return_value = None
     db.recover_stale_nodes.return_value = []
     log = logging.getLogger("test.heartbeat")
+    server = mock.MagicMock()
+    server.path_config_manager.node_expiry_days = 0
+    server.path_config_manager.log_archive_dir = None
+    server.path_config_manager.log_archive_after_days = 0
     ht = HeartbeatThread(
       job_db=db,
       node_id="test-node",
       host="127.0.0.1",
       worker_count=2,
-      server=mock.MagicMock(),
+      server=server,
       interval=5,
       stale_seconds=60,
       logger=log,
@@ -1310,14 +1314,55 @@ class TestHeartbeatMaintenanceThrottle:
       self._run_ticks(ht, 5)
     assert db.heartbeat.call_count == 5
     assert db.recover_stale_nodes.call_count == 5
-    db.cleanup_old_logs.assert_called_once_with(14)
+    db.cleanup_old_logs.assert_not_called()  # archiving owns log removal; see the TTL tests below
     db.expire_offline_nodes.assert_called_once_with(7)
     archiver_cls.return_value.run.assert_called_once_with(db)
+
+  def test_ttl_cleanup_skipped_when_archiving_active(self):
+    db = mock.MagicMock()
+    db.is_distributed = True
+    db.expire_offline_nodes.return_value = []
+    ht = self._ht(db)
+    with mock.patch("resources.daemon.threads.LogArchiver") as archiver_cls:
+      ht._maybe_run_maintenance()
+    archiver_cls.return_value.run.assert_called_once_with(db)
+    db.cleanup_old_logs.assert_not_called()
+
+  def test_ttl_cleanup_runs_when_archive_dir_unset(self):
+    db = mock.MagicMock()
+    db.is_distributed = True
+    db.expire_offline_nodes.return_value = []
+    ht = self._ht(db)
+    ht.server.path_config_manager.log_archive_dir = None
+    with mock.patch("resources.daemon.threads.LogArchiver") as archiver_cls:
+      ht._maybe_run_maintenance()
+    archiver_cls.assert_not_called()
+    db.cleanup_old_logs.assert_called_once_with(14)
+
+  def test_ttl_cleanup_runs_when_archive_after_days_zero(self):
+    db = mock.MagicMock()
+    db.is_distributed = True
+    db.expire_offline_nodes.return_value = []
+    ht = self._ht(db)
+    ht.server.path_config_manager.log_archive_after_days = 0
+    with mock.patch("resources.daemon.threads.LogArchiver"):
+      ht._maybe_run_maintenance()
+    db.cleanup_old_logs.assert_called_once_with(14)
+
+  def test_ttl_cleanup_runs_on_sqlite_even_with_archive_dir(self):
+    db = mock.MagicMock()
+    db.is_distributed = False
+    ht = self._ht(db)
+    with mock.patch("resources.daemon.threads.LogArchiver") as archiver_cls:
+      ht._maybe_run_maintenance()
+    archiver_cls.assert_not_called()
+    db.cleanup_old_logs.assert_called_once_with(14)
 
   def test_maintenance_reruns_after_interval(self):
     db = mock.MagicMock()
     db.is_distributed = True
     ht = self._ht(db)
+    ht.server.path_config_manager.log_archive_dir = None
     with mock.patch("resources.daemon.threads.LogArchiver"):
       ht._maybe_run_maintenance()
       ht._maybe_run_maintenance()
@@ -1333,6 +1378,7 @@ class TestHeartbeatMaintenanceThrottle:
     db.recover_stale_nodes.return_value = []
     db.cleanup_old_logs.side_effect = RuntimeError("db down")
     ht = self._ht(db)
+    ht.server.path_config_manager.log_archive_dir = None
     self._run_ticks(ht, 3)
     assert db.heartbeat.call_count == 3
     db.cleanup_old_logs.assert_called_once()

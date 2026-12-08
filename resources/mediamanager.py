@@ -166,25 +166,35 @@ def _arr_media_by_parse(base_url, headers, key, file_path, log):
   return media.get("id")
 
 
-def _arr_media_by_path(base_url, headers, endpoint, file_path, log):
+def _arr_media_by_path(base_url, headers, endpoint, file_path, log, path_mapping=None):
   """Return the id of the series/movie whose library ``path`` contains *file_path*, or None.
 
   The longest matching path wins so ``/tv/Blade Runner 2099`` beats ``/tv/Blade Runner``.
+  With *path_mapping* (local path -> path as seen by Sonarr/Radarr) the mapped directory
+  is tried first, then the unmapped one.
   """
   data = arr_request("get", base_url + "/api/v3/" + endpoint, log, headers=headers)
   dirpath = os.path.normpath(os.path.dirname(file_path))
-  best_id, best_len = None, -1
-  for item in data if isinstance(data, list) else []:
-    ipath = item.get("path") if isinstance(item, dict) else None
-    if not ipath or not item.get("id"):
-      continue
-    ipath = os.path.normpath(ipath)
-    if path_under(dirpath, ipath) and len(ipath) > best_len:
-      best_id, best_len = item["id"], len(ipath)
-  return best_id
+  dirpaths = [dirpath]
+  if path_mapping:
+    mapped = os.path.normpath(apply_path_mapping(dirpath, path_mapping))
+    if mapped != dirpath:
+      dirpaths.insert(0, mapped)
+  for cand in dirpaths:
+    best_id, best_len = None, -1
+    for item in data if isinstance(data, list) else []:
+      ipath = item.get("path") if isinstance(item, dict) else None
+      if not ipath or not item.get("id"):
+        continue
+      ipath = os.path.normpath(ipath)
+      if path_under(cand, ipath) and len(ipath) > best_len:
+        best_id, best_len = item["id"], len(ipath)
+    if best_id:
+      return best_id
+  return None
 
 
-def resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=None, tmdbid=None):
+def resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=None, tmdbid=None, path_mapping=None):
   """Resolve the Sonarr series id / Radarr movie id that owns *file_path*.
 
   Tries, in order: the external id the trigger passed (Sonarr ``tvdbId``, Radarr
@@ -192,6 +202,9 @@ def resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=Non
   library ``path`` contains the file. The parser alone is not enough: Sonarr reads a
   numeric title such as ``Blade Runner 2099 (2026) - S01E01`` as "Blade Runner" with
   year 2099 and returns no series, which left converted files unlinked.
+
+  *path_mapping* (the instance's ``path-mapping``) translates *file_path* to the path
+  Sonarr/Radarr sees before the library-path step.
   """
   if arr_type == "sonarr":
     endpoint, key, ext_params = "series", "series", ({"tvdbId": tvdbid} if tvdbid else None)
@@ -204,10 +217,10 @@ def resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=Non
   media_id = _arr_media_by_parse(base_url, headers, key, file_path, log)
   if media_id:
     return media_id
-  return _arr_media_by_path(base_url, headers, endpoint, file_path, log)
+  return _arr_media_by_path(base_url, headers, endpoint, file_path, log, path_mapping)
 
 
-def rescan_via_arr(base_url, headers, arr_type, file_path, log, tvdbid=None, tmdbid=None):
+def rescan_via_arr(base_url, headers, arr_type, file_path, log, tvdbid=None, tmdbid=None, path_mapping=None):
   """Trigger Sonarr/Radarr to re-read an existing library file after in-place conversion.
 
   Resolves the series/movie id with :func:`resolve_arr_media_id` (external id,
@@ -222,7 +235,7 @@ def rescan_via_arr(base_url, headers, arr_type, file_path, log, tvdbid=None, tmd
   follow-up RenameFiles command).
   """
   try:
-    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid)
+    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid, path_mapping=path_mapping)
     if arr_type == "sonarr":
       if not media_id:
         log.warning("rescan_via_arr: Sonarr could not resolve series for %s (tvdbId=%s)" % (file_path, tvdbid))
@@ -319,7 +332,7 @@ def rename_via_arr(base_url, headers, arr_type, file_path, log, path_mapping=Non
   spec = _ARR_RENAME_SPECS["sonarr" if arr_type == "sonarr" else "radarr"]
   label, files_endpoint, id_field = spec["label"], spec["files_endpoint"], spec["id_field"]
   try:
-    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid)
+    media_id = resolve_arr_media_id(base_url, headers, arr_type, file_path, log, tvdbid=tvdbid, tmdbid=tmdbid, path_mapping=path_mapping)
     if not media_id:
       log.warning("rename_via_arr: %s could not resolve %s for %s" % (label, spec["parse_key"], file_path))
       return None
