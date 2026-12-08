@@ -596,7 +596,7 @@ def file_url(path):
   neither. Already-prefixed values pass through, so the call is idempotent.
   """
   path = str(path)
-  if path.startswith("file:"):
+  if os.name == "nt" or path.startswith("file:"):
     return path
   return "file:" + os.path.abspath(path)
 
@@ -933,7 +933,7 @@ class FFMpeg:
     self.minstrict(cmds)
 
     if outfile:
-      cmds.extend(["-y", outfile])
+      cmds.extend(["-y", file_url(outfile)])
     else:
       cmds.extend(["-f", "null", "-"])
     return cmds

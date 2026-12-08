@@ -62,3 +62,17 @@ def test_repair_opts_go_through_file_url(tmp_path):
   assert plan is not None
   cmds = ff.generateCommands(str(tmp_path / "o.mp4"), build_opts(plan, str(src)))
   assert cmds[cmds.index("-i") + 1] == "file:" + str(src)
+
+
+@pytest.mark.parametrize("name", ["concat:x.mp4", "http:y.mp4", "-lead.mp4"])
+def test_output_path_is_file_url(tmp_path, name):
+  ff = _ffmpeg(tmp_path)
+  src = tmp_path / "in.mkv"
+  src.write_bytes(b"x")
+  cmds = ff.generateCommands(str(tmp_path / name), ["-i", str(src)])
+  assert cmds[-2:] == ["-y", "file:" + str(tmp_path / name)]
+
+
+def test_null_sink_output_unchanged(tmp_path):
+  ff = _ffmpeg(tmp_path)
+  assert ff.generateCommands(None, ["-i", "/x"])[-3:] == ["-f", "null", "-"]
