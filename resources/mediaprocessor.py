@@ -5655,6 +5655,32 @@ class MediaProcessor(FileOpsMixin):
         return hdr_overlay
     return {}
 
+  # Error lines that name a subtitle stream/codec/charset problem; stream listings and the summary line never match.
+  _SUBTITLE_ERROR_RE = re.compile(
+    r"(?:sist|sost)#\d+:\d+|subtitle (?:encoding|decoding)|iconv|"
+    r"\[(?:srt|subrip|ass|ssa|webvtt|mov_text|dvdsub|dvbsub|pgssub|microdvd|text|subviewer|jacosub|sami|realtext|stl|vplayer|mpl2|pjs) @",
+    re.I,
+  )
+
+  def _is_subtitle_failure(self, err, options, outputfile):
+    """True when a failed encode names an embedded subtitle stream and a subtitle-less retry can help."""
+    subs = options.get("subtitle") or []
+    if not subs or any((sub.get("source") or 0) != 0 for sub in subs):
+      return False
+    blob = getattr(err, "output", "") or ""
+    if isinstance(blob, bytes):
+      blob = blob.decode("utf-8", errors="replace")
+    if not isinstance(blob, str):
+      return False
+    rc = getattr(err, "returncode", None)
+    if not isinstance(rc, int):
+      m = re.match(r"Exited with code (-?\d+)", str(getattr(err, "message", "") or ""))
+      rc = int(m.group(1)) if m else None
+    if ladder_stop_reason(rc, blob[-TAIL_BYTES:], outfile=outputfile) is not None:
+      return False
+    lines = [ln for ln in blob.splitlines() if not re.match(r"\s*Stream #", ln) and not re.search(r"\bsubtitle:\s*\d", ln)]
+    return any(self._SUBTITLE_ERROR_RE.search(ln) for ln in lines)
+
   def _emit_attempt_log(self, records: list[AttemptRecord], result: str) -> None:
     """Emit one structured JSON line summarising the fallback ladder run.
 
@@ -5676,6 +5702,8 @@ class MediaProcessor(FileOpsMixin):
         for r in records
       ],
     }
+    if getattr(self, "_subtitle_drop", False) is True:
+      payload["subtitle_drop"] = True
     if getattr(self, "_copy_fallback_active", False):
       # The output-larger-than-input copy run: a failure here keeps the
       # re-encode, so the worker must not attribute it to the job.
@@ -5955,6 +5983,11 @@ class MediaProcessor(FileOpsMixin):
         self.log.exception("Error restoring original inputfile after a failed conversion.")
         return None, inputfile
 
+    self._subtitle_drop = False
+    # The ladder rewrites options/preopts in place (full_sw swaps the codec and strips hw flags), so keep
+    # pristine copies for the one subtitle-drop retry.
+    pristine_options = copy.deepcopy(options)
+    pristine_preopts = list(preopts or [])
     try:
       try:
         self._attempt_ladder(preopts, options, outputfile, _run_convert)
@@ -5962,14 +5995,16 @@ class MediaProcessor(FileOpsMixin):
         # Known text subtitle codecs are no longer test-converted up front, so a corrupt
         # subtitle stream only surfaces here. Drop the embedded subtitles and retry once
         # rather than failing the whole job [subtitle-drop-retry].
-        blob = getattr(first_err, "output", "") or ""
-        if not (options.get("subtitle") and "subtitle" in str(blob).lower()):
+        if not self._is_subtitle_failure(first_err, pristine_options, outputfile):
           raise
-        self.log.warning("Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]. Error: %s" % str(first_err)[:300])
+        self.log.warning("Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]. Error: %s" % " ".join(str(first_err)[:300].split()))
+        options.clear()
+        options.update(pristine_options)
         options["subtitle"] = []
+        self._subtitle_drop = True
         if os.path.isfile(outputfile):
           self.removeFile(outputfile)
-        self._attempt_ladder(preopts, options, outputfile, _run_convert)
+        self._attempt_ladder(list(pristine_preopts), options, outputfile, _run_convert)
     except FFMpegConvertError as e:
       sidecar_path = self._write_ffmpeg_stderr_sidecar(e)
       self.log.error("Error converting file, FFMPEG error (pid=%s, msg=%s). Full cmd + stderr in sidecar: %s" % (getattr(e, "pid", "?"), getattr(e, "message", "?"), sidecar_path or "<unavailable>"))
