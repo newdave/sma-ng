@@ -530,6 +530,15 @@ loop pass (`Job N pending completion still failing`). Until the write lands the 
 re-run, and its result is not replaced by the database error: a finished conversion still ends `completed`, and a
 failed one keeps its own failure cause and exit code. Fix the database connection (see the surrounding error).
 
+### "PostgreSQL connection pool exhausted: no connection free after 30s"
+
+Every pooled PostgreSQL connection on this node stayed busy for 30 seconds, so the database call gave up. Each
+daemon's pool holds `2 × workers + 8` connections (see
+[Shared PostgreSQL](cluster-operations.md#shared-postgresql)). Repeated lines usually mean slow or blocked queries
+on the server: check the server for long-running transactions and locks. A single line during a burst of API calls
+is harmless; the caller fails and the next call retries. Also check `PostgreSQL rollback failed, discarding the
+connection` lines, which show connections dropped by the server.
+
 ### Job returned to pending with "Running on this node with no live worker; requeued by orphan sweep"
 
 Every heartbeat interval each node (SQLite and PostgreSQL) checks its own running rows. A row is requeued when it

@@ -19,12 +19,49 @@ import pytest
 from resources.daemon.log_archiver import LogArchiver
 
 
+class _FakeLogDB:
+  """In-memory stand-in for PostgreSQLJobDatabase.archive_logs.
+
+  ``aged`` holds the rows past the cutoff. ``during_write`` runs inside the
+  write callback, the way rows can cross the cutoff while a run is writing.
+  """
+
+  def __init__(self, aged=None):
+    self.aged = list(aged or [])
+    self.deleted_ids = []
+    self.during_write = None
+    self.calls = []
+
+  def archive_logs(self, before_days, write_batch):
+    self.calls.append(before_days)
+    rows = [dict(r) for r in self.aged]
+    if not rows:
+      return 0
+    archived = set(write_batch(rows) or ())
+    if self.during_write:
+      self.during_write(self)
+    deleted = [r["id"] for r in self.aged if r["id"] in archived]
+    self.aged = [r for r in self.aged if r["id"] not in archived]
+    self.deleted_ids.extend(deleted)
+    return len(deleted)
+
+
+def _row(row_id, node="n1", ts=None, message="m"):
+  ts = ts or datetime.datetime(2026, 5, 1, 10, 0, 0, tzinfo=datetime.UTC)
+  return {"id": row_id, "node_id": node, "level": "INFO", "logger": "app", "message": message, "timestamp": ts}
+
+
+def _archived_rows(root):
+  rows = []
+  for path in sorted(root.rglob("*.jsonl.gz")):
+    with gzip.open(path, "rt") as f:
+      rows.extend(json.loads(line) for line in f if line.strip())
+  return rows
+
+
 @pytest.fixture
 def fake_job_db():
-  db = MagicMock()
-  db.get_logs_for_archival.return_value = []
-  db.delete_logs_before.return_value = 0
-  return db
+  return _FakeLogDB()
 
 
 @pytest.fixture
@@ -44,32 +81,66 @@ def archiver(tmp_path):
 
 
 class TestRun:
-  def test_run_no_records(self, archiver, fake_job_db):
+  def test_run_no_records(self, archiver, fake_job_db, tmp_path):
     archiver.run(fake_job_db)
-    fake_job_db.delete_logs_before.assert_not_called()
+    assert fake_job_db.calls == [30]
+    assert fake_job_db.deleted_ids == []
+    assert not (tmp_path / "archive").exists()
 
   def test_run_archives_and_deletes(self, archiver, fake_job_db, tmp_path):
     ts = datetime.datetime(2026, 5, 1, 10, 0, 0, tzinfo=datetime.UTC)
-    fake_job_db.get_logs_for_archival.return_value = [
-      {"id": 1, "node_id": "n1", "level": "INFO", "logger": "app", "message": "hi", "timestamp": ts},
-      {"id": 2, "node_id": "n1", "level": "ERROR", "logger": "app", "message": "oops", "timestamp": ts},
-    ]
-    fake_job_db.delete_logs_before.return_value = 2
+    fake_job_db.aged = [_row(1, ts=ts, message="hi"), _row(2, ts=ts, message="oops")]
     archiver.run(fake_job_db)
-    fake_job_db.delete_logs_before.assert_called_once_with(30)
-    archive_path = tmp_path / "archive" / "n1" / "2026-05-01.jsonl.gz"
-    assert archive_path.exists()
-    with gzip.open(archive_path, "rt") as f:
-      lines = f.read().strip().split("\n")
-    assert len(lines) == 2
-    rec = json.loads(lines[0])
-    assert rec["node_id"] == "n1"
-    assert rec["timestamp"] == ts.isoformat()
+    assert fake_job_db.deleted_ids == [1, 2]
+    files = list((tmp_path / "archive" / "n1").glob("2026-05-01.*.jsonl.gz"))
+    assert len(files) == 1
+    rows = _archived_rows(tmp_path / "archive")
+    assert [r["message"] for r in rows] == ["hi", "oops"]
+    assert rows[0]["timestamp"] == ts.isoformat()
 
-  def test_run_swallows_archival_exception(self, archiver, fake_job_db):
-    fake_job_db.get_logs_for_archival.side_effect = RuntimeError("db down")
-    # Should NOT raise.
+  def test_two_runs_for_same_day_keep_rows_from_both(self, archiver, fake_job_db, tmp_path):
+    """The rolling cutoff archives one day over several runs; no run may drop an earlier run's rows."""
+    early = datetime.datetime(2026, 5, 1, 9, 0, 0, tzinfo=datetime.UTC)
+    late = datetime.datetime(2026, 5, 1, 21, 0, 0, tzinfo=datetime.UTC)
+    fake_job_db.aged = [_row(1, ts=early, message="first run")]
     archiver.run(fake_job_db)
+    fake_job_db.aged = [_row(2, ts=late, message="second run")]
+    archiver.run(fake_job_db)
+
+    files = list((tmp_path / "archive" / "n1").glob("2026-05-01.*.jsonl.gz"))
+    assert len(files) == 2
+    assert sorted(r["message"] for r in _archived_rows(tmp_path / "archive")) == ["first run", "second run"]
+    assert fake_job_db.deleted_ids == [1, 2]
+
+  def test_row_crossing_cutoff_during_run_is_not_deleted(self, archiver, fake_job_db, tmp_path):
+    """A row that ages past the cutoff mid-run stays in the DB; every deleted row is in an archive."""
+    fake_job_db.aged = [_row(1), _row(2)]
+    fake_job_db.during_write = lambda db: db.aged.append(_row(3, message="crossed"))
+    archiver.run(fake_job_db)
+
+    archived_ids = {r["id"] for r in _archived_rows(tmp_path / "archive")}
+    assert set(fake_job_db.deleted_ids) <= archived_ids
+    assert [r["id"] for r in fake_job_db.aged] == [3]
+
+    # The next run archives it.
+    fake_job_db.during_write = None
+    archiver.run(fake_job_db)
+    assert {r["id"] for r in _archived_rows(tmp_path / "archive")} == {1, 2, 3}
+    assert fake_job_db.aged == []
+
+  def test_failed_group_keeps_only_its_rows(self, archiver, fake_job_db, tmp_path, monkeypatch):
+    fake_job_db.aged = [_row(1, node="ok"), _row(2, node="bad")]
+    real_write = archiver._write_archive
+    monkeypatch.setattr(archiver, "_write_archive", lambda node, date, recs: node != "bad" and real_write(node, date, recs))
+    archiver.run(fake_job_db)
+    assert fake_job_db.deleted_ids == [1]
+    assert [r["id"] for r in fake_job_db.aged] == [2]
+
+  def test_run_swallows_archival_exception(self, archiver):
+    db = MagicMock()
+    db.archive_logs.side_effect = RuntimeError("db down")
+    # Should NOT raise.
+    archiver.run(db)
 
   def test_run_swallows_prune_exception(self, archiver, fake_job_db, monkeypatch):
     """Prune step is best-effort even when scandir fails."""
@@ -100,8 +171,32 @@ class TestWriteArchive:
     ]
     ok = archiver._write_archive("n1", ts.date(), records)
     assert ok is True
-    archive_path = tmp_path / "archive" / "n1" / "2026-05-01.jsonl.gz"
-    assert archive_path.exists()
+    assert len(list((tmp_path / "archive" / "n1").glob("2026-05-01.*.jsonl.gz"))) == 1
+
+  def test_write_archive_never_replaces_an_earlier_file(self, archiver, tmp_path):
+    d = datetime.date(2026, 5, 1)
+    assert archiver._write_archive("n1", d, [_row(1)]) is True
+    assert archiver._write_archive("n1", d, [_row(2)]) is True
+    assert sorted(r["id"] for r in _archived_rows(tmp_path / "archive")) == [1, 2]
+
+  def test_write_archive_file_mode_follows_umask(self, archiver, tmp_path):
+    old = os.umask(0o022)
+    try:
+      assert archiver._write_archive("n1", datetime.date(2026, 5, 1), [_row(1)]) is True
+    finally:
+      os.umask(old)
+    (path,) = (tmp_path / "archive" / "n1").glob("*.jsonl.gz")
+    assert path.stat().st_mode & 0o777 == 0o644
+
+  def test_write_archive_existing_tmp_is_left_alone(self, archiver, tmp_path, monkeypatch):
+    def exists(*_a, **_kw):
+      raise FileExistsError("taken")
+
+    monkeypatch.setattr("gzip.open", exists)
+    unlink = MagicMock()
+    monkeypatch.setattr(os, "unlink", unlink)
+    assert archiver._write_archive("n1", datetime.date(2026, 5, 1), [_row(1)]) is False
+    unlink.assert_not_called()
 
   def test_write_archive_handles_naive_date(self, archiver, tmp_path):
     """date may already BE a date object (no .date() method)."""
@@ -112,21 +207,20 @@ class TestWriteArchive:
     ok = archiver._write_archive("n1", d, records)
     assert ok is True
     # Verify date passed through (no further isoformat)
-    with gzip.open(tmp_path / "archive" / "n1" / "2026-05-01.jsonl.gz", "rt") as f:
-      rec = json.loads(f.read().strip())
+    rec = _archived_rows(tmp_path / "archive")[0]
     assert rec["timestamp"] == d.isoformat()
 
-  def test_write_archive_failure_returns_false(self, archiver, monkeypatch):
+  def test_write_archive_failure_returns_false(self, archiver, tmp_path, monkeypatch):
     def boom(*_a, **_kw):
       raise OSError("disk full")
 
     monkeypatch.setattr("gzip.open", boom)
     ok = archiver._write_archive("n1", datetime.date(2026, 5, 1), [{"id": 1}])
     assert ok is False
+    assert list((tmp_path / "archive" / "n1").iterdir()) == []
 
   def test_write_archive_cleans_up_tmpfile_on_failure(self, archiver, tmp_path, monkeypatch):
     """When os.replace fails, the .tmp file should be removed."""
-    real_replace = os.replace
 
     def picky_replace(src, dst):
       raise OSError("rename failed")
@@ -137,20 +231,13 @@ class TestWriteArchive:
     leftover = list((tmp_path / "archive" / "n1").glob("*.tmp"))
     assert leftover == []
 
-  def test_write_archive_when_db_returns_no_archival_records_no_delete(self, archiver, fake_job_db):
-    fake_job_db.get_logs_for_archival.return_value = []
-    archiver.run(fake_job_db)
-    fake_job_db.delete_logs_before.assert_not_called()
-
   def test_write_failure_skips_delete(self, archiver, fake_job_db, monkeypatch):
-    """If any archive fails to write, the DB rows are NOT deleted."""
-    ts = datetime.datetime(2026, 5, 1)
-    fake_job_db.get_logs_for_archival.return_value = [
-      {"id": 1, "node_id": "n1", "level": "INFO", "message": "x", "timestamp": ts},
-    ]
+    """If an archive fails to write, its DB rows are NOT deleted."""
+    fake_job_db.aged = [_row(1)]
     monkeypatch.setattr(archiver, "_write_archive", lambda *a, **k: False)
     archiver.run(fake_job_db)
-    fake_job_db.delete_logs_before.assert_not_called()
+    assert fake_job_db.deleted_ids == []
+    assert [r["id"] for r in fake_job_db.aged] == [1]
 
 
 # ---------------------------------------------------------------------------

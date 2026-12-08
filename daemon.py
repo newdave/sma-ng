@@ -79,12 +79,16 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
   return default
 
 
-def _create_job_database(db_url, logger):
-  """Create the configured job database backend."""
+def _create_job_database(db_url, logger, workers=4):
+  """Create the configured job database backend.
+
+  The PostgreSQL connection pool is sized from *workers* so every worker and
+  daemon thread can hold a connection at once.
+  """
   # Labels are logged: never include credentials from the URL.
   if db_url.startswith("sqlite:"):
     return SQLiteJobDatabase(db_url, logger=logger), "SQLite: %s" % redact_db_url(db_url)
-  return PostgreSQLJobDatabase(db_url, logger=logger), "PostgreSQL: %s" % redact_db_url(db_url)
+  return PostgreSQLJobDatabase(db_url, logger=logger, workers=workers), "PostgreSQL: %s" % redact_db_url(db_url)
 
 
 def run_smoke_test(path_config_manager, ffmpeg_dir, logger):
@@ -223,7 +227,7 @@ def main():
   if not db_url:
     log.error("No database URL configured. Set daemon.db_url in sma-ng.yml (sqlite:////data/sma-ng.db for single-node Docker, or PostgreSQL for cluster mode).")
     sys.exit(1)
-  job_db, db_label = _create_job_database(db_url, log)
+  job_db, db_label = _create_job_database(db_url, log, workers=workers)
 
   if job_db.is_distributed:
     from resources.daemon.db_log_handler import PostgreSQLLogHandler

@@ -531,9 +531,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
     body = self.rfile.read(content_length) if content_length else b"{}"
     try:
       data = json.loads(body)
+      if not isinstance(data, dict):
+        raise ValueError("body must be a JSON object")
       paths = data.get("paths", [])
       if not isinstance(paths, list):
         raise ValueError("paths must be a list")
+      if not all(isinstance(p, str) for p in paths):
+        raise ValueError("paths must be a list of strings")
       return paths
     except (json.JSONDecodeError, ValueError) as e:
       self.send_json_response(400, {"error": str(e)})

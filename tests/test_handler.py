@@ -2093,8 +2093,23 @@ class TestPostScanFilter:
     h._post_scan_filter()
     assert h._response_code == 400
 
+  @pytest.mark.parametrize("payload", [{"paths": ["/a.mkv", 7]}, {"paths": [None]}, {"paths": [["/a.mkv"]]}, ["/a.mkv"], "/a.mkv"])
+  def test_non_string_paths_or_non_object_body_returns_400(self, payload):
+    body = json.dumps(payload).encode()
+    h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})
+    h._post_scan_filter()
+    assert h._response_code == 400
+    h.server.job_db.filter_unscanned.assert_not_called()
+
 
 class TestPostScanRecord:
+  def test_non_string_paths_returns_400(self):
+    body = json.dumps({"paths": ["/a.mkv", {"p": 1}]}).encode()
+    h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})
+    h._post_scan_record()
+    assert h._response_code == 400
+    h.server.job_db.record_scanned.assert_not_called()
+
   def test_records_paths(self):
     body = json.dumps({"paths": ["/a.mkv", "/b.mkv"]}).encode()
     h = _make_handler(body=body, headers={"Content-Length": str(len(body)), "Content-Type": "application/json"})

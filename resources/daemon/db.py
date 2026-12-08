@@ -34,6 +34,24 @@ from resources.log import getLogger
 
 log = getLogger("DAEMON")
 
+# PostgreSQL pool sizing. Each worker can hold two connections at once (its own
+# queries plus the job watchdog's status polls); the fixed share covers the
+# heartbeat, scanner, both library-audit threads, the audit enumerate lock and
+# HTTP request threads.
+POOL_CONNECTIONS_PER_WORKER = 2
+POOL_FIXED_CONNECTIONS = 8
+# How long a caller waits for a free pooled connection before giving up.
+POOL_WAIT_SECONDS = 30.0
+
+
+class PoolTimeoutError(RuntimeError):
+  """No pooled PostgreSQL connection became free within the wait limit."""
+
+
+def pool_size_for_workers(workers):
+  """PostgreSQL connections one daemon needs for *workers* worker threads."""
+  return POOL_CONNECTIONS_PER_WORKER * max(int(workers or 0), 1) + POOL_FIXED_CONNECTIONS
+
 
 def redact_db_url(db_url):
   """Return *db_url* without credentials, safe for logging.
@@ -218,7 +236,7 @@ _ID_BATCH = 500
 
 
 def _id_batches(ids):
-  """Split *ids* into batches that stay far below SQLite's bound-variable limit."""
+  """Split *ids* (or any list, e.g. paths) into batches far below SQLite's bound-variable limit."""
   return [ids[i : i + _ID_BATCH] for i in range(0, len(ids), _ID_BATCH)]
 
 
@@ -289,6 +307,9 @@ _PG_OUTPUT_CHUNKS_DDL = """
   )
 """
 _OUTPUT_CHUNKS_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_job_output_chunks_job ON job_output_chunks(job_id, id)"
+# add_job, find_active_job and find_recent_completed_job look jobs up by path
+# and status on every enqueue; without this each lookup scans the whole table.
+_JOBS_PATH_STATUS_INDEX_DDL = "CREATE INDEX IF NOT EXISTS idx_jobs_path_status ON jobs(path, status)"
 
 
 def _utc_now():
@@ -767,6 +788,7 @@ class SQLiteJobDatabase:
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_config ON jobs(config)")
       conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
+      conn.execute(_JOBS_PATH_STATUS_INDEX_DDL)
       conn.execute("""
         CREATE TABLE IF NOT EXISTS scanned_files (
           path TEXT PRIMARY KEY,
@@ -798,9 +820,26 @@ class SQLiteJobDatabase:
     self._reset_running_jobs()
 
   def _reset_running_jobs(self):
-    count = self._requeue_running_jobs_for_node(self._node_id)
+    """Requeue every running row at startup, whatever node_id claimed it.
+
+    SQLite serves a single daemon, so no other node can own a running row.
+    When the node id is not persisted (for example a read-only config mount),
+    each restart gets a new id; filtering by it would leave the old rows
+    running forever and block dedupe for their paths.
+    """
+    with self._conn() as conn:
+      count = conn.execute(
+        """
+        UPDATE jobs
+        SET status = ?, worker_id = NULL, node_id = NULL, started_at = NULL
+        WHERE status = ?
+        """,
+        (STATUS_PENDING, STATUS_RUNNING),
+      ).rowcount
+      if count > 0:
+        _backfill_request_profile(conn, is_sqlite=True)
     if count > 0:
-      self.log.info("Reset %d interrupted jobs to pending on this node" % count)
+      self.log.info("Reset %d interrupted jobs to pending" % count)
 
   def _requeue_running_jobs_for_node(self, node_id):
     with self._conn() as conn:
@@ -1366,10 +1405,7 @@ class SQLiteJobDatabase:
   def cleanup_orphaned_commands(self, node_ids):
     return 0
 
-  def get_logs_for_archival(self, before_days):
-    return []
-
-  def delete_logs_before(self, before_days):
+  def archive_logs(self, before_days, write_batch):
     return 0
 
   def requeue_job(self, job_id):
@@ -1491,11 +1527,15 @@ class SQLiteJobDatabase:
     ids = [int(j) for j in (job_ids or [])]
     if not ids:
       return []
-    placeholders = ", ".join("?" for _ in ids)
+    existing = []
+    # One transaction; chunked so a large id list stays under SQLite's bound-variable limit.
     with self._conn() as conn:
-      existing = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE id IN (%s)" % placeholders, ids).fetchall()]
-      if existing:
-        _sqlite_archiving_delete(conn, "id IN (%s)" % placeholders, ids)
+      for chunk in _id_batches(ids):
+        placeholders = ", ".join("?" for _ in chunk)
+        found = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE id IN (%s)" % placeholders, chunk).fetchall()]
+        if found:
+          _sqlite_archiving_delete(conn, "id IN (%s)" % placeholders, chunk)
+          existing.extend(found)
     if existing:
       self.log.info("Deleted %d jobs by id" % len(existing))
     return existing
@@ -1517,9 +1557,12 @@ class SQLiteJobDatabase:
   def filter_unscanned(self, paths):
     if not paths:
       return []
-    placeholders = ", ".join("?" for _ in paths)
+    already = set()
+    # Chunked so a large path list stays under SQLite's bound-variable limit.
     with self._conn() as conn:
-      already = {row["path"] for row in conn.execute("SELECT path FROM scanned_files WHERE path IN (%s)" % placeholders, paths).fetchall()}
+      for chunk in _id_batches(list(paths)):
+        placeholders = ", ".join("?" for _ in chunk)
+        already.update(row["path"] for row in conn.execute("SELECT path FROM scanned_files WHERE path IN (%s)" % placeholders, chunk).fetchall())
     return [p for p in paths if p not in already]
 
   def record_scanned(self, paths):
@@ -1557,7 +1600,7 @@ class PostgreSQLJobDatabase:
 
   is_distributed: bool = True
 
-  def __init__(self, db_url, logger=None, max_connections=10):
+  def __init__(self, db_url, logger=None, max_connections=None, workers=4, pool_timeout=POOL_WAIT_SECONDS):
     try:
       import psycopg2
       import psycopg2.extras
@@ -1567,6 +1610,13 @@ class PostgreSQLJobDatabase:
     self.db_url = db_url
     self.log = logger or log
     self._node_id = resolve_node_id()
+    if max_connections is None:
+      max_connections = pool_size_for_workers(workers)
+    self._pool_size = max_connections
+    self._pool_timeout = pool_timeout
+    # ThreadedConnectionPool raises PoolError as soon as every connection is
+    # checked out; the semaphore makes callers queue for a free slot instead.
+    self._pool_slots = threading.BoundedSemaphore(max_connections)
     self._pool = psycopg2.pool.ThreadedConnectionPool(
       minconn=1,
       maxconn=max_connections,
@@ -1575,18 +1625,47 @@ class PostgreSQLJobDatabase:
     )
     self._init_db()
 
+  def _getconn(self, timeout=None):
+    """Wait up to *timeout* (default: the pool timeout) for a free slot, then check out a connection."""
+    if timeout is None:
+      timeout = self._pool_timeout
+    if not self._pool_slots.acquire(timeout=timeout):
+      raise PoolTimeoutError("PostgreSQL connection pool exhausted: no connection free after %gs (pool size %d)" % (timeout, self._pool_size))
+    try:
+      return self._pool.getconn()
+    except Exception:
+      self._pool_slots.release()
+      raise
+
+  def _putconn(self, conn, close=False):
+    """Return *conn* to the pool (closing it when broken) and free its slot."""
+    try:
+      if close:
+        self._pool.putconn(conn, close=True)
+      else:
+        self._pool.putconn(conn)
+    finally:
+      self._pool_slots.release()
+
   @contextmanager
-  def _conn(self):
+  def _conn(self, timeout=None):
     """Check out a connection from the pool, auto-commit or rollback."""
-    conn = self._pool.getconn()
+    conn = self._getconn(timeout)
+    broken = False
     try:
       yield conn
       conn.commit()
     except Exception:
-      conn.rollback()
+      # A rollback on a dead connection raises too; keep the original error
+      # and drop the connection instead of returning it to the pool.
+      try:
+        conn.rollback()
+      except Exception as rollback_error:
+        broken = True
+        self.log.warning("PostgreSQL rollback failed, discarding the connection: %s" % type(rollback_error).__name__)
       raise
     finally:
-      self._pool.putconn(conn)
+      self._putconn(conn, close=broken)
 
   def close(self):
     """Close all connections in the pool."""
@@ -1615,6 +1694,7 @@ class PostgreSQLJobDatabase:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status  ON jobs(status)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_config  ON jobs(config)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
+        cur.execute(_JOBS_PATH_STATUS_INDEX_DDL)
         cur.execute("""
                     CREATE TABLE IF NOT EXISTS cluster_nodes (
                         node_id      TEXT PRIMARY KEY,
@@ -2921,7 +3001,10 @@ class PostgreSQLJobDatabase:
     """
     if not records:
       return
-    with self._conn() as conn:
+    # Called from the log handler inside emit(), possibly by a thread that
+    # already holds a connection: never wait for a slot, or a full pool
+    # stalls every thread that logs. The handler drops a batch that fails.
+    with self._conn(timeout=0) as conn:
       with conn.cursor() as cur:
         cur.executemany(
           "INSERT INTO logs (node_id, level, logger, message) VALUES (%s, %s, %s, %s)",
@@ -2994,27 +3077,30 @@ class PostgreSQLJobDatabase:
   def expire_offline_nodes(self, expiry_days):
     """Hard-delete offline nodes whose last_seen is older than expiry_days.
 
-    Cleans up orphaned node_commands rows first.
+    One statement re-checks ``status = 'offline'`` and ``last_seen`` as it
+    deletes, so a node that reconnects meanwhile keeps its row and approval.
+    The deleted nodes' node_commands rows go in the same statement.
     Returns list of deleted node_ids.
     """
     with self._conn() as conn:
       with conn.cursor() as cur:
         cur.execute(
           """
-          SELECT node_id FROM cluster_nodes
-          WHERE status = 'offline'
-          AND last_seen < NOW() - make_interval(days => %s)
+          WITH expired AS (
+            DELETE FROM cluster_nodes
+            WHERE status = 'offline'
+            AND last_seen < NOW() - make_interval(days => %s)
+            RETURNING node_id
+          ), commands AS (
+            DELETE FROM node_commands WHERE node_id IN (SELECT node_id FROM expired)
+          )
+          SELECT node_id FROM expired
           """,
           (expiry_days,),
         )
         expired = [r["node_id"] for r in cur.fetchall()]
-    if not expired:
-      return []
-    self.cleanup_orphaned_commands(expired)
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute("DELETE FROM cluster_nodes WHERE node_id = ANY(%s)", (expired,))
-    self.log.info("Expired %d offline node(s)" % len(expired))
+    if expired:
+      self.log.info("Expired %d offline node(s)" % len(expired))
     return expired
 
   def cleanup_orphaned_commands(self, node_ids):
@@ -3026,8 +3112,16 @@ class PostgreSQLJobDatabase:
         cur.execute("DELETE FROM node_commands WHERE node_id = ANY(%s)", (node_ids,))
         return cur.rowcount
 
-  def get_logs_for_archival(self, before_days):
-    """Return log rows older than before_days, ordered by node_id then timestamp."""
+  def archive_logs(self, before_days, write_batch):
+    """Move log rows older than *before_days* out of the DB through *write_batch*.
+
+    In one transaction: lock the aged rows (``FOR UPDATE SKIP LOCKED``, so
+    nodes archiving at the same time never write the same row twice), pass
+    them to ``write_batch(rows)``, then delete exactly the ids it returns,
+    i.e. the rows it wrote to an archive. Rows that cross the cutoff while
+    this runs are not selected, so they are never deleted unarchived.
+    Returns the number of rows deleted.
+    """
     with self._conn() as conn:
       with conn.cursor() as cur:
         cur.execute(
@@ -3036,19 +3130,17 @@ class PostgreSQLJobDatabase:
           FROM logs
           WHERE timestamp < NOW() - make_interval(days => %s)
           ORDER BY node_id, timestamp
+          FOR UPDATE SKIP LOCKED
           """,
           (before_days,),
         )
-        return [dict(r) for r in cur.fetchall()]
-
-  def delete_logs_before(self, before_days):
-    """Delete log rows older than before_days. Returns count deleted."""
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute(
-          "DELETE FROM logs WHERE timestamp < NOW() - make_interval(days => %s)",
-          (before_days,),
-        )
+        rows = [dict(r) for r in cur.fetchall()]
+        if not rows:
+          return 0
+        archived_ids = sorted(set(write_batch(rows) or ()))
+        if not archived_ids:
+          return 0
+        cur.execute("DELETE FROM logs WHERE id = ANY(%s)", (archived_ids,))
         return cur.rowcount
 
   def requeue_job(self, job_id):
@@ -3436,33 +3528,37 @@ class PostgreSQLJobDatabase:
     Returns the open connection on success (caller must release); None when
     another node already holds it.
     """
-    conn = self._pool.getconn()
+    conn = self._getconn()
     try:
       with conn.cursor() as cur:
         cur.execute("SELECT pg_try_advisory_lock(%s) AS ok", (self._AUDIT_ENUMERATE_LOCK_KEY,))
         ok = cur.fetchone()["ok"]
       if not ok:
-        self._pool.putconn(conn)
+        self._putconn(conn)
         return None
       return conn
     except Exception:
-      self._pool.putconn(conn)
+      self._putconn(conn)
       raise
 
   def release_audit_enumerate_lock(self, conn):
     if conn is None:
       return
+    unlocked = False
     try:
       with conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_unlock(%s)", (self._AUDIT_ENUMERATE_LOCK_KEY,))
       conn.commit()
+      unlocked = True
     except Exception:
       try:
         conn.rollback()
       except Exception:
         pass
     finally:
-      self._pool.putconn(conn)
+      # A session lock that failed to unlock must not go back into the pool,
+      # or it stays held for as long as that connection lives.
+      self._putconn(conn, close=not unlocked)
 
   def upsert_finding(self, kind, path, details, audit_id=None):
     """Insert or refresh a finding; reopens dismissed/resolved findings if they recur.
