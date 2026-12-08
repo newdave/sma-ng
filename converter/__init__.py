@@ -96,7 +96,7 @@ class Converter:
 
     Returns a flat list of strings suitable for passing to FFMpeg.convert().
     """
-    format_options = None
+    format_options = []
     audio_options = []
     video_options = []
     subtitle_options = []

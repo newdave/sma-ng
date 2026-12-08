@@ -75,6 +75,14 @@ def test_tag_collision_names_built_from_base(tmp_path):
   assert renames[0][1] == str(tmp_path / "movie.mp4.tag.3")
 
 
+def test_parse_options_without_format_key(tmp_path):
+  src = tmp_path / "a.mkv"
+  src.write_bytes(b"x")
+  opts = _converter().parse_options({"source": [str(src)], "video": {"codec": "copy"}})
+  assert "-f" not in opts
+  assert "-i" in opts
+
+
 def test_stream_repr_with_none_fields():
   for kind in ("audio", "video", "subtitle"):
     s = MediaStreamInfo()
