@@ -1,0 +1,31 @@
+tests/test_integration_fixes.py
+  s_98a439840fd088::t_e4da4e24b8fdcb 274-292
+docs/configuration.md
+  s_98a439840fd088::t_23a2a2d7b555c1 926,928,984,1009,1024
+resources/readsettings.py
+  s_98a439840fd088::t_2b569bbd35ed3a 801-808,811-820,835,869,912,942,944-945,948
+resources/config_schema.py
+  s_98a439840fd088::t_2b569bbd35ed3a 25,762-764
+  s_98a439840fd088::t_0cbdce1b39af6d 739-758,770-774,793-797,811-815,832-836,855-858
+  s_98a439840fd088::t_446cf2d8d30381 859
+docs/integrations.md
+  s_98a439840fd088::t_23a2a2d7b555c1 48
+tests/test_config_schema.py
+  s_98a439840fd088::t_23a2a2d7b555c1 287-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "604bfbce28f9936052aeeba101af775affb1ae6c",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
