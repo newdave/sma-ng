@@ -412,6 +412,22 @@ class TestComposeBaseService:
     assert any("daemon.env" in str(e) for e in env_file)
 
 
+class TestDockerfileAppOwnership:
+  def test_app_not_rechowned(self, dockerfile):
+    # COPY --chown already owns /app; a recursive chown would store the tree twice in the layers.
+    for instr, rest in dockerfile:
+      if instr == "RUN" and "chown -R" in rest:
+        assert "/app" not in rest.split("chown -R", 1)[1]
+
+  def test_pip_install_build_artifacts_removed(self, dockerfile):
+    run = next(rest for i, rest in dockerfile if i == "RUN" and "pip install" in rest and "/app" in rest and "--no-deps" in rest)
+    assert "rm -rf /app/build /app/*.egg-info" in run
+
+  def test_rewritten_entry_scripts_stay_owned_by_ubuntu(self, dockerfile):
+    run = next(rest for i, rest in dockerfile if i == "RUN" and "#!/venv/bin/python3" in rest)
+    assert "chown ubuntu:ubuntu" in run
+
+
 class TestComposeSharedAnchor:
   def test_every_service_merges_the_shared_block(self, compose):
     shared = compose["x-sma-common"]

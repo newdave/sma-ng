@@ -367,7 +367,8 @@ RUN find /app -maxdepth 1 -type f \( \
     -name 'daemon.py' -o \
     -name 'manual.py' -o \
     -name 'rename.py' \
-    \) -exec sed -i '1s|^#!/opt/sma/venv/bin/python3$|#!/venv/bin/python3|' {} +
+    \) -exec sed -i '1s|^#!/opt/sma/venv/bin/python3$|#!/venv/bin/python3|' {} + \
+    -exec chown ubuntu:ubuntu {} +
 
 # Register the sma-ng package metadata in the venv so
 # importlib.metadata.version("sma-ng") at runtime returns the real version
@@ -375,7 +376,10 @@ RUN find /app -maxdepth 1 -type f \( \
 # the admin UI's per-node version column useless and hides image lag from
 # operators). --no-deps avoids reinstalling anything from requirements.txt;
 # --no-build-isolation reuses the already-installed setuptools.
-RUN /venv/bin/pip install --no-cache-dir --no-deps --no-build-isolation /app
+# The build leaves root-owned build/ and *.egg-info in /app; the metadata now
+# lives in the venv, so remove them rather than re-chowning the whole tree.
+RUN /venv/bin/pip install --no-cache-dir --no-deps --no-build-isolation /app \
+    && rm -rf /app/build /app/*.egg-info
 
 # Bake the source commit into the image so the running daemon can report it
 # via /health and /status. The semver alone (importlib.metadata) can't
@@ -400,7 +404,7 @@ RUN sed "s|@SMA_GIT_SHA@|${SMA_GIT_SHA}|" /usr/local/bin/sma-host > /tmp/sma-hos
 
 # Runtime directories (seeded at startup via entrypoint; override with volume mounts)
 RUN mkdir -p /config /logs /data /mnt /transcode \
-    && chown -R ubuntu:ubuntu /config /logs /data /app
+    && chown -R ubuntu:ubuntu /config /logs /data
 
 VOLUME ["/config", "/logs", "/data", "/mnt", "/transcode"]
 
