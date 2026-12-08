@@ -1,0 +1,73 @@
+tests/test_daemon.py
+  s_98a439840fd088::t_41f06148454def 3439-3443
+resources/daemon/constants.py
+  s_98a439840fd088::t_30d0f82bc4b679 47
+resources/config_schema.py
+  s_98a439840fd088::t_41f06148454def 1042-1046,1129-1157
+  s_98a439840fd088::t_8beeba53840591 1158-1159
+resources/daemon/config.py
+  s_98a439840fd088::t_41f06148454def 42-51,302,552-556
+  s_98a439840fd088::t_c2d29dd27f16c2 557
+CHANGELOG.md
+  s_98a439840fd088::t_41f06148454def 3-9
+resources/daemon/webhook_parsing.py
+  s_98a439840fd088::t_41f06148454def 10-11,22-24,60-81,102-105,153-155,168-169,174-176,220-222,235-236,241
+tests/test_config_schema.py
+  s_98a439840fd088::t_41f06148454def 35-72
+setup/sma-ng.yml.sample
+  s_98a439840fd088::t_41f06148454def 15
+docs/configuration.md
+  s_98a439840fd088::t_41f06148454def 79
+resources/daemon/server.py
+  s_98a439840fd088::t_41f06148454def 22,43-51,128-130,140-141,419-464,544-551,553-554,696
+tests/test_handler.py
+  s_98a439840fd088::t_41f06148454def 99-100,320-445,1357-1381,2194-2211,2390-2478,2733-2735,2756,2760-2762,2818,2822-2824,3854-3886
+  s_98a439840fd088::t_62fecae26e6bef 3887
+.release-please-manifest.json
+  s_98a439840fd088::t_41f06148454def 2
+resources/daemon/log_archiver.py
+  s_98a439840fd088::t_41f06148454def 51
+tests/test_daemon_entry.py
+  s_98a439840fd088::t_41f06148454def 469-490
+docs/daemon.md
+  s_98a439840fd088::t_41f06148454def 127-129,202,282-283,322,436,453-515,608
+resources/daemon/handler.py
+  s_98a439840fd088::t_41f06148454def 11,52,123-131,364-367,397-399,402-404,412,446-461,468,482-546,548-552,560-564,568-571,610-617,1311-1317,1344-1350,1504-1506,1792,2016,2034,2119,2122-2123,2135,2138-2139,2153,2161,2174-2180,2255,2258-2259
+tests/test_log_archiver.py
+  s_98a439840fd088::t_41f06148454def 15,242-248
+  s_98a439840fd088::t_26a1581656b395 249
+daemon.py
+  s_98a439840fd088::t_41f06148454def 82-89,271
+tests/test_cluster.py
+  s_98a439840fd088::t_41f06148454def 132-156
+tests/test_handler_jobs_api.py
+  s_98a439840fd088::t_41f06148454def 85-136
+tests/test_server.py
+  s_98a439840fd088::t_41f06148454def 653-672,712,735,778-935,1009,1013-1014
+pyproject.toml
+  s_98a439840fd088::t_41f06148454def 7
+resources/yamlconfig.py
+  s_98a439840fd088::t_4ebdb253fa0bba 117
+  s_98a439840fd088::t_6918f03067b60f 138
+  s_98a439840fd088::t_f5a94c7cb7b270 139
+docs/openapi.yaml
+  s_98a439840fd088::t_41f06148454def 14-18,20-22,64-66,89-94,1868-1870
+resources/daemon/queueing.py
+  s_98a439840fd088::t_41f06148454def 120-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ffde9ffebfaff533a3560dccf224f400f30903e5",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
