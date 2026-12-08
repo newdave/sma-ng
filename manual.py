@@ -17,6 +17,7 @@ import os
 import signal
 import struct
 import sys
+import tempfile
 import time
 
 import guessit
@@ -465,23 +466,6 @@ def checkAlreadyProcessed(inputfile, processedList):
   return inputfile in processedList
 
 
-def loadProcessedArchive(processedArchive):
-  """Load the JSON archive list. A corrupt or non-list archive is backed up to ``<archive>.corrupt`` and treated as empty."""
-  try:
-    with open(processedArchive, encoding="utf8") as pa:
-      data = json.load(pa)
-    if not isinstance(data, list):
-      raise ValueError("archive is not a JSON list")
-    return data
-  except (ValueError, OSError) as exc:
-    log.error("Processed archive %s is unreadable (%s), starting with an empty archive" % (processedArchive, exc))
-    try:
-      os.replace(processedArchive, "%s.corrupt" % processedArchive)
-    except OSError:
-      pass
-    return []
-
-
 def resolveInputPath(path):
   """Return *path* as is when it exists (so names containing ``[...]`` resolve to themselves), else its first glob match."""
   if os.path.exists(path):
@@ -493,20 +477,36 @@ def resolveInputPath(path):
 
 
 def loadProcessedArchive(processedArchive):
-  """Load the JSON archive list. A corrupt or non-list archive is backed up to ``<archive>.corrupt`` and treated as empty."""
+  """Load the JSON archive list of path strings.
+
+  A transient read error (OSError) logs one line and returns an empty list without touching the file. Invalid JSON or
+  non-list content is moved aside to ``<archive>.corrupt-<timestamp>`` and treated as empty. Non-string entries are
+  dropped.
+  """
   try:
     with open(processedArchive, encoding="utf8") as pa:
       data = json.load(pa)
     if not isinstance(data, list):
       raise ValueError("archive is not a JSON list")
-    return data
-  except (ValueError, OSError) as exc:
-    log.error("Processed archive %s is unreadable (%s), starting with an empty archive" % (processedArchive, exc))
+  except OSError as exc:
+    log.error("Processed archive %s could not be read (%s), starting with an empty archive" % (processedArchive, exc))
+    return []
+  except ValueError as exc:
+    backup = "%s.corrupt-%s" % (processedArchive, time.strftime("%Y%m%d-%H%M%S"))
+    number = 2
+    while os.path.exists(backup):
+      backup = "%s.corrupt-%s.%d" % (processedArchive, time.strftime("%Y%m%d-%H%M%S"), number)
+      number += 1
+    log.error("Processed archive %s is invalid (%s), backing it up to %s and starting empty" % (processedArchive, exc, backup))
     try:
-      os.replace(processedArchive, "%s.corrupt" % processedArchive)
+      os.replace(processedArchive, backup)
     except OSError:
       pass
     return []
+  entries = [item for item in data if isinstance(item, str)]
+  if len(entries) != len(data):
+    log.warning("Processed archive %s: ignored %d non-string entries" % (processedArchive, len(data) - len(entries)))
+  return entries
 
 
 def addtoProcessedArchive(files, processedList, processedArchive):
@@ -523,10 +523,17 @@ def addtoProcessedArchive(files, processedList, processedArchive):
 
   processedList.extend(files)
   # Write beside the archive and swap it in, so a crash never leaves a truncated archive.
-  tmp = "%s.tmp" % processedArchive
-  with open(tmp, "w", encoding="utf8") as pa:
-    json.dump(sorted(set(processedList)), pa, indent=4)
-  os.replace(tmp, processedArchive)
+  fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(processedArchive)), prefix=".processed-", suffix=".tmp")
+  try:
+    with os.fdopen(fd, "w", encoding="utf8") as pa:
+      json.dump(sorted({f for f in processedList if isinstance(f, str)}), pa, indent=4)
+    os.replace(tmp, processedArchive)
+  except BaseException:
+    try:
+      os.remove(tmp)
+    except OSError:
+      pass
+    raise
   log.debug("Adding %s to processed archive %s" % (files, processedArchive))
 
 
@@ -1203,12 +1210,7 @@ def main():
   # Establish the path we will be working with
   if args["input"]:
     path = str(args["input"])
-    if not os.path.exists(path):
-      # Only glob when the literal path is absent, so names containing [...] resolve to themselves.
-      try:
-        path = glob.glob(path)[0]
-      except Exception:
-        pass
+    path = resolveInputPath(path)
   else:
     path = getValue("Enter path to file")
 

@@ -95,7 +95,32 @@ class TestProcessedArchiveRecovery:
     archive = tmp_path / "a.json"
     archive.write_text(content)
     assert loadProcessedArchive(str(archive)) == []
-    assert (tmp_path / "a.json.corrupt").read_text() == content
+    backups = [f for f in os.listdir(tmp_path) if f.startswith("a.json.corrupt-")]
+    assert len(backups) == 1
+    assert (tmp_path / backups[0]).read_text() == content
+
+  def test_second_corruption_does_not_overwrite_first_backup(self, tmp_path):
+    archive = tmp_path / "a.json"
+    for content in ("{one", "{two"):
+      archive.write_text(content)
+      loadProcessedArchive(str(archive))
+    backups = sorted(f for f in os.listdir(tmp_path) if f.startswith("a.json.corrupt-"))
+    assert sorted((tmp_path / b).read_text() for b in backups) == ["{one", "{two"]
+
+  def test_read_error_does_not_rename_archive(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4"]')
+    with patch("builtins.open", side_effect=PermissionError("denied")):
+      assert loadProcessedArchive(str(archive)) == []
+    assert os.listdir(tmp_path) == ["a.json"]
+
+  def test_non_string_entries_are_dropped(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4", 5, null, ["y"]]')
+    lst = loadProcessedArchive(str(archive))
+    assert lst == ["/x.mp4"]
+    addtoProcessedArchive(["/n.mp4"], lst, str(archive))
+    assert json.loads(archive.read_text()) == ["/n.mp4", "/x.mp4"]
 
   def test_write_is_atomic_and_leaves_no_temp(self, tmp_path):
     archive = tmp_path / "a.json"
@@ -891,6 +916,22 @@ class TestMain:
         with patch("manual.MediaProcessor", return_value=mock_mp):
           with patch("manual.processFile", return_value=True):
             main()
+
+  def test_main_resolves_input_through_resolve_input_path(self, tmp_path):
+    fake_file = tmp_path / "Movie [1080p].mkv"
+    fake_file.write_bytes(b"fake")
+    (tmp_path / "Movie 1.mkv").write_bytes(b"other")
+    mock_mp = MagicMock()
+    mock_mp.isValidSource.return_value = MagicMock()
+    mock_mp.settings = self._mock_settings()
+    with patch("sys.argv", ["manual.py", "-i", str(fake_file), "-a"]):
+      with patch("manual.ReadSettings", return_value=self._mock_settings()):
+        with patch("manual.MediaProcessor", return_value=mock_mp):
+          with patch("manual.resolveInputPath", wraps=resolveInputPath) as resolver:
+            with patch("manual.processFile", return_value=True) as proc:
+              main()
+    resolver.assert_called_once_with(str(fake_file))
+    assert proc.call_args[0][0] == str(fake_file)
 
   def test_nonexistent_file_logs_message(self, capsys):
     with patch("sys.argv", ["manual.py", "-i", "/nonexistent/path.mkv"]):
