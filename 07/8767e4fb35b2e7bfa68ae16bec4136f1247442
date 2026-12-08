@@ -1,0 +1,25 @@
+docs/daemon.md
+  s_f1f6fc3326658c::t_b54649b837bbdd 1375-1379,1448-1449
+resources/daemon/threads.py
+  s_f1f6fc3326658c::t_b54649b837bbdd 144,154,157-160
+tests/test_threads.py
+  s_f1f6fc3326658c::t_9646360f749966 702-705,711,1365,1381
+  s_f1f6fc3326658c::t_038652191b3292 1317,1321-1359
+  s_f1f6fc3326658c::t_09f349649f9610 1360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "078767e4fb35b2e7bfa68ae16bec4136f1247442",
+  "prompts": {},
+  "sessions": {
+    "s_f1f6fc3326658c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a649448-44f6-42c4-b247-aacdc4ab0459",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
