@@ -1,0 +1,29 @@
+docs/architecture.md
+  s_96680baba0d6fc::t_0cebd5dcdd4ced 108-110
+docs/configuration.md
+  s_96680baba0d6fc::t_d60f9861347c6b 177-188,192-193,195-196
+docs/getting-started.md
+  s_96680baba0d6fc::t_f8d473b467c31e 613-615
+docs/troubleshooting.md
+  s_96680baba0d6fc::t_8445a697a72d6f 389-391,393-394
+resources/mediaprocessor.py
+  s_96680baba0d6fc::t_1cc7fff8f9e8ca 1153,1530,1558,5844,5854-5858,5913-5915,5920-5930
+tests/test_mediaprocessor_pipeline_fixes.py
+  s_96680baba0d6fc::t_d8fad9f694901c 579-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7e2e1f827005fe738063a8838eef4583906e3542",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
