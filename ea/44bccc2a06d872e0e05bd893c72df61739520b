@@ -1,0 +1,26 @@
+resources/library_audit/probes.py
+  s_98a439840fd088::t_8910677d8a0fe3 7,23-63,78-80,86-94,113-114,276
+resources/library_audit/engine.py
+  s_98a439840fd088::t_9660c2f3e79834 28,38-54,145-147,214,327-342,345,349-350,354
+  s_98a439840fd088::t_9b612c496cefb9 355
+docs/library-audit.md
+  s_98a439840fd088::t_9b612c496cefb9 19,186-189
+tests/test_library_audit_engine.py
+  s_98a439840fd088::t_23c4d24ea0958b 569,789,1409-1516
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ea44bccc2a06d872e0e05bd893c72df61739520b",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
