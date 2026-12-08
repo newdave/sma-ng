@@ -1,0 +1,32 @@
+docs/daemon.md
+  s_98a439840fd088::t_0da39574409edd 284-285,324
+resources/daemon/handler.py
+  s_98a439840fd088::t_42149d38021d2f 2108-2111,2113
+  s_98a439840fd088::t_3107887a722cce 2112
+resources/daemon/webhook_parsing.py
+  s_98a439840fd088::t_a84c13c409190c 85
+  s_98a439840fd088::t_3fb73b482ee99a 10-11
+tests/test_handler.py
+  s_98a439840fd088::t_260d81515807d7 99-100
+  s_98a439840fd088::t_dc18228a76e46b 1292-1297
+docs/openapi.yaml
+  s_98a439840fd088::t_0da39574409edd 57-59,82-87
+tests/test_handler_jobs_api.py
+  s_98a439840fd088::t_45152cb968fcee 85-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e42a694e55dce6ccb09b84a9ee3abf7abf76be39",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
