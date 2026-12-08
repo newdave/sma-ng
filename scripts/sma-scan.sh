@@ -96,7 +96,7 @@ candidates=()
 skipped_ext=0
 while IFS= read -r -d '' filepath; do
     ext="${filepath##*.}"
-    if echo "${ext,,}" | grep -qE "$skip_pattern"; then
+    if grep -qE "$skip_pattern" <<< "${ext,,}"; then
         (( skipped_ext++ )) || true
     else
         candidates+=("$filepath")

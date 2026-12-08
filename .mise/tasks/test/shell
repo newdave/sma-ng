@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Prefer the venv's pinned shellcheck-py (same version as the pre-commit hook)
 # so local runs and CI agree; fall back to one on PATH.
-SHELLCHECK="${VIRTUAL_ENV:-venv}/bin/shellcheck"
+SHELLCHECK="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/venv/bin/shellcheck"
 [ -x "$SHELLCHECK" ] || SHELLCHECK=$(command -v shellcheck || true)
 [ -n "$SHELLCHECK" ] || {
   echo "shellcheck is not installed (mise run setup:deps:dev installs the pinned version)" >&2
@@ -21,7 +21,7 @@ while IFS= read -r f; do
     *.sh) files+=("$f") ;;
     .mise/tasks/*)
       # Only shell task scripts (skip any Python helpers kept in the tree).
-      if head -n 1 "$f" | grep -Eq '^#!.*(ba|da|z)?sh'; then
+      if grep -Eq '^#!.*(ba|da|z)?sh' <<< "$(head -n 1 "$f")"; then
         files+=("$f")
       fi
       ;;
@@ -30,6 +30,7 @@ done < <(git ls-files)
 
 [ "${#files[@]}" -gt 0 ] || { echo "no shell scripts found" >&2; exit 2; }
 
+echo "shellcheck binary: $SHELLCHECK ($("$SHELLCHECK" --version | sed -n 's/^version: //p'))"
 # -P SCRIPTDIR resolves `source ../lib/x.sh` relative to each script.
 "$SHELLCHECK" -x -P SCRIPTDIR "${files[@]}"
 echo "shellcheck: ${#files[@]} files clean"
