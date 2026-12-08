@@ -1355,7 +1355,8 @@
                                 }
                                 this.$nextTick(() => this.scrollLogToBottom());
                             }
-                            if (d.file_size != null) this.logViewer.fileSize = d.file_size;
+                            const next = d.next_offset != null ? d.next_offset : d.file_size;
+                            if (next != null) this.logViewer.fileSize = next;
                         }
                     } catch (_) { }
                 },

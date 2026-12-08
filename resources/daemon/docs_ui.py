@@ -1,6 +1,7 @@
 import html as _html
 import os
 import re as _re
+import threading
 from pathlib import Path
 
 import mistune
@@ -139,28 +140,55 @@ def _inline(text):
   return rendered
 
 
+_RENDER_CACHE_MAX = 64
+_render_cache = {}
+_file_cache = {}
+_cache_lock = threading.Lock()
+
+
+def _read_text_cached(path):
+  """Return a file's text, re-reading only when its mtime or size changes."""
+  st = os.stat(path)
+  key = (st.st_mtime_ns, st.st_size)
+  with _cache_lock:
+    hit = _file_cache.get(path)
+  if hit is not None and hit[0] == key:
+    return hit[1]
+  with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+  with _cache_lock:
+    _file_cache[path] = (key, text)
+  return text
+
+
 def _render_markdown_to_html(md_text):
-  return _md(md_text)
+  """Render Markdown to HTML, memoised by content so unchanged pages are not re-parsed."""
+  with _cache_lock:
+    hit = _render_cache.get(md_text)
+  if hit is not None:
+    return hit
+  rendered = str(_md(md_text))
+  with _cache_lock:
+    if len(_render_cache) >= _RENDER_CACHE_MAX:
+      _render_cache.clear()
+    _render_cache[md_text] = rendered
+  return rendered
 
 
 def _load_dashboard_html():
-  with open(DASHBOARD_HTML_PATH, "r", encoding="utf-8") as f:
-    return f.read()
+  return _read_text_cached(DASHBOARD_HTML_PATH)
 
 
 def _load_admin_html():
-  with open(ADMIN_HTML_PATH, "r", encoding="utf-8") as f:
-    return f.read()
+  return _read_text_cached(ADMIN_HTML_PATH)
 
 
 def _load_metrics_html():
-  with open(METRICS_HTML_PATH, "r", encoding="utf-8") as f:
-    return f.read()
+  return _read_text_cached(METRICS_HTML_PATH)
 
 
 def _load_docs_template(active_slug="index", version="unknown"):
-  with open(DOCS_TEMPLATE_PATH, "r", encoding="utf-8") as f:
-    template = f.read()
+  template = _read_text_cached(DOCS_TEMPLATE_PATH)
   nav_items = []
   for slug, title in DOC_PAGES:
     href = "/docs" if slug == "index" else "/docs/" + slug

@@ -170,7 +170,7 @@ returns more detail when credentials are supplied.
 | `GET` | `/jobs/<id>/ffmpeg-stderr` | Yes | Stored ffmpeg stderr of a failed conversion, as text |
 | `GET` | `/paths` | Yes | Path roots this daemon serves (routing, scan, audit and path-rewrite sources) |
 | `GET` | `/configs` | Yes | Loaded config, default arguments, routing rules and job status |
-| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `?path=/dir` |
+| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `path`, `limit`, `offset` |
 | `GET` | `/scan` | Yes | Filter unscanned paths. Query: `?path=/a.mkv&path=/b.mkv` |
 | `GET` | `/logs` | Yes | List log files with metadata |
 | `GET` | `/logs/<name>` | Yes | Log content. Query: `lines`, `level`, `job_id`, `offset` |
@@ -222,8 +222,8 @@ The node actions are described under [Node Management](#node-management). The `d
 caller from the optional `X-Actor` request header (default `admin-ui` or `api`).
 
 **`GET /jobs` parameters:** `status` is one of `pending`, `running`, `completed`, `failed` or `cancelled`. `search`
-matches part of the path; it ignores `offset` and returns at least 200 rows. `profile` (alias `library`) matches the
-routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
+matches part of the path, case-insensitively and literally (`%` and `_` are not wildcards); it ignores `offset` and returns at least 200 rows. `profile` (alias
+`library`) matches the routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
 or `status`; an unknown value falls back to `created`. Rows use an explicit column list that omits `ffmpeg_stderr` and
 the captured `output` (up to 1 MiB each per job). Read them with `GET /jobs/<id>/ffmpeg-stderr` and
 `GET /jobs/<id>/output`. `limit` defaults to `100`, and values above `500` are clamped to `500`.
@@ -290,7 +290,7 @@ counters; an unrecognised value is recorded as `webhook` (`cli` for `POST /jobs`
 
 | Code | Meaning |
 | ---- | ------- |
-| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts. |
+| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts; `skipped` lists at most 1000 entries (`skipped_truncated` is `true` when more were skipped, and `skipped_count` stays exact). |
 | `200` | Not queued: `{"status": "duplicate"}` (already pending or running), `{"status": "skipped", "reason": ...}` (`same_as_output_extension`, `recycle_bin` or `recently_completed`), or `{"status": "empty"}` (a directory without media files). |
 | `400` | Invalid body, a forbidden argument, a path that does not exist or lies in a recycle bin, a `config` that is not the daemon's own, or `reason: no_routing_match` under `strict-routing`. |
 | `401` | Missing or invalid credentials. |
@@ -444,6 +444,10 @@ Trust comes with three caveats:
   `127.0.0.1` never matches. List real LAN ranges only, or run with `network_mode: host`.
 - `0.0.0.0/0` or `::/0` turns authentication off for everyone. The daemon start log shows how many trusted
   networks are exempt.
+
+`/browse` pages its listing, directories first and then files: `limit` defaults to `5000` (maximum `20000`) and
+`offset` to `0`. The response carries `total`, `offset`, `limit` and `has_more`; request the next page with
+`offset` set to the number of entries already received.
 
 `/browse` only lists paths inside the configured routing and scan roots (symlinks are resolved first). A path outside
 them returns `403`. Parent directories of a root can be listed to navigate down, but show only the entries leading to a
@@ -728,7 +732,7 @@ Structured timestamps returned by the daemon API use the daemon host's local tim
 | `lines` | `500` | Maximum lines to return (newest; max 2000) |
 | `level` | — | Minimum log level filter: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `job_id` | — | Filter entries to a specific job; scans the live file and rotated backups |
-| `offset` | — | Return content starting from this byte offset (auto-resets on log rotation) |
+| `offset` | — | Return content from this byte offset, at most 2 MiB per request (auto-resets on log rotation) |
 
 With `job_id`, the daemon streams the live log and its rotated backups (`<log>.1` to `<log>.5`, at most 10 MB each)
 instead of only the last lines, so jobs that scrolled out of the tail still return their entries (oldest first, newest
@@ -740,7 +744,9 @@ instead of only the last lines, so jobs that scrolled out of the tail still retu
 curl -H "X-API-Key: SECRET" "http://localhost:8585/logs/sma-ng/tail?offset=51200"
 ```
 
-Use the `file_size` from each response as the `offset` for the next request. The `offset` parameter is required; a
+Use `next_offset` from each response as the `offset` for the next request (it is absent only on a plain tail read; fall
+back to `file_size` then). A single poll reads at most 2 MiB, cut at the last complete line, so a large backlog arrives
+over several polls and `next_offset` can be smaller than `file_size`. The `offset` parameter is required; a
 request without it returns `400`. If the offset is larger than the file (the log rotated), reading restarts at the
 beginning. The dashboard log viewer uses this automatically in live mode.
 
