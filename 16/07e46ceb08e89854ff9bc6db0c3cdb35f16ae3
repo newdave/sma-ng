@@ -1,0 +1,37 @@
+docs/getting-started.md
+  s_96680baba0d6fc::t_056035929be62c 23
+pyproject.toml
+  s_96680baba0d6fc::t_91b5bf2ebb5820 55
+resources/daemon/db.py
+  s_96680baba0d6fc::t_d2860000c95e6c 388,1578,1589-1590,1592,1600-1601,1603-1608,1619,1625,1628-1632,1658
+setup/requirements.lock
+  s_96680baba0d6fc::t_e2bbcf5df892f8 333-335,337-408,850,862-864
+setup/requirements.txt
+  s_96680baba0d6fc::t_2fdd1156282b16 17
+tests/conftest.py
+  s_96680baba0d6fc::t_1564125ba81c9d 242,244
+tests/test_daemon.py
+  s_96680baba0d6fc::t_18b7bc0bdf6d8c 960,972,974,989,1102,1104,1117,1131,1137,1140-1141,1150,1152,1154,1167,1170,2062,2064,2069-2070,3895-3896
+tests/test_db_job_kinds.py
+  s_96680baba0d6fc::t_46574673b5265e 229,231,233
+tests/test_job_stats_archive.py
+  s_96680baba0d6fc::t_30c03aa2e1bab4 147,149,157
+tests/test_pg_pool.py
+  s_96680baba0d6fc::t_e30415e8224533 22-23,25-26,32,34,40,43-44,47,52-54,71,75,144,171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1607e46ceb08e89854ff9bc6db0c3cdb35f16ae3",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
