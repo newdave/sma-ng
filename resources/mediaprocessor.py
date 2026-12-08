@@ -4155,8 +4155,9 @@ class MediaProcessor(FileOpsMixin):
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is also supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
-            self.log.debug("Decoder formats:")
-            self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
+            if self.log.isEnabledFor(logging.DEBUG):  # decoder_formats() spawns ffmpeg
+              self.log.debug("Decoder formats:")
+              self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
           else:
             self.log.debug("Decoder %s is supported but cannot support bit depth %d of format %s." % (decoder, bit_depth, pix_fmt))
         break
@@ -4167,8 +4168,9 @@ class MediaProcessor(FileOpsMixin):
           if Converter.decoder(decoder).supportsBitDepth(bit_depth):
             self.log.debug("%s decoder is supported by this ffmpeg build and will also be used [hwaccel-decoders]." % decoder)
             opts.extend(["-vcodec", decoder])
-            self.log.debug("Decoder formats:")
-            self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
+            if self.log.isEnabledFor(logging.DEBUG):  # decoder_formats() spawns ffmpeg
+              self.log.debug("Decoder formats:")
+              self.log.debug(self.converter.ffmpeg.decoder_formats(decoder))
             break
           self.log.debug("Decoder %s is supported but cannot support bit depth %d of format %s." % (decoder, bit_depth, pix_fmt))
     return opts, device

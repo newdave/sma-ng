@@ -1,6 +1,6 @@
 """Extended tests for converter/ffmpeg.py — covers properties and methods not exercised
 by test_ffmpeg.py, including codecs, hwaccels, encoders, decoders, pix_fmts,
-hwaccel_decoder, encoder_formats, decoder_formats, framedata, probe, convert, and thumbnails."""
+hwaccel_decoder, encoder_formats, decoder_formats, framedata, probe, and convert."""
 
 import json
 from unittest.mock import MagicMock, patch
@@ -315,53 +315,6 @@ class TestProbe:
     out.assert_called_once()
     assert result is not None
     assert result.video.codec == "h264"
-
-
-# ---------------------------------------------------------------------------
-# thumbnails
-# ---------------------------------------------------------------------------
-
-
-class TestThumbnails:
-  def test_thumbnails_raises_when_file_missing(self):
-    ff = _make_ffmpeg()
-    with patch("os.path.exists", return_value=False):
-      with pytest.raises(IOError, match="No such file"):
-        ff.thumbnails("nonexistent.mkv", [(5, "/tmp/thumb.jpg")])
-
-  def test_thumbnails_raises_on_ffmpeg_error(self, tmp_path):
-    ff = _make_ffmpeg()
-    src = tmp_path / "video.mkv"
-    src.write_bytes(b"fake")
-    out = str(tmp_path / "thumb.jpg")  # does not actually exist on disk
-
-    mock_proc = MagicMock()
-    mock_proc.communicate.return_value = (b"", b"some stderr")
-    # src exists but out does not — triggers the "Error creating thumbnail" path
-    with patch("os.path.exists", side_effect=lambda p: p == str(src)), patch.object(ff, "_spawn", return_value=mock_proc):
-      with pytest.raises(FFMpegError):
-        ff.thumbnails(str(src), [(5, out)])
-
-  def test_thumbnails_with_size(self, tmp_path):
-    ff = _make_ffmpeg()
-    src = tmp_path / "video.mkv"
-    src.write_bytes(b"fake")
-    out = tmp_path / "thumb.jpg"
-    out.write_bytes(b"fake_thumb")
-
-    mock_proc = MagicMock()
-    mock_proc.communicate.return_value = (b"", b"some output")
-    with patch("os.path.exists", return_value=True), patch.object(ff, "_spawn", return_value=mock_proc):
-      ff.thumbnails(str(src), [(5, str(out), "320x240")])
-    mock_proc.communicate.assert_called_once()
-
-  def test_thumbnail_delegates_to_thumbnails(self, tmp_path):
-    ff = _make_ffmpeg()
-    src = str(tmp_path / "video.mkv")
-    out = str(tmp_path / "thumb.jpg")
-    with patch.object(ff, "thumbnails") as mock_thumbnails:
-      ff.thumbnail(src, 5, out, "320x240")
-    mock_thumbnails.assert_called_once_with(src, [(5, out, "320x240", 4)])
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 """Extended tests for converter/__init__.py covering tag(), convert(), probe(),
-framedata(), thumbnail(), and thumbnails() delegation paths."""
+framedata() delegation paths."""
 
 from unittest.mock import patch
 
@@ -72,26 +72,6 @@ class TestConverterProbeFramedata:
     with patch.object(c.ffmpeg, "framedata", side_effect=FFMpegError("bad")):
       result = c.framedata("movie.mkv")
     assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Converter.thumbnail / thumbnails delegation
-# ---------------------------------------------------------------------------
-
-
-class TestConverterThumbnails:
-  def test_thumbnail_delegates(self):
-    c = _make_converter()
-    with patch.object(c.ffmpeg, "thumbnail") as mock_thumb:
-      c.thumbnail("movie.mkv", 5, "/tmp/out.jpg", "320x240")
-    mock_thumb.assert_called_once_with("movie.mkv", 5, "/tmp/out.jpg", "320x240", 4)
-
-  def test_thumbnails_delegates(self):
-    c = _make_converter()
-    opts = [(5, "/tmp/t1.jpg"), (10, "/tmp/t2.jpg")]
-    with patch.object(c.ffmpeg, "thumbnails") as mock_thumbs:
-      c.thumbnails("movie.mkv", opts)
-    mock_thumbs.assert_called_once_with("movie.mkv", opts)
 
 
 # ---------------------------------------------------------------------------
