@@ -79,20 +79,23 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
   return default
 
 
-def _log_auth_summary(log, path_config_manager, api_key, basic_auth):
-  """Log the authentication mode and the Host allow-list (or that keyless access is open to DNS rebinding)."""
+def _log_auth_summary(log, path_config_manager, mode):
+  """Log the authentication mode and the Host allow-list (or that keyless access is open to DNS rebinding).
+
+  *mode* is ``"api-key"``, ``"basic"`` or None; the credentials themselves are never passed in.
+  """
   trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
   exempt = "; %d trusted network(s) exempt: %s" % (len(trusted), ", ".join(str(n) for n in trusted)) if trusted else ""
-  if api_key:
+  if mode == "api-key":
     log.info("Authentication: ENABLED (API key required%s)" % exempt)
-  elif basic_auth:
+  elif mode == "basic":
     log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
   else:
     log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
   allowed_hosts = list(getattr(path_config_manager, "allowed_hosts", None) or [])
   if allowed_hosts:
     log.info("Host allow-list: %d name(s)" % len(allowed_hosts))
-  elif trusted or not (api_key or basic_auth):
+  elif trusted or mode is None:
     log.warning("Keyless access is open to DNS rebinding: set daemon.allowed-hosts to the host names clients use (see docs/daemon.md)")
 
 
@@ -269,7 +272,7 @@ def main():
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
     log.debug("Job timeout: disabled")
-  _log_auth_summary(log, path_config_manager, api_key, basic_auth)
+  _log_auth_summary(log, path_config_manager, "api-key" if api_key else "basic" if basic_auth else None)
 
   # Show config mappings
   log.debug("Config to log file mappings:")

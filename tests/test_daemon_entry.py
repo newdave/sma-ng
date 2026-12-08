@@ -480,23 +480,29 @@ class TestLogAuthSummary:
 
   def test_allow_list_count_is_logged(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(allowed=["sma-ng", "sma.lan"]), None, None)
+    daemon_entry._log_auth_summary(log, self._pcm(allowed=["sma-ng", "sma.lan"]), None)
     log.info.assert_any_call("Host allow-list: 2 name(s)")
     log.warning.assert_not_called()
 
   def test_no_auth_and_empty_list_warns_once(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(), None, None)
+    daemon_entry._log_auth_summary(log, self._pcm(), None)
     log.warning.assert_called_once()
     assert "DNS rebinding" in log.warning.call_args.args[0] and "daemon.allowed-hosts" in log.warning.call_args.args[0]
 
   def test_trusted_networks_and_empty_list_warns(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(trusted=["10.0.0.0/8"]), "key", None)
+    daemon_entry._log_auth_summary(log, self._pcm(trusted=["10.0.0.0/8"]), "api-key")
     log.warning.assert_called_once()
 
   def test_key_without_trusted_networks_does_not_warn(self):
     log = MagicMock()
-    daemon_entry._log_auth_summary(log, self._pcm(), "key", None)
+    daemon_entry._log_auth_summary(log, self._pcm(), "api-key")
     log.info.assert_called_once_with("Authentication: ENABLED (API key required)")
+    log.warning.assert_not_called()
+
+  def test_basic_auth_mode_is_logged(self):
+    log = MagicMock()
+    daemon_entry._log_auth_summary(log, self._pcm(), "basic")
+    log.info.assert_called_once_with("Authentication: ENABLED (HTTP Basic Auth required)")
     log.warning.assert_not_called()
