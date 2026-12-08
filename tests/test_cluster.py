@@ -30,6 +30,8 @@ from resources.daemon.worker import ConversionWorker, WorkerPool
 # Helpers
 # ---------------------------------------------------------------------------
 
+_STARTED_AT = datetime(2026, 1, 1, tzinfo=UTC)
+
 
 def _make_pool(worker_count=2):
   """Build a WorkerPool with all dependencies mocked, returning (pool, mock_workers)."""
@@ -469,7 +471,7 @@ class TestNodeCommandsDB:
 
   def test_send_node_command_inserts_pending_row(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "localhost", 2, None)
+    job_db.heartbeat(node, "localhost", 2, _STARTED_AT)
     targets = job_db.send_node_command(node, "drain")
     assert node in targets
     cmd = job_db.poll_node_command(node)
@@ -479,7 +481,7 @@ class TestNodeCommandsDB:
 
   def test_poll_node_command_marks_executing(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "localhost", 2, None)
+    job_db.heartbeat(node, "localhost", 2, _STARTED_AT)
     job_db.send_node_command(node, "pause")
     cmd = job_db.poll_node_command(node)
     assert cmd is not None
@@ -493,7 +495,7 @@ class TestNodeCommandsDB:
 
   def test_ack_node_command_done_updates_status(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "localhost", 2, None)
+    job_db.heartbeat(node, "localhost", 2, _STARTED_AT)
     job_db.send_node_command(node, "resume")
     cmd = job_db.poll_node_command(node)
     assert cmd is not None
@@ -503,7 +505,7 @@ class TestNodeCommandsDB:
 
   def test_ack_node_command_failed_updates_status(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "localhost", 2, None)
+    job_db.heartbeat(node, "localhost", 2, _STARTED_AT)
     job_db.send_node_command(node, "restart")
     cmd = job_db.poll_node_command(node)
     assert cmd is not None
@@ -513,7 +515,7 @@ class TestNodeCommandsDB:
 
   def test_poll_returns_oldest_pending_command_first(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "localhost", 2, None)
+    job_db.heartbeat(node, "localhost", 2, _STARTED_AT)
     job_db.send_node_command(node, "drain")
     job_db.send_node_command(node, "pause")
     first = job_db.poll_node_command(node)
@@ -655,7 +657,7 @@ class TestClusterNodesVersionHwaccel:
 
   def test_heartbeat_stores_version_and_hwaccel(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "test-host", 4, None, version="1.0", hwaccel="qsv")
+    job_db.heartbeat(node, "test-host", 4, _STARTED_AT, version="1.0", hwaccel="qsv")
     nodes = job_db.get_cluster_nodes()
     match = next((n for n in nodes if n["node_id"] == node), None)
     assert match is not None
@@ -664,8 +666,8 @@ class TestClusterNodesVersionHwaccel:
 
   def test_heartbeat_preserves_existing_hwaccel_when_none_passed(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "test-host", 4, None, version="1.0", hwaccel="nvenc")
-    job_db.heartbeat(node, "test-host", 4, None, version="1.1", hwaccel=None)
+    job_db.heartbeat(node, "test-host", 4, _STARTED_AT, version="1.0", hwaccel="nvenc")
+    job_db.heartbeat(node, "test-host", 4, _STARTED_AT, version="1.1", hwaccel=None)
     nodes = job_db.get_cluster_nodes()
     match = next((n for n in nodes if n["node_id"] == node), None)
     assert match is not None
@@ -673,12 +675,12 @@ class TestClusterNodesVersionHwaccel:
 
   def test_heartbeat_returns_none(self, job_db):
     node = self._unique_node()
-    result = job_db.heartbeat(node, "test-host", 2, None, version="1.0", hwaccel="vaapi")
+    result = job_db.heartbeat(node, "test-host", 2, _STARTED_AT, version="1.0", hwaccel="vaapi")
     assert result is None
 
   def test_heartbeat_stores_node_name(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "test-host", 2, None, node_name="sma-node1")
+    job_db.heartbeat(node, "test-host", 2, _STARTED_AT, node_name="sma-node1")
     nodes = job_db.get_cluster_nodes()
     match = next((n for n in nodes if n["node_id"] == node), None)
     assert match is not None
@@ -686,8 +688,8 @@ class TestClusterNodesVersionHwaccel:
 
   def test_heartbeat_preserves_existing_node_name_when_none_passed(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "test-host", 2, None, node_name="sma-node1")
-    job_db.heartbeat(node, "test-host", 2, None, node_name=None)
+    job_db.heartbeat(node, "test-host", 2, _STARTED_AT, node_name="sma-node1")
+    job_db.heartbeat(node, "test-host", 2, _STARTED_AT, node_name=None)
     nodes = job_db.get_cluster_nodes()
     match = next((n for n in nodes if n["node_id"] == node), None)
     assert match is not None
