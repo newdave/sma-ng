@@ -947,6 +947,10 @@ class RoutingRule(_Base):
   match: str
   profile: str | None = None
   services: list[str] = Field(default_factory=list)
+  # Overrides base.converter.recycle-bin (and any profile's override of it)
+  # for files under `match`. Lets each library root (e.g. Movies vs TV) keep
+  # its own recycle-bin directory even when they share the same profile.
+  recycle_bin: str | None = None
 
   @field_validator("match")
   @classmethod

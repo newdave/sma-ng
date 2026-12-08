@@ -1575,6 +1575,11 @@ class MediaProcessor(FileOpsMixin):
     not exist. Returns False when the copy fails, so callers must keep the
     original. Call this before any operation that will overwrite the input
     path so the original bytes are preserved before the path is replaced.
+
+    Uses a plain (non-atomic) copy: nothing reads recycle_dst concurrently,
+    and the recycle bin is often a different mount than the source (e.g. an
+    NFS share) where the temp-file-then-rename pattern _atomic_copy relies
+    on isn't reliably supported.
     """
     if not self.settings.recycle_bin or not os.path.isfile(inputfile):
       return True
@@ -1584,7 +1589,7 @@ class MediaProcessor(FileOpsMixin):
       if os.path.exists(recycle_dst):
         base, ext = os.path.splitext(os.path.basename(inputfile))
         recycle_dst = self._first_free_numbered_path(os.path.join(self.settings.recycle_bin, base), ext, exists=os.path.exists)
-      self._atomic_copy(inputfile, recycle_dst)
+      self._plain_copy(inputfile, recycle_dst)
       self.log.info("Original file recycled to %s." % recycle_dst)
       return True
     except KeyboardInterrupt:

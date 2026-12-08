@@ -192,6 +192,16 @@ class TestAtomicFileOps:
         mp._atomic_copy(str(src), str(dst))
     assert not (tmp_path / "output.mp4.smatmp").exists()
 
+  def test_plain_copy_writes_directly_no_temp_file(self, tmp_path):
+    mp = self._make_processor()
+    src = tmp_path / "source.mp4"
+    src.write_bytes(b"media data")
+    dst = tmp_path / "dest" / "output.mp4"
+    dst.parent.mkdir()
+    mp._plain_copy(str(src), str(dst))
+    assert dst.read_bytes() == b"media data"
+    assert not (tmp_path / "dest" / "output.mp4.smatmp").exists()
+
   def test_atomic_move_same_filesystem(self, tmp_path):
     mp = self._make_processor()
     src = tmp_path / "source.mp4"
@@ -373,9 +383,9 @@ class TestCleanupInput:
     mp.settings.recycle_bin = str(recycle)
     src = tmp_path / "input.mkv"
     src.write_bytes(b"data")
-    mp._atomic_copy = MagicMock()
+    mp._plain_copy = MagicMock()
     result = mp._cleanup_input(str(src), delete=True)
-    mp._atomic_copy.assert_called_once()
+    mp._plain_copy.assert_called_once()
     assert result is True
 
   def test_recycle_bin_collision_adds_suffix(self, tmp_path):
@@ -387,10 +397,10 @@ class TestCleanupInput:
     (recycle / "input.mkv").write_bytes(b"old")
     src = tmp_path / "input.mkv"
     src.write_bytes(b"data")
-    mp._atomic_copy = MagicMock()
+    mp._plain_copy = MagicMock()
     mp._cleanup_input(str(src), delete=True)
     # The copy dst should have ".2." in the name
-    call_args = mp._atomic_copy.call_args[0]
+    call_args = mp._plain_copy.call_args[0]
     assert ".2." in call_args[1] or "input.2.mkv" in call_args[1]
 
   def test_delete_subs_on_delete(self, tmp_path):
@@ -410,7 +420,7 @@ class TestCleanupInput:
     mp.settings.recycle_bin = str(recycle)
     src = tmp_path / "input.mkv"
     src.write_bytes(b"data")
-    with patch.object(mp, "_atomic_copy", side_effect=Exception("disk full")):
+    with patch.object(mp, "_plain_copy", side_effect=Exception("disk full")):
       result = mp._cleanup_input(str(src), delete=True)
     assert result is False
     assert src.exists()
@@ -428,7 +438,7 @@ class TestCleanupInput:
     sub = tmp_path / "input.eng.srt"
     sub.write_bytes(b"subtitle")
     mp.deletesubs = {str(sub)}
-    with patch.object(mp, "_atomic_copy", side_effect=Exception("disk full")):
+    with patch.object(mp, "_plain_copy", side_effect=Exception("disk full")):
       assert mp._cleanup_input(str(src), delete=True) is False
     assert src.exists() and sub.exists()
 
@@ -451,7 +461,7 @@ class TestCleanupInput:
     mp.settings.recycle_bin = str(recycle)
     assert mp._recycle_to_bin(str(src)) is True
     assert (recycle / "input.mkv").exists()
-    with patch.object(mp, "_atomic_copy", side_effect=OSError("denied")):
+    with patch.object(mp, "_plain_copy", side_effect=OSError("denied")):
       assert mp._recycle_to_bin(str(src)) is False
 
 
@@ -702,18 +712,18 @@ class TestRecycleBinNumbering:
     src = tmp_path / "movie.mkv"
     src.write_bytes(b"new")
     mp = self._mp(bin_dir)
-    mp._atomic_copy = MagicMock()
+    mp._plain_copy = MagicMock()
     assert mp._recycle_to_bin(str(src)) is True
-    mp._atomic_copy.assert_called_once_with(str(src), str(bin_dir / "movie.3.mkv"))
+    mp._plain_copy.assert_called_once_with(str(src), str(bin_dir / "movie.3.mkv"))
 
   def test_free_name_is_kept_unnumbered(self, tmp_path):
     bin_dir = tmp_path / "bin"
     src = tmp_path / "movie.mkv"
     src.write_bytes(b"new")
     mp = self._mp(bin_dir)
-    mp._atomic_copy = MagicMock()
+    mp._plain_copy = MagicMock()
     assert mp._recycle_to_bin(str(src)) is True
-    mp._atomic_copy.assert_called_once_with(str(src), str(bin_dir / "movie.mkv"))
+    mp._plain_copy.assert_called_once_with(str(src), str(bin_dir / "movie.mkv"))
 
 
 class TestResolveRestoreCollisionNumbering:

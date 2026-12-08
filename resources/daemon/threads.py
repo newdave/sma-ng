@@ -506,7 +506,7 @@ class RecycleBinCleanerThread(_StoppableThread):
       % (self.max_age_days if self.max_age_days else "disabled", self.min_free_gb if self.min_free_gb else "disabled", self.interval_seconds)
     )
     while self.running:
-      recycle_bins = [b for b in (self.path_config_manager.get_recycle_bin(c) for c in self.path_config_manager.get_all_configs()) if b]
+      recycle_bins = [b for c in self.path_config_manager.get_all_configs() for b in self.path_config_manager.get_recycle_bins(c)]
       for directory in set(recycle_bins):
         try:
           deleted = self._clean_directory(directory)
