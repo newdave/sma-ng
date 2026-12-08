@@ -333,6 +333,11 @@ def main():
 
     server.serve_forever()
 
+    # graceful_restart() runs on a helper thread and only stops the loop;
+    # the re-exec happens here so interpreter shutdown cannot pre-empt it.
+    if server.restart_requested is True:
+      server.exec_restart()
+
   except Exception as e:
     log.exception("Server error: %s" % e)
     sys.exit(1)

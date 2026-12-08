@@ -2141,7 +2141,9 @@ class TestDaemonServerShutdownLifecycle:
 
     server.job_db.mark_node_offline.assert_called_once_with("node-1")
     super_shutdown.assert_called_once_with(server)
-    execv.assert_called_once_with("python3", ["python3", "daemon.py"])
+    # The re-exec happens on the main thread via exec_restart().
+    execv.assert_not_called()
+    assert server.restart_requested is True
 
 
 # ---------------------------------------------------------------------------
