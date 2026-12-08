@@ -1,0 +1,47 @@
+"""SMANG-74: ffprobe calls time out and report a failing exit."""
+
+import os
+import stat
+import time
+
+import pytest
+
+from converter.ffmpeg import FFMpeg, FFMpegError
+
+
+def _script(path, body):
+  path.write_text("#!/bin/sh\n" + body + "\n")
+  path.chmod(path.stat().st_mode | stat.S_IEXEC)
+  return str(path)
+
+
+def _ffmpeg(tmp_path, probe_body):
+  return FFMpeg(ffmpeg_path=_script(tmp_path / "ffmpeg", "exit 0"), ffprobe_path=_script(tmp_path / "ffprobe", probe_body))
+
+
+def test_hanging_ffprobe_is_killed_and_raises(tmp_path):
+  ff = _ffmpeg(tmp_path, 'echo $$ > "%s"; exec sleep 30' % (tmp_path / "pid"))
+  ff.PROBE_TIMEOUT = 1
+  media = tmp_path / "a.mkv"
+  media.write_bytes(b"x")
+  start = time.monotonic()
+  with pytest.raises(FFMpegError, match="timed out after 1s"):
+    ff.probe(str(media))
+  assert time.monotonic() - start < 10
+  pid = int((tmp_path / "pid").read_text())
+  time.sleep(0.2)
+  with pytest.raises(ProcessLookupError):
+    os.kill(pid, 0)
+
+
+def test_nonzero_exit_without_output_raises_for_capability_queries(tmp_path):
+  ff = _ffmpeg(tmp_path, "exit 3")
+  with pytest.raises(FFMpegError, match="exited with code 3"):
+    _ = ff.codecs
+
+
+def test_probe_of_damaged_file_still_returns_none(tmp_path):
+  ff = _ffmpeg(tmp_path, "exit 1")
+  media = tmp_path / "a.mkv"
+  media.write_bytes(b"x")
+  assert ff.probe(str(media)) is None

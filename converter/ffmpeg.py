@@ -15,7 +15,7 @@ import os
 import os.path
 import re
 import signal
-from subprocess import PIPE, Popen
+from subprocess import PIPE, Popen, TimeoutExpired
 from typing import overload
 
 from converter.avcodecs import BaseCodec, video_codec_list
@@ -597,6 +597,10 @@ class FFMpeg:
   CODECS_LINE_RE = re.compile(r"^ ([A-Z.]{6}) ([^ \=]+) +(.+)$", re.M)
   CODECS_DECODERS_RE = re.compile(r" \(decoders: ([^)]+)\)")
   CODECS_ENCODERS_RE = re.compile(r" \(encoders: ([^)]+)\)")
+  # Seconds a probe/capability query may run before the child is killed. Generous
+  # because first reads on slow NFS/SMB mounts routinely take minutes.
+  PROBE_TIMEOUT = 600
+
   DECODER_SYNONYMS = {"mpeg1video": "mpeg1", "mpeg2video": "mpeg2"}
 
   def __init__(self, ffmpeg_path=None, ffprobe_path=None):
@@ -750,12 +754,25 @@ class FFMpeg:
       raise FFMpegError("There was an error making all command line parameters a string")
     return Popen(cmds, shell=False, stdin=PIPE, stdout=PIPE, stderr=PIPE, close_fds=(os.name != "nt"), startupinfo=None)
 
-  def _get_stdout(self, cmds):
+  def _get_stdout(self, cmds, timeout=None, check=True):
     """
     Return the decoded stdout output for the command.
+
+    The child is killed and FFMpegError raised after *timeout* seconds
+    (default PROBE_TIMEOUT) so a stalled NFS/SMB read cannot block a worker
+    forever. With *check*, a non-zero exit that produced no output raises
+    FFMpegError; non-zero exits that still printed data are tolerated because
+    ffprobe reports damaged files that way yet prints usable stream info.
     """
     p = self._spawn(cmds)
-    stdout_data, _stderr = p.communicate()
+    try:
+      stdout_data, _stderr = p.communicate(timeout=timeout or self.PROBE_TIMEOUT)
+    except TimeoutExpired:
+      p.kill()
+      p.communicate()
+      raise FFMpegError("%s timed out after %ds" % (os.path.basename(str(cmds[0])), timeout or self.PROBE_TIMEOUT))
+    if check and p.returncode and not stdout_data:
+      raise FFMpegError("%s exited with code %s" % (os.path.basename(str(cmds[0])), p.returncode))
     return stdout_data.decode(console_encoding, errors="ignore")
 
   def framedata(self, fname):
@@ -830,7 +847,9 @@ class FFMpeg:
     info = MediaInfo(posters_as_video)
     info.path = fname
 
-    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", fname])
+    # check=False: a damaged file makes ffprobe exit non-zero with empty output,
+    # which stays the documented "not a valid media file" (None) result.
+    stdout_data = self._get_stdout([self.ffprobe_path, "-show_format", "-show_streams", "-show_entries", "stream_tags:format_tags", fname], check=False)
     info.parse_ffprobe(stdout_data)
 
     if not info.format.format and len(info.streams) == 0:

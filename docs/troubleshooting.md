@@ -58,6 +58,8 @@ video stream detected`, `no audio stream detected`, `no data returned` or `below
 - Check that `base.converter.ffprobe` (or `daemon.ffmpeg-dir`) points to a working `ffprobe`.
 - Run `ffprobe /path/to/file` manually to diagnose.
 - For `[minimum-size]`, lower `base.converter.minimum-size` (in MB) or the `-ms` flag.
+- `ffprobe timed out after 600s`: ffprobe is killed after 10 minutes without output (a stalled NFS or SMB mount
+  is the usual cause), and the file is skipped. Check the mount, then resubmit the file.
 
 ### `hevc_qsv` fails mid-encode with `Invalid FrameType:0` / exit 183
 
