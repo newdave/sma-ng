@@ -2,7 +2,9 @@
 
 from unittest.mock import MagicMock, patch
 
-from converter.ffmpeg import MediaInfo
+import pytest
+
+from converter.ffmpeg import FFMpegConvertError, MediaInfo
 from tests.mediaprocessor.helpers import _make_mp
 
 
@@ -630,3 +632,35 @@ class TestCleanExternalSub:
       mock_sub.clean.return_value = True
       mp.cleanExternalSub(str(f))
     mock_sub.save.assert_called_once()
+
+
+class TestIsImageBasedSubtitleByCodec:
+  def _mp(self):
+    mp = _make_mp()
+    mp.converter = MagicMock()
+    return mp
+
+  @pytest.mark.parametrize("codec", ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"])
+  def test_image_codecs_spawn_nothing(self, codec):
+    mp = self._mp()
+    assert mp.isImageBasedSubtitle("/f.mkv", 2, codec=codec) is True
+    mp.converter.convert.assert_not_called()
+
+  @pytest.mark.parametrize("codec", ["subrip", "ass", "ssa", "mov_text", "webvtt", "text"])
+  def test_text_codecs_spawn_nothing_even_if_ffmpeg_would_fail(self, codec):
+    mp = self._mp()
+    mp.converter.convert.side_effect = FFMpegConvertError("corrupt", "cmd", "")
+    assert mp.isImageBasedSubtitle("/f.mkv", 2, codec=codec) is False
+    mp.converter.convert.assert_not_called()
+
+  def test_unknown_codec_test_converts_with_info(self):
+    mp = self._mp()
+    info = MagicMock()
+    mp.converter.convert.return_value = iter([(None, ["ffmpeg"])])
+    assert mp.isImageBasedSubtitle("/f.mkv", 2, codec="mystery", info=info) is False
+    assert mp.converter.convert.call_args.kwargs["info"] is info
+
+  def test_unknown_codec_failure_is_image(self):
+    mp = self._mp()
+    mp.converter.convert.side_effect = FFMpegConvertError("bad", "cmd", "")
+    assert mp.isImageBasedSubtitle("/f.mkv", 2, codec="mystery") is True

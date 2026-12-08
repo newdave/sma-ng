@@ -546,3 +546,24 @@ class TestMediaInfoCoverArtAndUnknown:
   def test_unknown_video_never_primary(self):
     info = _parsed(_v(0, "none"), _v(1, "h264"))
     assert info.video.index == 1
+
+
+class TestConvertDoesNotMutateInfo:
+  def test_durationless_source_info_left_untouched(self, tmp_path):
+    c = _make_converter()
+    src = tmp_path / "in.h264"
+    src.write_bytes(b"x")
+    info = _make_info(duration=0)
+
+    def fake_convert(outfile, optlist, timeout=10, preopts=None, postopts=None):
+      yield 5.0, ""
+
+    with patch.object(c.ffmpeg, "convert", side_effect=fake_convert):
+      list(
+        c.convert(
+          str(tmp_path / "out.mp4"),
+          {"format": "mp4", "source": [str(src)], "audio": [{"codec": "aac"}], "subtitle": [], "video": {"codec": "h264"}},
+          info=info,
+        )
+      )
+    assert info.format.duration == 0

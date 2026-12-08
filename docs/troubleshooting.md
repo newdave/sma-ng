@@ -339,6 +339,16 @@ usually the FFmpeg build lacks the decoder, or the source is damaged and needs r
 - The job succeeds but runs slower. Fix the hardware issue (see below) to get GPU speed back, or set
   `fallback-policy: hw_only` while you diagnose it.
 
+### Output is missing subtitles: `[subtitle-drop-retry]`
+
+- An embedded subtitle stream that ffmpeg cannot decode or encode (corrupt text track, bad character set) fails
+  the encode. SMA-NG then retries once with the original options and no embedded subtitles, and logs
+  `Conversion failed on a subtitle stream; retrying once without embedded subtitles [subtitle-drop-retry]`.
+- The job succeeds, but the output has none of the embedded subtitles. The `ffmpeg.attempts` log line carries
+  `"subtitle_drop": true`, and the original failure is in the job's ffmpeg stderr sidecar.
+- Only errors that name a subtitle stream trigger the retry; signal exits and output filesystem errors do not.
+  Jobs with external subtitle files are not retried this way.
+
 ### NVENC fails with `Driver does not support the required nvenc API version`
 
 The host NVIDIA driver is older than the NVENC API that the image's FFmpeg was built against. The Docker image uses

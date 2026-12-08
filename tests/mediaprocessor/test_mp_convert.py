@@ -3,6 +3,8 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from tests.mediaprocessor.helpers import _make_mp
 
 
@@ -1007,3 +1009,87 @@ class TestConvertHwAltPolicy:
     assert result is None
     # hw + hw_alt only; encoder-init failure does not trigger the decode rescue.
     assert call_count == 2
+
+
+SUB_LISTING = "  Stream #0:3(eng): Subtitle: subrip (srt)\n"
+SUMMARY = "video:10KiB audio:1KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: unknown\n"
+ICONV = '[srt @ 0x1] Unable to open iconv context with input character encoding "NOPE"\n'
+SIST = "[sist#0:0/subrip @ 0x1] [dec:srt @ 0x2] Error while opening decoder: Invalid argument\n"
+SOST = "[sost#0:1/mov_text @ 0x1] Error binding an input stream\n"
+PRESET = "x264 [error]: invalid preset 'nonexistent'\n"
+NODIR = "Error opening output /nonexist/o.mp4: No such file or directory\n"
+SUB = [{"map": 3, "codec": "mov_text"}]
+
+
+class TestSubtitleDropRetry:
+  def _run(self, tmp_path, err_output, subtitles=SUB, returncode=None, full_sw=False):
+    from converter.ffmpeg import FFMpegConvertError
+
+    mp = _make_mp()
+    mp.settings.delete = True
+    mp.settings.temp_extension = None
+    mp.settings.burn_subtitles = False
+    mp.settings.permissions = {"chmod": 0o664, "uid": -1, "gid": -1}
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"source")
+    mp.setPermissions = MagicMock()
+    calls = []
+
+    def ladder(preopts, options, outputfile, run_fn):
+      calls.append((list(preopts), dict(options), list(options["subtitle"])))
+      if len(calls) == 1:
+        if full_sw:
+          # what tier 4 does to its inputs in place
+          options["video"]["codec"] = "libx264"
+          preopts[:] = []
+        e = FFMpegConvertError("Exited with code 1", "ffmpeg", err_output)
+        if returncode is not None:
+          e.returncode = returncode
+        raise e
+
+    mp._attempt_ladder = ladder
+    options = {"source": [str(src)], "video": {"codec": "h264_qsv"}, "audio": [{"map": 1, "codec": "aac"}], "subtitle": subtitles, "format": "mp4"}
+    result = mp.convert(options, ["-hwaccel", "qsv"], [])
+    return mp, calls, result
+
+  @pytest.mark.parametrize("err", [ICONV, SIST, SOST])
+  def test_real_subtitle_errors_retry_without_subtitles(self, tmp_path, err):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + err + SUMMARY)
+    assert [c[2] for c in calls] == [SUB, []]
+    assert result[0] is not None
+
+  @pytest.mark.parametrize("err", [PRESET, NODIR, "Conversion failed!\n"])
+  def test_listing_only_unrelated_error_does_not_retry(self, tmp_path, err):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + err + SUMMARY)
+    assert len(calls) == 1
+    assert result[0] is None
+
+  def test_retry_uses_pristine_options_and_preopts_after_full_sw(self, tmp_path):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + ICONV, full_sw=True)
+    assert len(calls) == 2
+    assert calls[1][0] == ["-hwaccel", "qsv"]
+    assert calls[1][1]["video"]["codec"] == "h264_qsv"
+
+  @pytest.mark.parametrize("returncode", [-15, 137])
+  def test_stop_reason_does_not_retry(self, tmp_path, returncode):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + ICONV, returncode=returncode)
+    assert len(calls) == 1
+
+  def test_disk_full_does_not_retry(self, tmp_path):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + ICONV + "av_interleaved_write_frame(): No space left on device\n")
+    assert len(calls) == 1
+
+  def test_external_subtitle_source_does_not_retry(self, tmp_path):
+    mp, calls, result = self._run(tmp_path, SUB_LISTING + ICONV, subtitles=[{"map": 0, "source": 1, "codec": "mov_text"}])
+    assert len(calls) == 1
+
+  def test_telemetry_flag_set_only_on_retry(self, tmp_path):
+    import json as _json
+
+    mp, calls, _ = self._run(tmp_path, SUB_LISTING + ICONV)
+    mp._emit_attempt_log([], "ok")
+    assert _json.loads(mp.log.info.call_args_list[-1].args[0])["subtitle_drop"] is True
+    mp2 = _make_mp()
+    mp2._subtitle_drop = False
+    mp2._emit_attempt_log([], "ok")
+    assert "subtitle_drop" not in _json.loads(mp2.log.info.call_args_list[-1].args[0])
