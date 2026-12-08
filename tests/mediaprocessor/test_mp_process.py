@@ -604,6 +604,24 @@ class TestProcess:
     assert not (tmp_path / "movie.mp4.original").exists()
     assert (tmp_path / "movie.mp4.failed").read_bytes() == b"truncated"
 
+  def test_run_convert_reuses_validated_source_probe(self, tmp_path, make_stream, make_format):
+    src_info = self._media(make_stream, make_format, 7200.0)
+    out_info = self._media(make_stream, make_format, 3600.0)
+    mp, src = self._same_name_mp(tmp_path, src_info, out_info)
+    seen = []
+    orig = mp.converter.convert
+
+    def spy(outputfile, opts, **kw):
+      seen.append(kw.get("info"))
+      return orig(outputfile, opts, **kw)
+
+    mp.converter.convert = spy
+    mp.process(str(src), info=src_info)
+    # source already probed by isValidSource: no second source probe, convert() gets that MediaInfo
+    source_probes = [c for c in mp.converter.probe.call_args_list if str(c.args[0]).endswith(".original")]
+    assert source_probes == []
+    assert seen and all(i is src_info for i in seen)
+
   def test_same_name_verify_failure_keeps_original_when_name_taken(self, tmp_path, make_stream, make_format):
     src_info = self._media(make_stream, make_format, 7200.0)
     out_info = self._media(make_stream, make_format, 3600.0)
@@ -874,7 +892,7 @@ class TestOutputLargerThanInput:
     mp.generateOptions.return_value = (options, ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"], list(postopts), [], [])
     calls = []
 
-    def fake_run(inputfile, opts, preopts, post, *a):
+    def fake_run(inputfile, opts, preopts, post, *a, **_kw):
       calls.append((inputfile, opts, list(preopts), list(post)))
       if len(calls) == 1:
         return str(big), str(first_input or src), []
@@ -1102,7 +1120,7 @@ class TestOutputLargerThanInput:
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
     emitted = []
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         mp._emit_attempt_log([], "ok")
         return str(big), str(src), []
@@ -1149,7 +1167,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")  # partial copy
@@ -1177,7 +1195,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")  # partial copy
@@ -1196,7 +1214,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")  # another worker's output
@@ -1217,7 +1235,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")  # another worker's output
@@ -1235,7 +1253,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")
@@ -1262,7 +1280,7 @@ class TestOutputLargerThanInput:
 
     mp.removeFile = remove
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"p")  # the interrupted copy's own partial
@@ -1284,7 +1302,7 @@ class TestOutputLargerThanInput:
     big.write_bytes(b"y" * 120)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(original), []
       (tmp_path / "x.mp4.mp4").write_bytes(b"p")
@@ -1307,7 +1325,7 @@ class TestOutputLargerThanInput:
     big.write_bytes(b"y" * 120)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(original), []
       (tmp_path / "x.mp4.mp4").write_bytes(b"p")
@@ -1329,7 +1347,7 @@ class TestOutputLargerThanInput:
     src, big = self._files(tmp_path)
     mp.generateOptions.return_value = (self._options(str(src)), [], [], [], [])
 
-    def run(*a):
+    def run(*a, **_kw):
       if not list(tmp_path.glob("*.larger*")):
         return str(big), str(src), []
       big.write_bytes(b"q")  # a file now occupies the output path
@@ -1404,7 +1422,7 @@ class TestOutputLargerThanInputMarkers:
     big.write_bytes(b"y" * 120)
     options["source"] = [str(src)]
 
-    def copy_run(inputfile, opts, *a):
+    def copy_run(inputfile, opts, *a, **_kw):
       big.write_bytes(b"z" * 80)
       return str(big), inputfile, []
 

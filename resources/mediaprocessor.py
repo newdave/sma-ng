@@ -1149,7 +1149,7 @@ class MediaProcessor(FileOpsMixin):
         self.log.error("Error converting, inputfile %s had a valid extension but returned no data. Either the file does not exist, was unreadable, or was an incorrect format." % inputfile)
         return None
       source_path = inputfile
-      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput)
+      outputfile, inputfile, ripped_subs = self._run_ffmpeg(inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=info)
       if outputfile is None:
         return None
       # ffmpeg exit 0 is not proof of a complete file: refuse to hand a truncated or
@@ -1272,7 +1272,7 @@ class MediaProcessor(FileOpsMixin):
     self._last_stderr_sidecar = None
     self._copy_fallback_active = True
     try:
-      copy_output, inputfile, _ = self._run_ffmpeg(inputfile, copy_options, copy_preopts, copy_postopts, [], downloaded_subs, reportProgress, progressOutput)
+      copy_output, inputfile, _ = self._run_ffmpeg(inputfile, copy_options, copy_preopts, copy_postopts, [], downloaded_subs, reportProgress, progressOutput, info=info)
     except Exception:
       self.log.exception("Video copy fallback failed [output-larger-than-input].")
     except BaseException:  # KeyboardInterrupt, or SIGTERM raised as a BaseException
@@ -1524,7 +1524,7 @@ class MediaProcessor(FileOpsMixin):
         return "duration %.0fs vs %.0fs" % (out_duration, src_duration)
     return None
 
-  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput):
+  def _run_ffmpeg(self, inputfile, options, preopts, postopts, ripsubopts, downloaded_subs, reportProgress, progressOutput, info=None):
     """Log options, rip external subs, run FFmpeg conversion.
 
     Returns (outputfile, inputfile, ripped_subs) on success, or (None, inputfile, []) on failure.
@@ -1552,7 +1552,7 @@ class MediaProcessor(FileOpsMixin):
       self.cleanExternalSub(rs)
 
     try:
-      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput)
+      outputfile, inputfile = self.convert(options, preopts, postopts, reportProgress, progressOutput, info=info)
     except KeyboardInterrupt:
       raise
     except Exception:
@@ -5807,7 +5807,7 @@ class MediaProcessor(FileOpsMixin):
     return " ".join(shlex.quote(str(item)) for item in cmds)
 
   # Encode a new file based on selected options, built in naming conflict resolution
-  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None):
+  def convert(self, options, preopts, postopts, reportProgress=False, progressOutput=None, info=None):
     """
     Run the FFmpeg conversion and return the output and input file paths.
 
@@ -5891,7 +5891,8 @@ class MediaProcessor(FileOpsMixin):
       self.log.error("Unable to determine output file path, aborting conversion.")
       return None, inputfile
 
-    _probe_cache = {}
+    # Seed with the probe isValidSource already made (the file is only renamed, never changed)
+    _probe_cache = {inputfile: info} if info else {}
 
     def _run_convert(_preopts, _options=None):
       """Drive the convert generator end-to-end. Returns True on success,
