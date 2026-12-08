@@ -455,7 +455,6 @@ class ConversionWorker(threading.Thread):
       if self.pool is not None and self.pool._drain_mode.is_set():
         break
 
-      locked = self.config_lock_manager.get_locked_configs()
       profile_caps = None
       profile_costs = None
       profile_weights = None
@@ -470,7 +469,6 @@ class ConversionWorker(threading.Thread):
       job = self.job_db.claim_next_job(
         self.worker_id,
         self.node_id,
-        exclude_configs=locked or None,
         profile_caps=profile_caps or None,
         profile_costs=profile_costs or None,
         profile_weights=profile_weights or None,

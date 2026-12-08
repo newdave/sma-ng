@@ -183,11 +183,6 @@ class ConfigLockManager:
     with self._master_lock:
       return bool(self._active_configs.get(config_path))
 
-  def get_locked_configs(self):
-    """Return config paths where all concurrency slots are full."""
-    with self._master_lock:
-      return {c for c, jobs in self._active_configs.items() if len(jobs) >= self.max_per_config}
-
   def get_active_jobs(self, config_path):
     """Get active jobs for a config as a list of dicts."""
     with self._master_lock:

@@ -4173,19 +4173,6 @@ class TestPGGetMetricsMocked:
 
 
 class TestConfigLockManagerMore:
-  def test_get_locked_configs(self):
-    from daemon import ConfigLockManager
-
-    log = MagicMock()
-    m = ConfigLockManager(max_per_config=2, logger=log)
-    # Acquire two slots for same config — fills it.
-    m.acquire("/c.yml", 1, "/p1")
-    m.acquire("/c.yml", 2, "/p2")
-    locked = m.get_locked_configs()
-    assert "/c.yml" in locked
-    m.release("/c.yml", 1)
-    m.release("/c.yml", 2)
-
   def test_get_active_jobs_returns_empty_for_unknown_config(self):
     from daemon import ConfigLockManager
 

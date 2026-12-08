@@ -244,7 +244,6 @@ def main():
   from resources.daemon.constants import FFMPEG_STDERR_DIR
 
   log.info("FFmpeg failure stderr sidecars: %s" % FFMPEG_STDERR_DIR)
-  log.debug("Concurrency: One process per config (jobs for same config queue)")
   if job_timeout_seconds:
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
