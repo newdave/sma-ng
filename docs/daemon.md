@@ -724,7 +724,7 @@ Structured timestamps returned by the daemon API use the daemon host's local tim
 | `lines` | `500` | Maximum lines to return (newest; max 2000) |
 | `level` | — | Minimum log level filter: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `job_id` | — | Filter entries to a specific job; scans the live file and rotated backups |
-| `offset` | — | Return content starting from this byte offset (auto-resets on log rotation) |
+| `offset` | — | Return content from this byte offset, at most 2 MiB per request (auto-resets on log rotation) |
 
 With `job_id`, the daemon streams the live log and its rotated backups (`<log>.1` to `<log>.5`, at most 10 MB each)
 instead of only the last lines, so jobs that scrolled out of the tail still return their entries (oldest first, newest
@@ -736,7 +736,9 @@ instead of only the last lines, so jobs that scrolled out of the tail still retu
 curl -H "X-API-Key: SECRET" "http://localhost:8585/logs/sma-ng/tail?offset=51200"
 ```
 
-Use the `file_size` from each response as the `offset` for the next request. The `offset` parameter is required; a
+Use `next_offset` from each response as the `offset` for the next request (it is absent only on a plain tail read; fall
+back to `file_size` then). A single poll reads at most 2 MiB, cut at the last complete line, so a large backlog arrives
+over several polls and `next_offset` can be smaller than `file_size`. The `offset` parameter is required; a
 request without it returns `400`. If the offset is larger than the file (the log rotated), reading restarts at the
 beginning. The dashboard log viewer uses this automatically in live mode.
 

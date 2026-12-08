@@ -2207,7 +2207,7 @@ paths:
   /logs/{name}/tail:
     get:
       summary: Poll for new log entries after a byte offset
-      description: Returns entries written after the given byte offset. Use `file_size` from each response as the next `offset`. Resets automatically on log rotation.
+      description: Returns entries written after the given byte offset. Use `next_offset` from each response as the next `offset`. A poll reads at most 2 MiB (cut at the last complete line), so `next_offset` can be below `file_size` while a backlog drains. Resets automatically on log rotation.
       operationId: tailLog
       tags: [logs]
       parameters:
@@ -2221,7 +2221,7 @@ paths:
           required: true
           schema:
             type: integer
-          description: Byte offset from a previous response's file_size
+          description: Byte offset from a previous response's next_offset
         - name: level
           in: query
           schema:
@@ -2245,6 +2245,9 @@ paths:
                       $ref: "#/components/schemas/LogEntry"
                   file_size:
                     type: integer
+                  next_offset:
+                    type: integer
+                    description: Byte offset to resume from; below file_size while the 2 MiB per-poll cap is draining a backlog
         "400":
           description: The offset parameter is missing or invalid
           content:

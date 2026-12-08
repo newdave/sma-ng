@@ -854,6 +854,29 @@ class TestGetLogContent:
     body = _get_response_body(h)
     assert "entries" in body
 
+  def test_tail_poll_is_byte_capped_and_resumes_at_next_offset(self, tmp_path):
+    log_file = tmp_path / "test.log"
+    rows = [json.dumps({"level": "INFO", "message": "m%d" % i}) for i in range(10)]
+    log_file.write_text("\n".join(rows) + "\n")
+    line_len = len(rows[0]) + 1
+    h = _make_handler()
+    h.server.config_log_manager.get_all_log_files.return_value = [{"name": "test", "path": str(log_file)}]
+    h.server.config_log_manager.logs_dir = os.path.dirname(str(log_file))
+    seen, offset = [], 0
+    with patch("resources.daemon.handler.LOG_POLL_MAX_BYTES", line_len * 4 + 3):
+      for _ in range(5):
+        h = _make_handler()
+        h.server.config_log_manager.get_all_log_files.return_value = [{"name": "test", "path": str(log_file)}]
+        h.server.config_log_manager.logs_dir = os.path.dirname(str(log_file))
+        h._get_log_content("/logs/test/tail", {"offset": [str(offset)]})
+        body = _get_response_body(h)
+        assert len(body["entries"]) <= 4
+        seen.extend(e["message"] for e in body["entries"])
+        offset = body["next_offset"]
+        if offset >= body["file_size"]:
+          break
+    assert seen == ["m%d" % i for i in range(10)]
+
   def test_returns_empty_entries_for_nonexistent_file(self):
     h = _make_handler()
     h.server.config_log_manager.get_all_log_files.return_value = [{"name": "gone", "path": "/nonexistent/gone.log"}]

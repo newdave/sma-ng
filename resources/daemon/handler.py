@@ -59,6 +59,9 @@ from resources.daemon.webhook_parsing import arr_payload_paths, parse_generic_we
 if TYPE_CHECKING:
   from resources.daemon.server import DaemonServer
 
+# Most bytes one /logs/<name>/tail (or ?offset=) poll reads; a larger backlog is returned over several polls.
+LOG_POLL_MAX_BYTES = 2 * 1024 * 1024
+
 # ARR tag lists change rarely but were fetched (10 s timeout) on every webhook.
 _ARR_TAG_TTL_SECONDS = 60.0
 _ARR_TAG_FAILURE_TTL_SECONDS = 15.0
@@ -888,6 +891,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
       except ValueError:
         raise _BadRequest(400, "Invalid 'offset' parameter")
 
+    next_offset = None
     # Get current file size for tail polling
     try:
       file_size = os.path.getsize(log_path)
@@ -902,9 +906,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
       # Handle log rotation: if offset > file_size, reset to 0
       if offset_param > file_size:
         offset_param = 0
-      raw_lines = self._read_from_offset(log_path, offset_param)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES)
     elif offset_param is not None:
-      raw_lines = self._read_from_offset(log_path, offset_param)
+      raw_lines, next_offset = self._read_capped(log_path, offset_param, LOG_POLL_MAX_BYTES)
     elif job_id_filter is not None:
       raw_lines = self._iter_job_lines(log_path, job_id_filter)
     else:
@@ -930,7 +934,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
           continue
       entries.append(entry)
 
-    self.send_json_response(200, {"entries": list(entries), "file_size": file_size})
+    payload = {"entries": list(entries), "file_size": file_size}
+    if next_offset is not None:
+      # Where to resume: equals file_size unless the per-poll byte cap cut the read short.
+      payload["next_offset"] = next_offset
+    self.send_json_response(200, payload)
 
   @staticmethod
   def _iter_job_lines(log_path, job_id):
@@ -969,15 +977,29 @@ class WebhookHandler(BaseHTTPRequestHandler):
     return data.decode("utf-8", errors="replace").splitlines()[-n:]
 
   @staticmethod
-  def _read_from_offset(filepath, offset):
-    """Read lines from a file starting at byte offset."""
+  def _read_capped(filepath, offset, max_bytes):
+    """Read lines from byte *offset*, at most *max_bytes* bytes.
+
+    Returns ``(lines, next_offset)``. When the cap cuts the read short, the cut is moved back to the last newline
+    so no line is split, and ``next_offset`` is where the next poll must resume.
+    """
     try:
       with open(filepath, "rb") as f:
         f.seek(offset)
-        data = f.read()
+        data = f.read(max_bytes + 1)
     except OSError:
-      return []
-    return data.decode("utf-8", errors="replace").splitlines()
+      return [], offset
+    if len(data) > max_bytes:
+      data = data[:max_bytes]
+      cut = data.rfind(b"\n")
+      if cut >= 0:
+        data = data[: cut + 1]
+    return data.decode("utf-8", errors="replace").splitlines(), offset + len(data)
+
+  @staticmethod
+  def _read_from_offset(filepath, offset):
+    """Read lines from a file starting at byte offset (capped at LOG_POLL_MAX_BYTES)."""
+    return WebhookHandler._read_capped(filepath, offset, LOG_POLL_MAX_BYTES)[0]
 
   def _get_scan(self, query):
     # Filter a list of paths to those not yet recorded as scanned.
