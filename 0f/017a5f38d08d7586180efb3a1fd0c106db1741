@@ -1,0 +1,23 @@
+resources/daemon/docs_ui.py
+  s_98a439840fd088::t_a80cafeb9b984a 4,143-163,165-175,179,183,187,191
+resources/daemon/handler.py
+  s_98a439840fd088::t_a80cafeb9b984a 28,1041
+tests/test_docs_ui_cache.py
+  s_98a439840fd088::t_57df461a384af7 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0f017a5f38d08d7586180efb3a1fd0c106db1741",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
