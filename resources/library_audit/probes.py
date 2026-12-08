@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from typing import Any
 
@@ -19,6 +20,47 @@ from resources.library_audit.kinds import (
 )
 from resources.media_repair import HYBRID_DIMS_TABLE, REPAIRABLE_EXTS, diagnose
 
+_ffmpeg_instances: dict[tuple, FFMpeg] = {}
+_probe_local = threading.local()
+
+
+def _ffmpeg(ffmpeg_dir: str | None) -> FFMpeg:
+  """One FFMpeg per ``ffmpeg_dir`` (building one re-scans PATH and stats both binaries)."""
+  key = (ffmpeg_dir, FFMpeg)
+  inst = _ffmpeg_instances.get(key)
+  if inst is None:
+    if ffmpeg_dir:
+      inst = FFMpeg(ffmpeg_path=os.path.join(ffmpeg_dir, "ffmpeg"), ffprobe_path=os.path.join(ffmpeg_dir, "ffprobe"))
+    else:
+      inst = FFMpeg()
+    _ffmpeg_instances[key] = inst
+  return inst
+
+
+def _probe_once(path: str, ffmpeg_dir: str | None):
+  """Probe *path* with ffprobe, reusing this thread's previous result for the same
+  unchanged file so the media and repair checks cost one ffprobe call per file.
+
+  Returns ``(info, error)``: ``info`` is ``None`` when ffprobe produced nothing,
+  ``error`` is the exception ffprobe raised (or ``None``).
+  """
+  ffmpeg = _ffmpeg(ffmpeg_dir)
+  try:
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size, id(ffmpeg))
+  except OSError:
+    key = None
+  cached = getattr(_probe_local, "last", None)
+  if key is not None and cached is not None and cached[0] == key:
+    return cached[1], cached[2]
+  try:
+    info, error = ffmpeg.probe(path, posters_as_video=False, framedata=False), None
+  except Exception as exc:
+    info, error = None, exc
+  if key is not None:
+    _probe_local.last = (key, info, error)
+  return info, error
+
 
 def ffprobe_check(path: str, ffmpeg_dir: str | None = None) -> dict[str, Any] | None:
   """Run FFprobe on *path*. Return ``None`` when readable, finding-details otherwise."""
@@ -33,19 +75,23 @@ def ffprobe_check(path: str, ffmpeg_dir: str | None = None) -> dict[str, Any] | 
   ext = os.path.splitext(path)[1].lower()
   if ext not in MEDIA_CONTAINER_EXTS:
     return None  # not a media file — skip
-  try:
-    info = _ffmpeg(ffmpeg_dir).probe(path, framedata=False)
-  except Exception as exc:
-    return {"reason": "probe_exception", "error": str(exc)[:512], "size_bytes": size}
+  info, error = _probe_once(path, ffmpeg_dir)
+  if error is not None:
+    return {"reason": "probe_exception", "error": str(error)[:512], "size_bytes": size}
   if info is None:
     return {"reason": "probe_returned_none", "size_bytes": size}
   return None
 
 
-def _ffmpeg(ffmpeg_dir: str | None) -> FFMpeg:
-  if ffmpeg_dir:
-    return FFMpeg(ffmpeg_path=os.path.join(ffmpeg_dir, "ffmpeg"), ffprobe_path=os.path.join(ffmpeg_dir, "ffprobe"))
-  return FFMpeg()
+def media_duration(path: str, ffmpeg_dir: str | None = None) -> float | None:
+  """Container duration of *path* in seconds, or ``None`` when unknown or unprobeable."""
+  info, error = _probe_once(path, ffmpeg_dir)
+  if error is not None or info is None:
+    return None
+  duration = getattr(getattr(info, "format", None), "duration", None)
+  if not isinstance(duration, (int, float)) or duration <= 0:
+    return None
+  return float(duration)
 
 
 def repair_check(path: str, ffmpeg_dir: str | None = None) -> tuple[FindingKind, dict[str, Any]] | None:
@@ -64,11 +110,8 @@ def repair_check(path: str, ffmpeg_dir: str | None = None) -> tuple[FindingKind,
   """
   if os.path.splitext(path)[1].lower() not in REPAIRABLE_EXTS or not os.path.isfile(path):
     return None
-  try:
-    info = _ffmpeg(ffmpeg_dir).probe(path, posters_as_video=False, framedata=False)
-  except Exception:
-    return None
-  if info is None or not info.streams:
+  info, error = _probe_once(path, ffmpeg_dir)
+  if error is not None or info is None or not info.streams:
     return None
   plan = diagnose(info)
   if not plan.needs_repair:
@@ -230,6 +273,7 @@ __all__ = [
   "is_in_transit",
   "is_sidecar",
   "is_tmp_artifact",
+  "media_duration",
   "preconv_original_check",
   "repair_check",
   "sidecar_orphan_check",

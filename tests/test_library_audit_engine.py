@@ -566,6 +566,7 @@ class TestAuditEnginePreconv:
       "resources.library_audit.engine.ffprobe_check",
       lambda *a, **k: None,  # sibling is clean → original is stale
     )
+    monkeypatch.setattr("resources.library_audit.engine.media_duration", lambda *a, **k: 3600.0)
     engine, _db, _pcm = _engine()
     f = engine.probe_one({"path": "/x.mkv", "kind_hint": KIND_HINT_PRECONV})
     assert f is not None
@@ -785,6 +786,7 @@ class TestInlineProbe:
       "resources.library_audit.engine.ffprobe_check",
       lambda *a, **k: None,
     )
+    monkeypatch.setattr("resources.library_audit.engine.media_duration", lambda *a, **k: 3600.0)
     out = _inline_probe("/x.mkv", KIND_HINT_PRECONV, None, {})
     assert out is not None
     assert out.kind == FindingKind.PRECONV_ORIGINAL
@@ -1404,3 +1406,111 @@ class TestShortDetails:
     assert "size_bytes=0" in out
     assert "mp4_sibling=/x.mp4" in out
     assert "extra" not in out
+
+
+# ---------------------------------------------------------------------------
+# SMANG-64/65/66/67
+# ---------------------------------------------------------------------------
+
+
+def test_recycle_uses_bin_routed_for_the_path(tmp_path):
+  """SMANG-64: each file lands in the recycle bin of its own routed config."""
+  bins = {"/cfg/a.yml": str(tmp_path / "bin_a"), "/cfg/b.yml": str(tmp_path / "bin_b")}
+  engine, _db, pcm = _engine(dry_run=False, auto_fix=mock.MagicMock(orphan_sidecar=True))
+  pcm.get_config_for_path.side_effect = lambda p: "/cfg/a.yml" if "/lib_a/" in p else "/cfg/b.yml"
+  pcm.get_recycle_bin.side_effect = lambda cfg: bins[cfg]
+  (tmp_path / "lib_a").mkdir()
+  (tmp_path / "lib_b").mkdir()
+  fa = tmp_path / "lib_a" / "x.srt"
+  fb = tmp_path / "lib_b" / "y.srt"
+  fa.write_text("a")
+  fb.write_text("b")
+  assert engine._recycle(str(fa)) == "recycled"
+  assert engine._recycle(str(fb)) == "recycled"
+  assert (tmp_path / "bin_a" / "x.srt").exists()
+  assert (tmp_path / "bin_b" / "y.srt").exists()
+  assert not (tmp_path / "bin_a" / "y.srt").exists()
+
+
+def _info_with_duration(duration):
+  info = mock.MagicMock()
+  info.format.duration = duration
+  info.streams = []
+  return info
+
+
+def _durations_ffmpeg(monkeypatch, durations):
+  """Patch probes.FFMpeg so probe() reports per-basename durations."""
+  fake = mock.MagicMock()
+  fake.probe.side_effect = lambda path, **_k: _info_with_duration(durations[os.path.basename(path)])
+  monkeypatch.setattr("resources.library_audit.probes.FFMpeg", lambda **_: fake)
+  return fake
+
+
+def _preconv_files(tmp_path):
+  (tmp_path / "Movie.mkv").write_bytes(b"x")
+  (tmp_path / "Movie.mp4").write_bytes(b"x")
+  return str(tmp_path / "Movie.mkv")
+
+
+def test_preconv_truncated_sibling_keeps_original(tmp_path, monkeypatch):
+  """SMANG-65: a sibling much shorter than the original must not trigger recycling."""
+  _durations_ffmpeg(monkeypatch, {"Movie.mkv": 7200.0, "Movie.mp4": 600.0})
+  engine, _db, _pcm = _engine()
+  assert engine.probe_one({"path": _preconv_files(tmp_path), "kind_hint": KIND_HINT_PRECONV}) is None
+  mkv = str(tmp_path / "Movie.mkv")
+  assert _inline_probe_preconv(mkv) is None
+
+
+def test_preconv_matching_sibling_still_flags_original(tmp_path, monkeypatch):
+  _durations_ffmpeg(monkeypatch, {"Movie.mkv": 7200.0, "Movie.mp4": 7199.2})
+  engine, _db, _pcm = _engine()
+  finding = engine.probe_one({"path": _preconv_files(tmp_path), "kind_hint": KIND_HINT_PRECONV})
+  assert finding is not None and finding.kind == FindingKind.PRECONV_ORIGINAL
+  assert _inline_probe_preconv(str(tmp_path / "Movie.mkv")).kind == FindingKind.PRECONV_ORIGINAL
+
+
+def test_preconv_unknown_duration_keeps_original(tmp_path, monkeypatch):
+  _durations_ffmpeg(monkeypatch, {"Movie.mkv": None, "Movie.mp4": 7200.0})
+  engine, _db, _pcm = _engine()
+  assert engine.probe_one({"path": _preconv_files(tmp_path), "kind_hint": KIND_HINT_PRECONV}) is None
+
+
+def _inline_probe_preconv(path):
+  from resources.library_audit.engine import _inline_probe
+
+  return _inline_probe(path, KIND_HINT_PRECONV, None, {})
+
+
+def test_inline_audit_reports_repair_finding_for_mkv(tmp_path, monkeypatch):
+  """SMANG-66: manual.py --audit runs the repair check on a non-MP4 with no mp4 sibling."""
+  (tmp_path / "Movie.mkv").write_bytes(b"x")
+  monkeypatch.setattr("resources.library_audit.engine.ffprobe_check", lambda *a, **k: None)
+  monkeypatch.setattr(
+    "resources.library_audit.engine.repair_check",
+    lambda *a, **k: (FindingKind.STREAM_DAMAGE, {"reason": "stream_damage"}),
+  )
+  assert _inline_probe_preconv(str(tmp_path / "Movie.mkv")).kind == FindingKind.STREAM_DAMAGE
+
+
+def test_single_ffprobe_call_per_file_and_ffmpeg_reused(tmp_path, monkeypatch):
+  """SMANG-67: media + repair checks share one ffprobe call; FFMpeg is built once per dir."""
+  from resources.library_audit import probes
+
+  p = tmp_path / "Movie.mkv"
+  p.write_bytes(b"x")
+  fake = mock.MagicMock()
+  fake.probe.return_value = MediaInfo(posters_as_video=False)
+  built = []
+
+  def factory(**kw):
+    built.append(kw)
+    return fake
+
+  monkeypatch.setattr(probes, "FFMpeg", factory)
+  engine, _db, _pcm = _engine()
+  engine.ffmpeg_dir = "/opt/ffsingle"
+  engine.probe_one({"path": str(p), "kind_hint": KIND_HINT_MEDIA, "audit_id": None})
+  engine.probe_one({"path": str(p), "kind_hint": KIND_HINT_PRECONV, "audit_id": None})
+  assert fake.probe.call_count == 1  # second pass hits the unchanged-file cache
+  assert len(built) == 1
