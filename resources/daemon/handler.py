@@ -62,6 +62,13 @@ if TYPE_CHECKING:
 # Most bytes one /logs/<name>/tail (or ?offset=) poll reads; a larger backlog is returned over several polls.
 LOG_POLL_MAX_BYTES = 2 * 1024 * 1024
 
+# /browse pages its listing: entries per response (dirs first, then files) when ?limit is omitted, and the ceiling.
+BROWSE_DEFAULT_LIMIT = 5000
+BROWSE_MAX_LIMIT = 20000
+
+# A directory submission returns at most this many `skipped` entries; `skipped_count` stays exact.
+DIRECTORY_SKIPPED_LIST_LIMIT = 1000
+
 # ARR tag lists change rarely but were fetched (10 s timeout) on every webhook.
 _ARR_TAG_TTL_SECONDS = 60.0
 _ARR_TAG_FAILURE_TTL_SECONDS = 15.0
@@ -749,6 +756,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
   def _get_browse(self, query):
     """List directories and media files under a path, constrained to configured roots."""
     path = query.get("path", [""])[0].strip()
+    limit = min(max(self._query_int(query, "limit", BROWSE_DEFAULT_LIMIT, minimum=1), 1), BROWSE_MAX_LIMIT)
+    offset = self._query_int(query, "offset", 0)
     pcm = self.server.path_config_manager
 
     # Sources of valid roots: routing-rule match paths and scan-path entries.
@@ -800,7 +809,15 @@ class WebhookHandler(BaseHTTPRequestHandler):
             ext = os.path.splitext(entry.name)[1].lower()
             if ext in pcm.media_extensions:
               files.append(os.path.join(path, entry.name))
-      self.send_json_response(200, {"dirs": dirs, "files": files})
+      # Page the (dirs first, then files) listing so a huge directory cannot produce an unbounded response.
+      total = len(dirs) + len(files)
+      page_dirs = dirs[offset : offset + limit]
+      file_start = max(offset - len(dirs), 0)
+      page_files = files[file_start : file_start + (limit - len(page_dirs))] if len(page_dirs) < limit else []
+      self.send_json_response(
+        200,
+        {"dirs": page_dirs, "files": page_files, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(page_dirs) + len(page_files) < total},
+      )
     except PermissionError:
       self.send_json_response(403, {"error": "Permission denied"})
 
@@ -1824,10 +1841,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
         "directory": path,
         "queued": queued,
         "duplicates": duplicates,
-        "skipped": skipped,
+        "skipped": skipped[:DIRECTORY_SKIPPED_LIST_LIMIT],
         "queued_count": len(queued),
         "duplicate_count": len(duplicates),
         "skipped_count": len(skipped),
+        "skipped_truncated": len(skipped) > DIRECTORY_SKIPPED_LIST_LIMIT,
       },
     )
 

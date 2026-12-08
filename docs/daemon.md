@@ -167,7 +167,7 @@ returns more detail when credentials are supplied.
 | `GET` | `/jobs/<id>/ffmpeg-stderr` | Yes | Stored ffmpeg stderr of a failed conversion, as text |
 | `GET` | `/paths` | Yes | Path roots this daemon serves (routing, scan, audit and path-rewrite sources) |
 | `GET` | `/configs` | Yes | Loaded config, default arguments, routing rules and job status |
-| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `?path=/dir` |
+| `GET` | `/browse` | Yes | List directories and media files inside configured roots. Query: `path`, `limit`, `offset` |
 | `GET` | `/scan` | Yes | Filter unscanned paths. Query: `?path=/a.mkv&path=/b.mkv` |
 | `GET` | `/logs` | Yes | List log files with metadata |
 | `GET` | `/logs/<name>` | Yes | Log content. Query: `lines`, `level`, `job_id`, `offset` |
@@ -287,7 +287,7 @@ counters; an unrecognised value is recorded as `webhook` (`cli` for `POST /jobs`
 
 | Code | Meaning |
 | ---- | ------- |
-| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts. |
+| `202` | Queued. A file returns `job_id`, `path`, `config`, `profile`, `log_file`, `config_busy` and `pending_jobs`. A directory returns the `queued`, `duplicates` and `skipped` lists with their counts; `skipped` lists at most 1000 entries (`skipped_truncated` is `true` when more were skipped, and `skipped_count` stays exact). |
 | `200` | Not queued: `{"status": "duplicate"}` (already pending or running), `{"status": "skipped", "reason": ...}` (`same_as_output_extension`, `recycle_bin` or `recently_completed`), or `{"status": "empty"}` (a directory without media files). |
 | `400` | Invalid body, a forbidden argument, a path that does not exist or lies in a recycle bin, a `config` that is not the daemon's own, or `reason: no_routing_match` under `strict-routing`. |
 | `401` | Missing or invalid credentials. |
@@ -440,6 +440,10 @@ Trust comes with three caveats:
   `127.0.0.1` never matches. List real LAN ranges only, or run with `network_mode: host`.
 - `0.0.0.0/0` or `::/0` turns authentication off for everyone. The daemon start log shows how many trusted
   networks are exempt.
+
+`/browse` pages its listing, directories first and then files: `limit` defaults to `5000` (maximum `20000`) and
+`offset` to `0`. The response carries `total`, `offset`, `limit` and `has_more`; request the next page with
+`offset` set to the number of entries already received.
 
 `/browse` only lists paths inside the configured routing and scan roots (symlinks are resolved first). A path outside
 them returns `403`. Parent directories of a root can be listed to navigate down, but show only the entries leading to a

@@ -1689,6 +1689,18 @@ class TestQueueDirectory:
     # add_job called only for the mkv
     assert h.server.job_db.add_job.call_count == 1
 
+  def test_skipped_list_is_capped_but_count_is_exact(self, tmp_path):
+    for n in range(5):
+      (tmp_path / ("a%d.mp4" % n)).write_text("x")
+    h = _make_handler()
+    h.server.path_config_manager.should_skip_same_extension.return_value = True
+    with patch("resources.daemon.handler.DIRECTORY_SKIPPED_LIST_LIMIT", 2):
+      h._queue_directory(str(tmp_path), [], None)
+    body = _get_response_body(h)
+    assert body["skipped_count"] == 5
+    assert len(body["skipped"]) == 2
+    assert body["skipped_truncated"] is True
+
   def test_does_not_skip_when_force_convert_true(self, tmp_path):
     """should_skip_same_extension returning False (e.g. force-convert: true)
     keeps the mp4 queued."""
@@ -2335,6 +2347,51 @@ class TestGetBrowse:
     assert any("subdir" in d for d in body["dirs"])
     assert any("movie.mkv" in f for f in body["files"])
     assert not any("readme.txt" in f for f in body["files"])
+    assert body["total"] == 2 and body["offset"] == 0 and body["has_more"] is False
+
+  def _paged_dir(self, tmp_path):
+    allowed = tmp_path / "media"
+    allowed.mkdir()
+    for n in range(2):
+      (allowed / ("d%d" % n)).mkdir()
+    for n in range(3):
+      (allowed / ("f%d.mkv" % n)).write_text("x")
+    return allowed
+
+  def _browse(self, allowed, **params):
+    h = _make_handler()
+    h.server.path_config_manager.routing_match_paths.return_value = [str(allowed)]
+    query = {"path": [str(allowed)]}
+    query.update({k: [str(v)] for k, v in params.items()})
+    h._get_browse(query)
+    return h, _get_response_body(h)
+
+  def test_pages_dirs_then_files(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    names = []
+    offset = 0
+    while True:
+      h, body = self._browse(allowed, limit=2, offset=offset)
+      assert len(body["dirs"]) + len(body["files"]) <= 2
+      names.extend(os.path.basename(x) for x in body["dirs"] + body["files"])
+      if not body["has_more"]:
+        break
+      offset += 2
+    assert names == ["d0", "d1", "f0.mkv", "f1.mkv", "f2.mkv"]
+    assert body["total"] == 5
+
+  def test_default_limit_is_applied(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    with patch("resources.daemon.handler.BROWSE_DEFAULT_LIMIT", 3):
+      h, body = self._browse(allowed)
+    assert body["limit"] == 3 and len(body["dirs"]) + len(body["files"]) == 3 and body["has_more"] is True
+
+  def test_invalid_limit_returns_400(self, tmp_path):
+    allowed = self._paged_dir(tmp_path)
+    from resources.daemon.handler import _BadRequest
+
+    with pytest.raises(_BadRequest):
+      self._browse(allowed, limit=0)
 
 
 # ---------------------------------------------------------------------------
