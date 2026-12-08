@@ -8,8 +8,10 @@ into the mounted /plan directory and exits $FAKE_CLIENT_RC.
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
+import time
 
 import pytest
 
@@ -43,6 +45,10 @@ if [ "$client" = 1 ] && [ -n "${FAKE_REAL_CLIENT:-}" ]; then
   done
   cd "$FAKE_ROOT" && SMA_PLAN_DIR="$plan" SMA_CLIENT_HOME="$FAKE_DIR/none" SMA_CONFIG_DIR="$FAKE_DIR/none" \
     exec "$FAKE_PYTHON" -m resources.cli "$@"
+fi
+if [ "$client" = 1 ] && [ -n "${FAKE_CLIENT_HANG:-}" ]; then
+  : > "$FAKE_DIR/client.started"
+  exec sleep 30
 fi
 if [ "$client" = 1 ]; then
   cp "$plan/argstat" "$FAKE_DIR/argstat.copy"
@@ -209,6 +215,31 @@ def test_plan_steps_run_in_order_with_verbatim_args(env, tmp_path):
   assert steps[0] == ["pull", "img:1"]
   assert steps[1] == ["run", "--rm", "-v", "/m/My Show:/m/My Show", "img:1", "python", "$(id) ;*", ""]
   assert os.listdir(tmp_path / "tmp") == []  # plan dir removed
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_plan_dir_removed_on_interrupt(env, tmp_path, sig):
+  proc = subprocess.Popen(
+    ["sh", SMA, "convert", "x"],
+    env=dict(env, FAKE_CLIENT_HANG="1"),
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+    cwd=str(tmp_path / "work"),
+    start_new_session=True,
+  )
+  try:
+    deadline = time.time() + 15
+    while not (tmp_path / "client.started").exists():
+      assert time.time() < deadline, "client container never started"
+      time.sleep(0.05)
+    assert os.listdir(tmp_path / "tmp")  # plan dir exists while the client runs
+    os.killpg(proc.pid, sig)  # like Ctrl-C: signals the whole foreground group
+    proc.wait(timeout=15)
+  finally:
+    if proc.poll() is None:
+      os.killpg(proc.pid, signal.SIGKILL)
+  assert os.listdir(tmp_path / "tmp") == []
 
 
 def test_failed_step_aborts(env, tmp_path):
