@@ -1,0 +1,22 @@
+converter/avcodecs.py
+  s_98a439840fd088::t_f99df2ed991799 506-509,511-521,524-537
+tests/test_aspect_filter_order.py
+  s_98a439840fd088::t_2a13b8e342df34 1-43
+  s_98a439840fd088::t_7bac892503b49d 44-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "72c8cc5d9fef303531700c9aa20edbbf81fc44a8",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
