@@ -994,23 +994,21 @@ class WebhookHandler(BaseHTTPRequestHandler):
     return data.decode("utf-8", errors="replace").splitlines()[-n:]
 
   @staticmethod
-  def _read_capped(filepath, offset, max_bytes, root=None):
+  def _read_capped(filepath, offset, max_bytes, root):
     """Read lines from byte *offset*, at most *max_bytes* bytes.
 
-    When *root* is given the resolved path must lie inside it, else nothing is read (defence in depth for the
+    The resolved path must lie inside *root*, else nothing is read (defence in depth for the
     log whitelist in ``_get_log_content``).
 
     Returns ``(lines, next_offset)``. When the cap cuts the read short, the cut is moved back to the last newline
     so no line is split, and ``next_offset`` is where the next poll must resume.
     """
-    if root is not None:
-      resolved = os.path.realpath(filepath)
-      real_root = os.path.realpath(root)
-      if os.path.commonpath([resolved, real_root]) != real_root:
-        return [], offset
-      filepath = resolved
+    resolved = os.path.realpath(filepath)
+    real_root = os.path.realpath(root)
+    if not resolved.startswith(real_root.rstrip(os.sep) + os.sep):
+      return [], offset
     try:
-      with open(filepath, "rb") as f:
+      with open(resolved, "rb") as f:
         f.seek(offset)
         data = f.read(max_bytes + 1)
     except OSError:
@@ -1025,7 +1023,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
   @staticmethod
   def _read_from_offset(filepath, offset):
     """Read lines from a file starting at byte offset (capped at LOG_POLL_MAX_BYTES)."""
-    return WebhookHandler._read_capped(filepath, offset, LOG_POLL_MAX_BYTES)[0]
+    return WebhookHandler._read_capped(filepath, offset, LOG_POLL_MAX_BYTES, os.path.dirname(os.path.realpath(filepath)))[0]
 
   def _get_scan(self, query):
     # Filter a list of paths to those not yet recorded as scanned.
