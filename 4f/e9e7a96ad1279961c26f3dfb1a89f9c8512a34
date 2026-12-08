@@ -1,0 +1,35 @@
+docs/cluster-operations.md
+  s_98a439840fd088::t_f231855d12e3e2 134-138
+docs/troubleshooting.md
+  s_98a439840fd088::t_afbcec667cd3fa 508-516
+tests/test_daemon.py
+  s_98a439840fd088::t_44d46b7327a353 1011-1013
+  s_98a439840fd088::t_d1ba54153e6ebb 3931,3939-3940,3942
+daemon.py
+  s_98a439840fd088::t_580a6e5c7d9fcb 82-87,91,230
+resources/daemon/db.py
+  s_98a439840fd088::t_210ff0b3dfda09 1496-1499
+  s_98a439840fd088::t_433331eb47af75 37-54
+  s_98a439840fd088::t_50d7c54b4e228f 1458,1468-1474,1483-1495,1500-1502,1506-1507,1512-1518,1521
+  s_98a439840fd088::t_48b152e9ad948b 3295,3301,3305
+  s_98a439840fd088::t_cd36935258a4ef 3311,3316,3323-3325
+tests/test_pg_pool.py
+  s_98a439840fd088::t_107cbf86e0c797 1-88,90-182
+  s_98a439840fd088::t_89dab1b09ac8cb 89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4fe9e7a96ad1279961c26f3dfb1a89f9c8512a34",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
