@@ -2908,27 +2908,30 @@ class PostgreSQLJobDatabase:
   def expire_offline_nodes(self, expiry_days):
     """Hard-delete offline nodes whose last_seen is older than expiry_days.
 
-    Cleans up orphaned node_commands rows first.
+    One statement re-checks ``status = 'offline'`` and ``last_seen`` as it
+    deletes, so a node that reconnects meanwhile keeps its row and approval.
+    The deleted nodes' node_commands rows go in the same statement.
     Returns list of deleted node_ids.
     """
     with self._conn() as conn:
       with conn.cursor() as cur:
         cur.execute(
           """
-          SELECT node_id FROM cluster_nodes
-          WHERE status = 'offline'
-          AND last_seen < NOW() - make_interval(days => %s)
+          WITH expired AS (
+            DELETE FROM cluster_nodes
+            WHERE status = 'offline'
+            AND last_seen < NOW() - make_interval(days => %s)
+            RETURNING node_id
+          ), commands AS (
+            DELETE FROM node_commands WHERE node_id IN (SELECT node_id FROM expired)
+          )
+          SELECT node_id FROM expired
           """,
           (expiry_days,),
         )
         expired = [r["node_id"] for r in cur.fetchall()]
-    if not expired:
-      return []
-    self.cleanup_orphaned_commands(expired)
-    with self._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute("DELETE FROM cluster_nodes WHERE node_id = ANY(%s)", (expired,))
-    self.log.info("Expired %d offline node(s)" % len(expired))
+    if expired:
+      self.log.info("Expired %d offline node(s)" % len(expired))
     return expired
 
   def cleanup_orphaned_commands(self, node_ids):

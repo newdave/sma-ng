@@ -3699,12 +3699,20 @@ class TestPGExtendedMocked:
     assert db.expire_offline_nodes(30) == []
 
   def test_expire_offline_nodes_returns_deleted_ids(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    # First call returns rows; subsequent calls (cleanup_orphaned_commands, DELETE) get empty
+    db, pool, _, cur = _make_db_with_mock_pool()
     cur.fetchall.side_effect = [[{"node_id": "dead1"}, {"node_id": "dead2"}]]
-    cur.rowcount = 2
     out = db.expire_offline_nodes(30)
     assert out == ["dead1", "dead2"]
+    # One statement, one transaction: no window for a reconnecting node to be
+    # deleted between a SELECT and a later DELETE.
+    assert pool.getconn.call_count == 1
+    assert cur.execute.call_count == 1
+    sql, params = cur.execute.call_args[0]
+    delete_nodes = sql.split("DELETE FROM cluster_nodes", 1)[1].split("RETURNING", 1)[0]
+    assert "status = 'offline'" in delete_nodes
+    assert "last_seen < NOW() - make_interval(days => %s)" in delete_nodes
+    assert "DELETE FROM node_commands WHERE node_id IN (SELECT node_id FROM expired)" in sql
+    assert params == (30,)
 
   def test_cleanup_orphaned_commands_noop_for_empty(self):
     db, _, _, _cur = _make_db_with_mock_pool()

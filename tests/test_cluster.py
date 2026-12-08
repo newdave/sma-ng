@@ -14,7 +14,7 @@ import os
 import socket
 import threading
 import uuid
-from datetime import UTC
+from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
@@ -691,7 +691,7 @@ class TestNodeExpiryDB:
       with conn.cursor() as cur:
         cur.execute(
           """
-          INSERT INTO cluster_nodes (node_id, host, worker_count, status, last_seen)
+          INSERT INTO cluster_nodes (node_id, host, workers, status, last_seen)
           VALUES (%s, 'old-host', 1, 'offline', NOW() - make_interval(days => %s))
           ON CONFLICT (node_id) DO UPDATE
             SET status = 'offline', last_seen = NOW() - make_interval(days => %s)
@@ -709,9 +709,27 @@ class TestNodeExpiryDB:
 
   def test_expire_offline_nodes_skips_online_nodes(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "active-host", 2, None)
+    job_db.heartbeat(node, "active-host", 2, datetime.now(UTC))
     expired = job_db.expire_offline_nodes(expiry_days=0)
     assert node not in expired
+
+  def test_expire_offline_nodes_keeps_node_that_reconnected(self, job_db):
+    node = self._unique_node()
+    self._set_offline_old(job_db, node, days_ago=10)
+    job_db.heartbeat(node, "back-host", 1, datetime.now(UTC))
+    job_db.send_node_command(node, "drain")
+    expired = job_db.expire_offline_nodes(expiry_days=5)
+    assert node not in expired
+    assert any(n["node_id"] == node for n in job_db.get_cluster_nodes())
+
+  def test_expire_offline_nodes_removes_commands_of_expired_nodes(self, job_db):
+    node = self._unique_node()
+    self._set_offline_old(job_db, node, days_ago=10)
+    with job_db._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("INSERT INTO node_commands (node_id, command) VALUES (%s, 'drain')", (node,))
+    assert node in job_db.expire_offline_nodes(expiry_days=5)
+    assert job_db.cleanup_orphaned_commands([node]) == 0
 
   def test_expire_offline_nodes_returns_list_of_node_ids(self, job_db):
     node1 = self._unique_node()
@@ -736,7 +754,7 @@ class TestNodeExpiryDB:
 
   def test_cleanup_orphaned_commands_removes_pending_commands(self, job_db):
     node = self._unique_node()
-    job_db.heartbeat(node, "host", 1, None)
+    job_db.heartbeat(node, "host", 1, datetime.now(UTC))
     job_db.send_node_command(node, "drain")
     deleted = job_db.cleanup_orphaned_commands([node])
     assert deleted >= 1
