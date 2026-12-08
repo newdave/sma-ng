@@ -507,6 +507,17 @@ class TestProcess:
     assert events[0]["reason"] == "duration 3600s vs 7200s"
     assert str(tmp_path) not in events[0]["reason"]
 
+  def test_verify_failure_sends_event_frame(self, tmp_path, make_stream, make_format, monkeypatch, capsys):
+    from resources import child_events
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    src_info = self._media(make_stream, make_format, 7200.0)
+    out_info = self._media(make_stream, make_format, 3600.0)
+    mp, src, out = self._convert_mp(tmp_path, src_info, out_info)
+    mp.process(str(src), info=src_info)
+    frames = [child_events.parse(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert {"failure_class": "output_verify_failed", "reason": "duration 3600s vs 7200s", "type": "output.verify"} in frames
+
   def test_missing_video_stream_fails(self, tmp_path, make_stream, make_format):
     src_info = self._media(make_stream, make_format, 100.0)
     out_info = self._media(make_stream, make_format, 100.0, videos=0)

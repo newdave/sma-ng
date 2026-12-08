@@ -487,6 +487,33 @@ class TestProcessFile:
           result = processFile("/file.mp4", mp, info=MagicMock())
     assert result is True
 
+  def test_success_sends_final_output_event_after_arr_rename(self, monkeypatch, capsys):
+    from resources import child_events
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    mp = self._make_mp()
+    mp.process.return_value = {
+      "output": "/out/file.mp4",
+      "input": "/file.mp4",
+      "input_deleted": False,
+      "delete": False,
+      "external_subs": [],
+      "options": {},
+      "x": 1920,
+      "y": 1080,
+      "cues_to_front": False,
+    }
+    mp.replicate.return_value = ["/out/file.mp4"]
+    mp.getDefaultAudioLanguage.return_value = None
+    mp.restoreFromOutput.return_value = "/out/file.mp4"
+    with patch("manual.getInfo", return_value=None), patch("manual.find_arr_instance", return_value=(None, None)):
+      with patch("manual.triggerRescan", return_value="/library/Show - S01E01.mp4"), patch("manual.log") as log:
+        assert processFile("/file.mp4", mp, info=MagicMock()) is True
+    # The human marker line is still logged.
+    log.info.assert_any_call("SMA_FINAL_OUTPUT: %s", "/library/Show - S01E01.mp4")
+    events = [child_events.parse(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert {"path": "/library/Show - S01E01.mp4", "type": "sma.final_output"} in events
+
   def test_emits_source_and_dest_job_summary_events(self):
     mp = self._make_mp()
     out_info = TestJobSummaryEvent._info(codec="h264", transfer="bt709", duration=60.0)
@@ -831,12 +858,13 @@ class TestMain:
 
     token = _job_id.set("-")
     try:
-      # Patched so the process-wide SMA_LEVEL= flag does not leak into later tests.
+      # Patched so the process-wide SMA_LEVEL= and event-channel flags do not leak into later tests.
       with patch("sys.argv", ["manual.py", "-cl", "--job-id", "42"]):
-        with patch("manual.showCodecs"), patch("manual.enable_level_token") as enable:
+        with patch("manual.showCodecs"), patch("manual.enable_level_token") as enable, patch("manual.child_events.enable") as enable_events:
           main()
       assert _job_id.get() == "42"
       enable.assert_called_once_with()
+      enable_events.assert_called_once_with()
     finally:
       _job_id.reset(token)
 
@@ -1207,21 +1235,39 @@ class TestJobSummaryEvent:
     assert payload["duration_seconds"] == 60.0
     assert '"event":"sma.job.summary"' in line
 
-  def test_emit_job_summary_skips_empty_event(self):
+  def test_emit_job_summary_skips_empty_event(self, monkeypatch, capsys):
     from manual import emit_job_summary
+    from resources import child_events
 
+    monkeypatch.setattr(child_events, "_enabled", True)
     with patch("manual.log") as log:
       emit_job_summary()
     log.info.assert_not_called()
+    assert capsys.readouterr().out == ""
 
-  def test_worker_parses_what_manual_emits(self):
+  def test_emit_job_summary_sends_no_frame_without_job_id(self, capsys):
     from manual import emit_job_summary
-    from tests.test_worker import _make_worker
 
     with patch("manual.log") as log:
+      emit_job_summary(self._info())
+    log.info.assert_called_once()
+    assert "SMA_EVENT" not in capsys.readouterr().out
+
+  def test_worker_parses_what_manual_emits(self, monkeypatch, capsys):
+    from manual import emit_job_summary
+    from resources import child_events
+    from tests.test_worker import _make_worker
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    with patch("manual.log"):
       emit_job_summary(self._info(), self._info(codec="h264", transfer="bt709"))
+    frames = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(child_events.EVENT_PREFIX)]
+    assert len(frames) == 1
+    event = child_events.parse(frames[0])
+    assert event["type"] == child_events.JOB_SUMMARY
+    assert "event" not in event
     worker = _make_worker()
-    worker._record_job_summary(log.info.call_args[0][0])
+    worker._record_child_event(event)
     assert worker._job_telemetry["source_video_codec"] == "hevc"
     assert worker._job_telemetry["dest_video_codec"] == "h264"
     assert worker._job_telemetry["source_duration_seconds"] == 60.0

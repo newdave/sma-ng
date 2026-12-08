@@ -341,7 +341,8 @@ job returns `202 {"status": "queued", "job_id": ..., "kind": ...}`. A preview de
 starts before other pending jobs as soon as a worker is free.
 
 **Telemetry.** Before converting, `manual.py` logs a single-line `sma.job.summary` JSON event with the source video and
-audio facts and duration; after converting it logs one for the output. The worker stores them on the job as
+audio facts and duration; after converting it logs one for the output. Each is also sent to the worker as an
+[event frame](#child-events). The worker stores them on the job as
 `source_*` and `dest_*` columns (video codec, width, height, audio codec, channels, HDR class) plus
 `source_duration_seconds`, on success and on failure (source side only if the conversion failed). The HDR class is one
 of `sdr`, `hdr10`, `hdr10plus`, `dolby_vision` or `hlg`. Dolby Vision is detected from the container's DOVI
@@ -637,6 +638,26 @@ to the per-config log at that level. Traceback continuation lines (starting with
 level of the record before them. Raw FFmpeg output has no token and stays at `INFO`. As a result,
 `GET /logs/<name>?level=WARNING` and `?level=ERROR` return conversion warnings and errors instead of only
 daemon-level records. The token is only added with `--job-id`; manual runs print unchanged output.
+
+### Child events
+
+With `--job-id`, `manual.py` also reports job facts to the worker as event frames on its stdout. A frame is one line:
+`SMA_EVENT` and a space, then a compact JSON object whose `type` field names the event. The worker reads job facts only
+from frames. It never writes a frame to the per-config log or to the job's stored output, and it ignores event types it
+does not know.
+
+| `type` | Sent by | Carries | Worker uses it for |
+| --- | --- | --- | --- |
+| `sma.job.summary` | `manual.py`, before and after converting | source/output media facts, duration, copy encoder | telemetry columns, progress percent |
+| `ffmpeg.attempts` | `MediaProcessor`, once per ladder run | tiers, failure classes, encoder | `/health` fallback counters, failure cause, encoder |
+| `output.verify` | `MediaProcessor`, when output verification fails | failure class, short reason | failure cause and reason |
+| `ffmpeg.progress` | `MediaProcessor`, per FFmpeg stats line | `time_seconds`, `fps`, `speed`, `bitrate_kbps` | the running job's `progress` |
+| `sma.final_output` | `manual.py`, after a successful conversion | final output `path` after renames | the "completed successfully" log line |
+
+The human log lines are unchanged: the `ffmpeg.attempts`, `output.verify` and `sma.job.summary` JSON records and the
+`SMA_FINAL_OUTPUT: <path>` line are still logged, so log searches and dashboards keep working. Only the raw FFmpeg
+stats lines are replaced by `ffmpeg.progress` frames; the throttled `Progress:` log line is unchanged. Without
+`--job-id` no frames are printed, and a non-terminal run prints the raw stats lines as before.
 
 ### FFmpeg Failure Sidecars
 

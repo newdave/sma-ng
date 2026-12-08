@@ -13,48 +13,12 @@ from resources.daemon.db import NO_CLAIM_TOKEN
 from resources.daemon.worker import (
   ConversionWorker,
   WorkerPool,
-  _hms_to_seconds,
   _seconds_to_hms,
 )
 
 # ---------------------------------------------------------------------------
 # Pure-function tests
 # ---------------------------------------------------------------------------
-
-
-class TestHmsToSeconds:
-  """Tests for _hms_to_seconds(h, m, s)."""
-
-  def test_one_hour(self):
-    assert _hms_to_seconds(1, 0, 0) == 3600.0
-
-  def test_one_minute(self):
-    assert _hms_to_seconds(0, 1, 0) == 60.0
-
-  def test_thirty_seconds(self):
-    assert _hms_to_seconds(0, 0, 30) == 30.0
-
-  def test_fractional_seconds(self):
-    assert _hms_to_seconds(0, 0, "30.5") == pytest.approx(30.5)
-
-  def test_combined(self):
-    # 1h 2m 3s = 3723 seconds
-    assert _hms_to_seconds(1, 2, 3) == pytest.approx(3723.0)
-
-  def test_string_inputs(self):
-    assert _hms_to_seconds("01", "02", "03") == pytest.approx(3723.0)
-
-  def test_zero(self):
-    assert _hms_to_seconds(0, 0, 0) == 0.0
-
-  def test_large_hours(self):
-    # 99 hours
-    assert _hms_to_seconds(99, 0, 0) == 99 * 3600.0
-
-  def test_ffmpeg_style_duration(self):
-    # Duration line from FFmpeg: "01:23:45"
-    h, m, s = "01", "23", "45"
-    assert _hms_to_seconds(h, m, s) == pytest.approx(5025.0)
 
 
 class TestSecondsToHms:
@@ -92,15 +56,16 @@ class TestSecondsToHms:
 
 
 class TestHmsRoundtrip:
-  """Round-trip: _seconds_to_hms(_hms_to_seconds(h, m, s)) == original."""
+  """Round-trip: an FFmpeg time=HH:MM:SS parsed child-side formats back to the same timecode."""
 
   @pytest.mark.parametrize(
     "hms",
     ["00:00:00", "00:01:30", "01:23:45", "10:00:00", "99:59:59"],
   )
   def test_roundtrip(self, hms):
-    h, m, s = hms.split(":")
-    assert _seconds_to_hms(_hms_to_seconds(h, m, s)) == hms
+    from resources.child_events import progress_payload
+
+    assert _seconds_to_hms(progress_payload("frame=1 time=%s.75 bitrate=1kbits/s" % hms)["time_seconds"]) == hms
 
 
 # ---------------------------------------------------------------------------
@@ -410,16 +375,24 @@ def _make_fake_process(stdout_lines, returncode=0):
   return proc
 
 
+def _frame(event_type, payload=None):
+  """An SMA_EVENT line exactly as resources.child_events.emit writes it."""
+  body = dict(payload or {})
+  body["type"] = event_type
+  return "SMA_EVENT " + json.dumps(body, sort_keys=True, separators=(",", ":"))
+
+
+def _progress_frame(stats_line):
+  from resources.child_events import PROGRESS, progress_payload
+
+  return _frame(PROGRESS, progress_payload(stats_line))
+
+
 class TestRunConversionInner:
   def test_build_progress_payload_returns_structured_data(self):
     worker = _make_worker()
-    payload = worker._build_progress_payload(
-      "frame=  100 fps= 25 speed=1.50x time=00:01:00 size=  5000kB",
-      mock.Mock(group=mock.Mock(return_value="00:01:00")),
-      600.0,
-      0.0,
-      10.0,
-    )
+    event = {"type": "ffmpeg.progress", "time_seconds": 60.4, "fps": 25.0, "speed": 1.5, "bitrate_kbps": None}
+    payload = worker._build_progress_payload(event, 600.0, 0.0, 10.0)
     assert payload == {
       "elapsed": "00:00:10",
       "timecode": "00:01:00",
@@ -428,6 +401,32 @@ class TestRunConversionInner:
       "percent": 10.0,
       "remaining": "00:06:00",
     }
+
+  def test_build_progress_payload_matches_ffmpeg_stats_line(self):
+    """Child-side parsing plus worker formatting reproduce the old scraped payload, bitrate included."""
+    from resources.child_events import progress_payload
+
+    worker = _make_worker()
+    event = progress_payload("frame= 2400 fps= 47.96 q=28.0 size=  10240kB time=00:01:40.12 bitrate= 837.9kbits/s speed=1.92x")
+    payload = worker._build_progress_payload(event, 1000.0, 0.0, 50.0)
+    assert payload == {
+      "elapsed": "00:00:50",
+      "timecode": "00:01:40",
+      "fps": 48.0,
+      "speed": "1.92x",
+      "bitrate": "837.9k",
+      "percent": 10.0,
+      "remaining": "00:07:48",
+    }
+
+  def test_build_progress_payload_ignores_missing_and_bogus_numbers(self):
+    worker = _make_worker()
+    event = {"type": "ffmpeg.progress", "time_seconds": "x", "fps": True, "speed": None, "bitrate_kbps": "1"}
+    assert worker._build_progress_payload(event, 600.0, 0.0, 5.0) == {"elapsed": "00:00:05"}
+    # No source duration: no percent or remaining, timecode still reported.
+    assert worker._build_progress_payload({"time_seconds": 5.0}, None, 0.0, 5.0) == {"elapsed": "00:00:05", "timecode": "00:00:05"}
+    # Zero speed falls back to an elapsed-based estimate.
+    assert worker._build_progress_payload({"time_seconds": 60.0, "speed": 0}, 600.0, 0.0, 10.0)["remaining"] == "00:01:30"
 
   def test_returns_true_on_zero_exit(self, tmp_path):
     media = tmp_path / "movie.mkv"
@@ -473,40 +472,66 @@ class TestRunConversionInner:
 
     assert captured_env["PATH"].startswith("/custom/ffmpeg")
 
-  def test_parses_ffmpeg_duration_line(self, tmp_path):
+  def test_raw_ffmpeg_text_is_logged_not_parsed(self, tmp_path):
+    """Duration banners and stats lines on stdout are plain output now: no progress, no duration."""
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     worker = _make_worker()
     worker.progress_log_interval = 0
+    config_logger = mock.MagicMock()
+    worker.config_log_manager.get_logger.return_value = config_logger
     duration_line = "  Duration: 01:30:00, start: 0.000000, bitrate: 5000 kb/s"
     progress_line = "frame=  100 fps= 25 speed=1.00x time=00:01:00 size=  5000kB"
     proc = _make_fake_process([duration_line, progress_line], returncode=0)
     with mock.patch("subprocess.Popen", return_value=proc):
       result = worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
-    assert result[0] is True
+    assert result == (True, None, None)
+    logged = [c.args[1] for c in config_logger.log.call_args_list]
+    assert logged == [duration_line.strip(), progress_line]
+    assert not any(str(c.args[0]).startswith("Progress: ") for c in config_logger.info.call_args_list)
 
-  def test_completion_log_uses_final_output_marker(self, tmp_path):
-    """When manual.py emits SMA_FINAL_OUTPUT, the worker's completion
-    log line should reference the final output path, not the original
-    input path."""
+  def test_completion_log_uses_final_output_event(self, tmp_path):
+    """When manual.py sends the sma.final_output event, the worker's completion
+    log line references the final output path, not the original input path.
+    The last event wins and the frame itself is never logged."""
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     worker = _make_worker()
     config_logger = mock.MagicMock()
     worker.config_log_manager.get_logger.return_value = config_logger
     final = "/library/Movies/Movie (2024) [WEB-DL][x265].mp4"
-    proc = _make_fake_process([f"SMA_FINAL_OUTPUT: {final}"], returncode=0)
+    proc = _make_fake_process(
+      [
+        f"SMA_LEVEL=INFO [t job:1] SMA_FINAL_OUTPUT: {final}",
+        _frame("sma.final_output", {"path": "/library/first.mp4"}),
+        _frame("sma.final_output", {"path": final}),
+        _frame("sma.final_output", {"path": 7}),
+      ],
+      returncode=0,
+    )
     with mock.patch("subprocess.Popen", return_value=proc):
       result = worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
     assert result[0] is True
+    assert result[1] == final
     completion_calls = [c for c in config_logger.info.call_args_list if "completed successfully" in str(c)]
     assert completion_calls, "expected a 'completed successfully' log line"
     assert final in str(completion_calls[-1])
     assert str(media) not in str(completion_calls[-1])
+    logged = [c.args[1] for c in config_logger.log.call_args_list]
+    assert logged == ["[t job:1] SMA_FINAL_OUTPUT: %s" % final]
+
+  def test_final_output_log_line_alone_is_not_scraped(self, tmp_path):
+    """The human SMA_FINAL_OUTPUT log line is no longer parsed: only the event sets the output."""
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    proc = _make_fake_process(["SMA_FINAL_OUTPUT: /library/x.mp4"], returncode=0)
+    with mock.patch("subprocess.Popen", return_value=proc):
+      result = worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
+    assert result == (True, None, None)
 
   def test_completion_log_falls_back_to_input_path_without_marker(self, tmp_path):
-    """No SMA_FINAL_OUTPUT marker (e.g. older manual.py) → log the input
-    path the way it always has."""
+    """No sma.final_output event → log the input path the way it always has."""
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     worker = _make_worker()
@@ -526,9 +551,9 @@ class TestRunConversionInner:
     worker.progress_log_interval = 5
     config_logger = mock.MagicMock()
     worker.config_log_manager.get_logger.return_value = config_logger
-    duration_line = "  Duration: 00:10:00, start: 0.000000, bitrate: 5000 kb/s"
-    progress_line = "frame=  100 fps= 25 speed=1.50x time=00:01:00 size=  5000kB"
-    proc = _make_fake_process([duration_line, progress_line], returncode=0)
+    summary = _frame("sma.job.summary", {"duration_seconds": 600.0})
+    progress = _progress_frame("frame=  100 fps= 25 speed=1.50x time=00:01:00 size=  5000kB")
+    proc = _make_fake_process([summary, progress], returncode=0)
 
     # time.monotonic is process-global, so watchdog or other background threads
     # (including ones leaked by earlier tests) read it too. Script the values
@@ -585,8 +610,7 @@ class TestRunConversionInner:
     job_progress = {}
     worker = _make_worker()
     worker._job_progress = job_progress
-    progress_line = "frame=   1 fps=25 time=00:00:01"
-    proc = _make_fake_process([progress_line], returncode=0)
+    proc = _make_fake_process([_progress_frame("frame=   1 fps=25 time=00:00:01")], returncode=0)
     with mock.patch("subprocess.Popen", return_value=proc):
       worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
     assert 1 not in job_progress
@@ -853,8 +877,7 @@ class TestConversionWorkerChainWake:
 
 class TestFallbackEventParsing:
   """ConversionWorker._record_fallback_event increments daemon counters from
-  the structured ffmpeg.attempts log line emitted by MediaProcessor in the
-  worker subprocess."""
+  the ffmpeg.attempts event MediaProcessor sends from the worker subprocess."""
 
   def _worker_with_cb(self):
     calls = []
@@ -864,95 +887,79 @@ class TestFallbackEventParsing:
 
   def test_records_increment_for_each_failed_tier(self):
     worker, calls = self._worker_with_cb()
-    line = (
-      '{"attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12},'
-      ' {"tier": "sw_decode", "failure_class": null, "duration_ms": 100}],'
-      ' "event": "ffmpeg.attempts", "result": "ok"}'
-    )
-    worker._record_fallback_event(line)
+    event = {
+      "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}, {"tier": "sw_decode", "failure_class": None, "duration_ms": 100}],
+      "type": "ffmpeg.attempts",
+      "result": "ok",
+    }
+    worker._record_fallback_event(event)
     assert calls == [("hw", "sw_decode", "device_open_failed")]
 
   def test_final_failure_uses_to_failed(self):
     worker, calls = self._worker_with_cb()
-    line = '{"attempts": [{"tier": "hw", "failure_class": "encoder_init_failed", "duration_ms": 5}], "event": "ffmpeg.attempts", "result": "failed"}'
-    worker._record_fallback_event(line)
+    worker._record_fallback_event({"attempts": [{"tier": "hw", "failure_class": "encoder_init_failed", "duration_ms": 5}], "result": "failed"})
     assert calls == [("hw", "failed", "encoder_init_failed")]
+    assert worker._last_attempt_failure_class == "encoder_init_failed"
 
-  def test_ignores_non_attempt_events(self):
+  def test_non_list_attempts_ignored(self):
     worker, calls = self._worker_with_cb()
-    worker._record_fallback_event('prefix {"event": "other", "x": 1}')
+    worker._record_fallback_event({"attempts": "x", "result": "failed"})
     assert calls == []
-
-  def test_tolerates_log_prefix_around_json(self):
-    worker, calls = self._worker_with_cb()
-    line = 'INFO foo: {"attempts": [{"tier": "hw", "failure_class": "runtime_error", "duration_ms": 9}], "event": "ffmpeg.attempts", "result": "failed"}'
-    worker._record_fallback_event(line)
-    assert calls == [("hw", "failed", "runtime_error")]
+    assert getattr(worker, "_last_attempt_failure_class", None) is None
 
   def test_copy_fallback_failure_not_attributed_to_job(self):
     # A failed output-larger-than-input copy run keeps the re-encode and the
     # job succeeds; its failure class must not label a later job failure.
     worker, calls = self._worker_with_cb()
-    worker._record_fallback_event('{"attempts": [{"tier": "sw", "failure_class": null, "duration_ms": 9}], "event": "ffmpeg.attempts", "result": "ok"}')
-    line = '{"attempts": [{"tier": "copy", "failure_class": "muxer_error", "duration_ms": 9}], "copy_fallback": true, "event": "ffmpeg.attempts", "result": "failed"}'
-    worker._record_fallback_event(line)
+    worker._record_fallback_event({"attempts": [{"tier": "sw", "failure_class": None, "duration_ms": 9}], "result": "ok"})
+    worker._record_fallback_event({"attempts": [{"tier": "copy", "failure_class": "muxer_error", "duration_ms": 9}], "copy_fallback": True, "result": "failed"})
     assert worker._last_attempt_failure_class is None
 
   def test_no_callback_is_safe(self):
     worker = _make_worker()
     worker._fallback_counter_callback = None
-    worker._record_fallback_event('{"event": "ffmpeg.attempts", "attempts": [], "result": "ok"}')  # must not raise
+    worker._record_fallback_event({"attempts": [], "result": "ok"})  # must not raise
 
-  @staticmethod
-  def _formatted_attempts_line():
-    import logging
-
-    from resources.log import SingleLineFormatter
-
-    payload = {
-      "event": "ffmpeg.attempts",
-      "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}],
-      "result": "failed",
-    }
-    rec = logging.LogRecord("t", logging.INFO, __file__, 1, json.dumps(payload, indent=2), None, None)
-    line = SingleLineFormatter("%(message)s").format(rec)
-    assert '"event": "ffmpeg.attempts"' not in line  # compacted: no space after colon
-    assert '"event":"ffmpeg.attempts"' in line
-    return line
-
-  def test_records_line_from_real_single_line_formatter(self):
-    worker, calls = self._worker_with_cb()
-    worker._record_fallback_event(self._formatted_attempts_line())
-    assert calls == [("hw", "failed", "device_open_failed")]
-
-  def test_read_loop_parses_compact_line_without_callback(self, tmp_path):
-    """The read loop must parse compact JSON and stash the failure class even
+  def test_read_loop_stashes_failure_class_without_callback(self, tmp_path):
+    """The read loop applies the event frame and stashes the failure class even
     when no metrics callback is registered."""
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     worker = _make_worker()
     worker.job_timeout_seconds = 0
     worker._fallback_counter_callback = None
-    proc = _make_fake_process([self._formatted_attempts_line()], returncode=1)
+    frame = _frame("ffmpeg.attempts", {"attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}], "result": "failed"})
+    proc = _make_fake_process([frame], returncode=1)
     with mock.patch("subprocess.Popen", return_value=proc):
       worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
     assert worker._last_attempt_failure_class == "device_open_failed"
 
-  def test_read_loop_feeds_callback_with_compact_line(self, tmp_path):
+  def test_read_loop_feeds_callback_and_encoder(self, tmp_path):
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     worker, calls = self._worker_with_cb()
     worker.job_timeout_seconds = 0
-    proc = _make_fake_process([self._formatted_attempts_line()], returncode=1)
+    frame = _frame(
+      "ffmpeg.attempts",
+      {
+        "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}, {"tier": "sw", "failure_class": None, "duration_ms": 90}],
+        "encoder_backend": "software",
+        "encoder_name": "libx265",
+        "result": "ok",
+        "subtitle_drop": True,
+      },
+    )
+    proc = _make_fake_process([frame], returncode=0)
     with mock.patch("subprocess.Popen", return_value=proc):
       worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
-    assert calls == [("hw", "failed", "device_open_failed")]
+    assert calls == [("hw", "sw", "device_open_failed")]
+    assert (worker._last_encoder_name, worker._last_encoder_backend) == ("libx265", "software")
 
 
 class TestOutputVerifyEvent:
   def test_event_sets_failure_class_and_reason(self):
     worker = _make_worker()
-    worker._record_output_verify_event('INFO x: {"event": "output.verify", "failure_class": "output_verify_failed", "reason": "duration 3600s vs 7200s"}')
+    worker._record_output_verify_event({"type": "output.verify", "failure_class": "output_verify_failed", "reason": "duration 3600s vs 7200s"})
     assert worker._last_attempt_failure_class == "output_verify_failed"
     assert worker._last_verify_reason == "duration 3600s vs 7200s"
 
@@ -963,8 +970,8 @@ class TestOutputVerifyEvent:
     db.get_job_status.return_value = {"status": "running"}
     worker = _make_worker(job_db=db)
     worker.job_timeout_seconds = 0
-    line = '{"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"}'
-    proc = _make_fake_process([line], returncode=1)
+    frame = _frame("output.verify", {"failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"})
+    proc = _make_fake_process([frame], returncode=1)
     with mock.patch("subprocess.Popen", return_value=proc):
       worker.process_job({"id": 9, "path": str(media), "config": "/cfg.ini", "args": None})
     db.fail_job.assert_called_once_with(
@@ -990,52 +997,65 @@ def _manual_formatted_line(payload):
   return SingleLineFormatter("%(asctime)s - %(levelname)s - %(message)s").format(record)
 
 
-class TestRealFormatterEventLines:
-  """The worker must recognise structured events in the compact JSON that the
-  real SingleLineFormatter emits, not only in json.dumps' spaced form."""
+class TestEventLogLinesAreNotScraped:
+  """The human JSON log records stay in the log but no longer drive job facts:
+  only SMA_EVENT frames do (SMANG-30)."""
 
-  def test_output_verify_line_from_real_formatter_fails_job_with_cause(self, tmp_path):
-    media = tmp_path / "movie.mkv"
-    media.write_bytes(b"")
-    db = mock.MagicMock()
-    db.get_job_status.return_value = {"status": "running"}
-    worker = _make_worker(job_db=db)
-    worker.job_timeout_seconds = 0
-    line = _manual_formatted_line({"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"})
-    assert '"event":"output.verify"' in line
-    proc = _make_fake_process([line], returncode=1)
-    with mock.patch("subprocess.Popen", return_value=proc):
-      worker.process_job({"id": 9, "path": str(media), "config": "/cfg.ini", "args": None})
-    db.fail_job.assert_called_once_with(
-      9,
-      "Conversion process failed: output verification failed (video streams 0 vs 1) (exit code 1)",
-      failure_category="system",
-      failure_cause="output_verify_failed",
-      node_id=worker.node_id,
-      claim_token="",
-      telemetry={},
-      source_duration_seconds=None,
-      input_size=0,
-    )
-
-  def test_ffmpeg_attempts_line_from_real_formatter_bumps_counters(self, tmp_path):
+  def test_attempts_and_verify_log_lines_are_logged_not_applied(self, tmp_path):
     media = tmp_path / "movie.mkv"
     media.write_bytes(b"")
     calls = []
     worker = _make_worker()
     worker.job_timeout_seconds = 0
     worker._fallback_counter_callback = lambda *a: calls.append(a)
-    line = _manual_formatted_line(
-      {
-        "event": "ffmpeg.attempts",
-        "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}, {"tier": "sw_decode", "failure_class": None, "duration_ms": 100}],
-        "result": "ok",
-      }
-    )
-    proc = _make_fake_process([line], returncode=0)
+    config_logger = mock.MagicMock()
+    worker.config_log_manager.get_logger.return_value = config_logger
+    lines = [
+      _manual_formatted_line({"event": "ffmpeg.attempts", "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 12}], "result": "failed"}),
+      _manual_formatted_line({"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"}),
+      _manual_formatted_line({"event": "sma.job.summary", "duration_seconds": 60.0, "source": {"video_codec": "hevc"}}),
+    ]
+    proc = _make_fake_process(lines, returncode=1)
     with mock.patch("subprocess.Popen", return_value=proc):
-      worker._run_conversion(1, str(media), "/cfg.ini", [])
-    assert calls == [("hw", "sw_decode", "device_open_failed")]
+      result = worker._run_conversion(1, str(media), "/cfg.ini", [])
+    assert result == (False, None, None)
+    assert calls == []
+    assert getattr(worker, "_last_attempt_failure_class", None) is None
+    assert getattr(worker, "_job_telemetry", {}) == {}
+    assert [c.args[1] for c in config_logger.log.call_args_list] == lines
+
+  def test_frames_are_not_logged_or_stored_in_output(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    config_logger = mock.MagicMock()
+    worker.config_log_manager.get_logger.return_value = config_logger
+    proc = _make_fake_process([_frame("output.verify", {"failure_class": "output_verify_failed", "reason": "r"}), "plain"], returncode=0)
+    with mock.patch("subprocess.Popen", return_value=proc):
+      worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
+    assert [c.args[1] for c in config_logger.log.call_args_list] == ["plain"]
+    stored = " ".join(str(c) for c in worker.job_db.method_calls)
+    assert "SMA_EVENT" not in stored
+
+  def test_unknown_and_malformed_frames_are_ignored(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    worker = _make_worker()
+    config_logger = mock.MagicMock()
+    worker.config_log_manager.get_logger.return_value = config_logger
+    proc = _make_fake_process([_frame("sma.future_event", {"x": 1}), "SMA_EVENT {not json", 'SMA_EVENT {"event":"ffmpeg.attempts"}'], returncode=0)
+    with mock.patch("subprocess.Popen", return_value=proc):
+      result = worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
+    assert result == (True, None, None)
+    # Frames without a type are not events: they are logged as plain output.
+    assert [c.args[1] for c in config_logger.log.call_args_list] == ["SMA_EVENT {not json", 'SMA_EVENT {"event":"ffmpeg.attempts"}']
+
+  def test_handler_error_is_logged_not_raised(self):
+    worker = _make_worker()
+    worker.log = mock.MagicMock()
+    with mock.patch.object(worker, "_record_job_summary", side_effect=RuntimeError("boom")):
+      worker._record_child_event({"type": "sma.job.summary"})
+    worker.log.exception.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -1252,11 +1272,13 @@ class TestChildLogLevels:
     _, recs = self._run(tmp_path, ["hello"])
     assert not [r for r in recs if r.getMessage() == ""]
 
-  def test_attempts_line_with_level_token_still_parsed(self, tmp_path):
+  def test_attempts_log_line_is_logged_and_frame_applied(self, tmp_path):
     line = 'SMA_LEVEL=INFO {"attempts":[{"tier":"hw","failure_class":"encoder_init_failed","duration_ms":5}],"event":"ffmpeg.attempts","result":"failed"}'
-    worker, recs = self._run(tmp_path, [line])
+    frame = _frame("ffmpeg.attempts", {"attempts": [{"tier": "hw", "failure_class": "encoder_init_failed", "duration_ms": 5}], "result": "failed"})
+    worker, recs = self._run(tmp_path, [line, frame])
     assert worker._last_attempt_failure_class == "encoder_init_failed"
-    assert any(r.getMessage().startswith('{"attempts"') for r in recs)
+    assert [r.getMessage() for r in recs if r.getMessage().startswith("{")] == [line[len("SMA_LEVEL=INFO ") :]]
+    assert not any("SMA_EVENT" in r.getMessage() for r in recs)
 
   def test_warning_reaches_logs_level_filter(self, tmp_path):
     from resources.daemon.config import ConfigLogManager
@@ -1287,17 +1309,21 @@ class TestChildLogLevels:
     assert not any("fine" in m for m in msgs)
 
 
-_SUMMARY_SOURCE = '{"duration_seconds":5400.5,"event":"sma.job.summary","source":{"audio_channels":6,"audio_codec":"eac3","hdr":"hdr10","video_codec":"hevc","video_height":2160,"video_width":3840}}'
-_SUMMARY_DEST = '{"dest":{"audio_channels":2,"audio_codec":"aac","hdr":"sdr","video_codec":"h264","video_height":1080,"video_width":1920},"event":"sma.job.summary"}'
+_SUMMARY_SOURCE = {
+  "duration_seconds": 5400.5,
+  "source": {"audio_channels": 6, "audio_codec": "eac3", "hdr": "hdr10", "video_codec": "hevc", "video_height": 2160, "video_width": 3840},
+}
+_SUMMARY_DEST = {"dest": {"audio_channels": 2, "audio_codec": "aac", "hdr": "sdr", "video_codec": "h264", "video_height": 1080, "video_width": 1920}}
+_SUMMARY_SOURCE_FRAME = _frame("sma.job.summary", _SUMMARY_SOURCE)
 
 
 class TestJobSummaryTelemetry:
-  """The worker parses manual.py's sma.job.summary event into job telemetry."""
+  """The worker applies manual.py's sma.job.summary event to job telemetry."""
 
   def test_summary_events_merge_into_telemetry(self):
     worker = _make_worker()
     worker._record_job_summary(_SUMMARY_SOURCE)
-    worker._record_job_summary("INFO [t job:1] " + _SUMMARY_DEST)
+    worker._record_job_summary(_SUMMARY_DEST)
     t = worker._job_telemetry
     assert t["source_video_codec"] == "hevc"
     assert t["source_video_width"] == 3840
@@ -1313,10 +1339,10 @@ class TestJobSummaryTelemetry:
 
   def test_malformed_and_foreign_records_ignored(self):
     worker = _make_worker()
-    worker._record_job_summary("no json here sma.job.summary")
-    worker._record_job_summary("{not json} sma.job.summary")
-    worker._record_job_summary('{"event":"other","source":{"video_codec":"x"}}')
-    worker._record_job_summary('{"event":"sma.job.summary","source":{"bogus_key":1,"video_codec":null},"dest":"x","duration_seconds":"n"}')
+    worker._record_job_summary({})
+    worker._record_job_summary({"source": {"bogus_key": 1, "video_codec": None}, "dest": "x", "duration_seconds": "n"})
+    worker._record_job_summary({"duration_seconds": True})
+    worker._record_job_summary({"duration_seconds": -1})
     assert worker._job_telemetry == {}
 
   def test_run_conversion_feeds_progress_and_duration_from_summary(self, tmp_path):
@@ -1325,7 +1351,7 @@ class TestJobSummaryTelemetry:
     worker = _make_worker()
     worker.progress_log_interval = 0
     proc = _make_fake_process(
-      ["SMA_LEVEL=INFO [t job:1] " + _SUMMARY_SOURCE, "frame=  100 fps= 25 speed=1.00x time=00:09:00 size=  5000kB"],
+      [_SUMMARY_SOURCE_FRAME, _progress_frame("frame=  100 fps= 25 speed=1.00x time=00:09:00 size=  5000kB")],
       returncode=0,
     )
     with mock.patch("subprocess.Popen", return_value=proc):
@@ -1348,7 +1374,7 @@ class TestJobSummaryTelemetry:
       return payload
 
     worker._build_progress_payload = spy
-    proc = _make_fake_process([_SUMMARY_SOURCE, "frame=  100 fps= 25 speed=1.00x time=00:09:00 size=  5000kB"], returncode=0)
+    proc = _make_fake_process([_SUMMARY_SOURCE_FRAME, _progress_frame("frame=  100 fps= 25 speed=1.00x time=00:09:00 size=  5000kB")], returncode=0)
     with mock.patch("subprocess.Popen", return_value=proc):
       worker._run_conversion_inner(1, str(media), "/cfg.ini", [])
     assert seen and seen[0]["percent"] == 10.0

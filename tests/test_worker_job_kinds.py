@@ -126,7 +126,8 @@ class TestRunInnerKinds:
   def test_output_captured_without_progress_lines(self, tmp_path):
     db = _db()
     worker = _worker(db)
-    lines = ["Repairing /x", "frame=  100 fps=25 time=00:00:04.00 speed=1x", "Repair finished: 1 repaired"]
+    # Progress arrives as an event frame (SMANG-30); frames never reach the stored output.
+    lines = ["Repairing /x", 'SMA_EVENT {"fps":25.0,"speed":1.0,"time_seconds":4.0,"type":"ffmpeg.progress"}', "Repair finished: 1 repaired"]
     with mock.patch("subprocess.Popen", return_value=_proc(lines, 0)):
       worker._run_conversion_inner(2, str(tmp_path), "/c", [], kind="repair")
     stored = "".join(call.args[1] for call in db.append_job_output.call_args_list)

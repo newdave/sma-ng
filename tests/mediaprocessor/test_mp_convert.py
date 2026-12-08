@@ -474,6 +474,38 @@ class TestConvert:
     assert payload["attempts"][0]["tier"] == "hw"
     assert payload["attempts"][0]["failure_class"] == "device_open_failed"
 
+  def test_attempt_ladder_sends_same_payload_as_event_frame(self, tmp_path, monkeypatch, capsys):
+    """Under --job-id the ladder's payload also goes over the event channel, unchanged except type for event."""
+    import json as _json
+
+    from converter import FFMpegConvertError
+    from resources import child_events
+    from resources.config_schema import FallbackPolicy
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    mp = self._make_mp(tmp_path)
+    mp.settings.fallback_policy = FallbackPolicy.HW_ONLY
+    src = tmp_path / "input.mkv"
+    src.write_bytes(b"x")
+    options = {"source": [str(src)], "audio": [{"codec": "aac"}], "video": {"codec": "h265qsv"}, "subtitle": []}
+
+    def fake_convert(outputfile, opts, timeout=None, preopts=None, postopts=None, strip_metadata=False, info=None):
+      yield None, ["ffmpeg"]
+      raise FFMpegConvertError("cmd", "output", "VA-API failed to initialize")
+
+    mp.converter.convert = fake_convert
+    mp.setPermissions = MagicMock()
+    mp._write_ffmpeg_stderr_sidecar = MagicMock(return_value=None)
+    mp.convert(options, ["-hwaccel", "qsv", "-vcodec", "hevc_qsv"], [], False, None)
+
+    logged = self._attempts_payloads(mp)
+    frames = [child_events.parse(ln) for ln in capsys.readouterr().out.splitlines()]
+    frames = [f for f in frames if f and f["type"] == "ffmpeg.attempts"]
+    assert len(logged) == 1 and len(frames) == 1
+    expected = dict(logged[0])
+    expected["type"] = expected.pop("event")
+    assert frames[0] == _json.loads(_json.dumps(expected))
+
   def test_resolve_encoder_maps_backends(self):
     from resources.mediaprocessor import _resolve_encoder
 
@@ -612,6 +644,19 @@ class TestDisplayProgressBar:
       with patch("builtins.print") as mock_print:
         mp.displayProgressBar(50, debug="frame=  100 fps=25 time=00:00:10")
     mock_print.assert_called_once_with("frame=  100 fps=25 time=00:00:10", flush=True)
+
+  def test_daemon_child_sends_progress_event_instead_of_raw_line(self, capsys, monkeypatch):
+    from resources import child_events
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    mp = self._make_mp()
+    import sys
+
+    with patch.object(sys.stdout, "isatty", return_value=False):
+      mp.displayProgressBar(50, debug="frame=  100 fps=25 q=28.0 size=  512kB time=00:00:10.52 bitrate= 398.7kbits/s speed=2.01x")
+      mp.displayProgressBar(100)  # no stats line: nothing sent
+    lines = capsys.readouterr().out.splitlines()
+    assert [child_events.parse(ln) for ln in lines] == [{"bitrate_kbps": 398.7, "fps": 25.0, "speed": 2.01, "time_seconds": 10.52, "type": "ffmpeg.progress"}]
 
   def test_tty_writes_bar(self, capsys):
     mp = self._make_mp()
