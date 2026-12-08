@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -151,6 +151,17 @@ class TestWriteArchive:
     monkeypatch.setattr(archiver, "_write_archive", lambda *a, **k: False)
     archiver.run(fake_job_db)
     fake_job_db.delete_logs_before.assert_not_called()
+
+  def test_write_failure_warning_omits_node_id(self, archiver, fake_job_db, monkeypatch):
+    ts = datetime.datetime(2026, 5, 1)
+    fake_job_db.get_logs_for_archival.return_value = [
+      {"id": 1, "node_id": "node-secret-id", "level": "INFO", "message": "x", "timestamp": ts},
+    ]
+    monkeypatch.setattr(archiver, "_write_archive", lambda *a, **k: False)
+    with patch.object(archiver, "_log") as log:
+      archiver.run(fake_job_db)
+    warnings = [c.args[0] for c in log.warning.call_args_list]
+    assert warnings and all("node-secret-id" not in w for w in warnings)
 
 
 # ---------------------------------------------------------------------------

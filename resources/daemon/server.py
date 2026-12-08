@@ -660,7 +660,7 @@ class DaemonServer(ThreadingHTTPServer):
       try:
         self.job_db.mark_node_offline(self.node_id)
       except Exception as e:
-        self.logger.warning("Could not mark this node offline during %s: %s" % (action, e))
+        self.logger.warning("Could not mark this node offline during %s: %s" % (action, type(e).__name__))
 
     self.heartbeat_thread.join(timeout=5)
     self.scanner_thread.join(timeout=5)

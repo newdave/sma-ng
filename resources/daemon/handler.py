@@ -2060,8 +2060,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
     except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling Sonarr webhook: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling Sonarr webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})
 
   def _handle_radarr_webhook(self):
     try:
@@ -2076,8 +2076,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
     except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling Radarr webhook: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling Radarr webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})
 
   def _post_jobs(self):
     """Queue a job of any kind: POST /jobs {"kind", "path", "args", "profile", "priority"}.
@@ -2195,5 +2195,5 @@ class WebhookHandler(BaseHTTPRequestHandler):
     except (_BadRequest, TimeoutError, ConnectionError):
       raise
     except Exception as e:
-      self.server.logger.exception("Error handling request: %s" % e)
-      self.send_json_response(500, {"error": str(e)})
+      self.server.logger.error("Error handling webhook: %s" % type(e).__name__)
+      self.send_json_response(500, {"error": "Internal error"})

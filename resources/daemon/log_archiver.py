@@ -46,7 +46,7 @@ class LogArchiver:
     for (node_id, date), recs in groups.items():
       if not self._write_archive(node_id, date, recs):
         all_written = False
-        self._log.warning("LogArchiver: write failed for %s/%s — skipping DB deletion" % (node_id, date))
+        self._log.warning("LogArchiver: archive write failed for %s — skipping DB deletion" % date)
 
     if all_written:
       return job_db.delete_logs_before(self._archive_after_days)

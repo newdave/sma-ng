@@ -2569,6 +2569,9 @@ class TestHandleWebhook:
     h._handle_webhook()
     assert h._response_code == 500
     h.server.job_db.add_job.assert_not_called()
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
 
 class TestHandleSonarrWebhook:
@@ -2589,10 +2592,13 @@ class TestHandleSonarrWebhook:
       body=body,
       headers={"Content-Length": str(len(body)), "Content-Type": "application/json"},
     )
-    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom")
+    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom /secret/db-host")
     with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=False):
       h._handle_sonarr_webhook()
     assert h._response_code == 500
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling Sonarr webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
   def test_applies_profile_override_from_arr_tag_lookup(self, tmp_path):
     media = tmp_path / "ep.mkv"
@@ -2648,10 +2654,13 @@ class TestHandleRadarrWebhook:
       body=body,
       headers={"Content-Length": str(len(body)), "Content-Type": "application/json"},
     )
-    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom")
+    h.server.path_config_manager.rewrite_path.side_effect = RuntimeError("boom /secret/db-host")
     with patch("os.path.exists", return_value=True), patch("os.path.isdir", return_value=False):
       h._handle_radarr_webhook()
     assert h._response_code == 500
+    assert _get_response_body(h) == {"error": "Internal error"}
+    h.server.logger.error.assert_called_once_with("Error handling Radarr webhook: RuntimeError")
+    h.server.logger.exception.assert_not_called()
 
   def test_applies_profile_override_from_movie_tag_label(self, tmp_path):
     media = tmp_path / "film.mkv"

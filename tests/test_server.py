@@ -962,11 +962,12 @@ class TestDaemonServerShutdown:
     server = self._make_shutdown_server()
     server.job_db.is_distributed = True
     server.node_id = "node-id-xyz"
-    server.job_db.mark_node_offline.side_effect = RuntimeError("db gone")
+    server.job_db.mark_node_offline.side_effect = RuntimeError("connection to dbuser@db.internal failed")
     with patch("http.server.HTTPServer.shutdown"):
       server.shutdown()
     warnings = [c.args[0] for c in server.logger.warning.call_args_list]
-    assert any("Could not mark this node offline" in w and "db gone" in w for w in warnings)
+    assert any("Could not mark this node offline" in w and w.endswith(": RuntimeError") for w in warnings)
+    assert all("dbuser" not in w and "db.internal" not in w for w in warnings)
     assert all("node-id-xyz" not in w for w in warnings)
 
   def test_drain_deadline_kills_in_flight_jobs(self):
