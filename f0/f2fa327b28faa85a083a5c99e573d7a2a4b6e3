@@ -1,0 +1,21 @@
+resources/daemon/worker.py
+  s_98a439840fd088::t_656d92a573ffe0 1001,1008-1011,1114-1123
+tests/test_worker_reliability.py
+  s_98a439840fd088::t_663e6da2edba6e 400-438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f0f2fa327b28faa85a083a5c99e573d7a2a4b6e3",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
