@@ -1062,6 +1062,7 @@ class DaemonConfig(_Base):
   job_dedupe_window_seconds: int = Field(default=21600, ge=0)
   # Days a finished job (completed, failed, cancelled) is kept; 0 disables automatic pruning.
   job_retention_days: int = Field(default=0, ge=0)
+  # Days to keep cluster log rows; 0 disables. Ignored while log archiving is active (archiver removes rows).
   log_ttl_days: int = Field(default=0, ge=0)
   node_expiry_days: int = Field(default=0, ge=0)
   log_archive_dir: str = ""
