@@ -1,0 +1,24 @@
+converter/ffmpeg.py
+  s_98a439840fd088::t_48cf14beabaa25 13
+  s_98a439840fd088::t_50adf93a3d5a97 23-24,719,726-735,753-758,769-774
+  s_98a439840fd088::t_22fc404c77723f 659-677,685-699,702,704,707,709,712,714,717
+tests/test_ffmpeg_probe_timeout.py
+  s_98a439840fd088::t_72ae262671681b 45
+  s_98a439840fd088::t_ec7bfa012fab6f 37,40-44,46-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fcc72b2bdda76ab9163b34816afd942d23051b01",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
