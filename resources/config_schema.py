@@ -1074,8 +1074,21 @@ class DaemonConfig(_Base):
     out = []
     for raw in value:
       host = str(raw).strip().lower().rstrip(".")
+      if "*" in host:
+        raise ValueError("allowed-hosts entry %r: wildcards are not supported; list each host name" % raw)
+      try:
+        ipaddress.ip_address(host.strip("[]"))
+      except ValueError:
+        pass
+      else:
+        raise ValueError("allowed-hosts entry %r is an IP address; IP addresses always pass, list host names only" % raw)
       if not host or any(c in host for c in "/:@ []"):
         raise ValueError("allowed-hosts entry %r must be a bare host name such as sma.example.lan (no scheme, port or path)" % raw)
+      try:
+        # Browsers send internationalised names in their ASCII (punycode) form.
+        host = host.encode("idna").decode("ascii")
+      except UnicodeError as e:
+        raise ValueError("allowed-hosts entry %r is not a valid host name: %s" % (raw, e)) from e
       out.append(host)
     return out
 

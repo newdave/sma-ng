@@ -396,6 +396,48 @@ class TestCrossSiteAndHostChecks:
     h = self._handler(method="GET", path="/jobs", headers=headers, allowed_hosts=["sma.example.lan"])
     assert h.check_auth() is True
 
+  def test_auth_off_plain_http_proxy_post_matches_forwarded_host(self):
+    """nginx default: Host rewritten to the upstream, no Sec-Fetch-* over plain HTTP, X-Forwarded-Host set."""
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "http://sma.example.lan", "X-Forwarded-Host": "sma.example.lan"})
+    assert h.check_auth() is True
+
+  def test_auth_off_proxy_without_forwarded_host_is_rejected(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "http://sma.example.lan"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_auth_off_cross_site_origin_behind_proxy_is_rejected(self):
+    h = self._handler(headers={"Host": "127.0.0.1:8585", "Origin": "https://evil.example", "X-Forwarded-Host": "sma.example.lan"})
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_service_name_listed_in_allow_list_passes(self):
+    h = self._handler(path="/webhook/sonarr", headers={"Host": "sma-ng:8585"}, allowed_hosts=["sma-ng"])
+    assert h.check_auth() is True
+
+  def test_service_name_not_listed_is_rejected(self):
+    h = self._handler(path="/webhook/sonarr", headers={"Host": "sma-ng:8585"}, allowed_hosts=["sma.example.lan"])
+    assert h.check_auth() is False
+    assert h._response_code == 403
+
+  def test_server_auth_snapshot_wins_over_individual_attributes(self):
+    from resources.daemon.handler import AuthSettings
+
+    h = self._handler(method="GET", path="/jobs", headers={})
+    h.server.api_key = None
+    h.server.auth = AuthSettings("secret", None, [], [])
+    assert h.check_auth() is False
+    assert h._response_code == 401
+
+  def test_snapshot_is_read_once_per_request(self):
+    from resources.daemon.handler import AuthSettings
+
+    h = self._handler(method="GET", path="/jobs", headers={"X-API-Key": "old"})
+    h.server.auth = AuthSettings("old", None, [], [])
+    assert h.check_auth() is True
+    h.server.auth = AuthSettings("new", None, [], [])  # a reload mid-request
+    assert h.check_auth() is True
+
   def test_empty_allow_list_checks_no_host(self):
     h = self._handler(method="GET", path="/jobs", headers={"Host": "anything.example"})
     assert h.check_auth() is True

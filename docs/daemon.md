@@ -464,15 +464,22 @@ A request that needs no key, because no API key or Basic credentials are configu
 
 - **Cross-site requests.** A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sent on behalf of another site gets
   `403 Cross-origin request rejected`. The daemon treats a request as cross-site when the browser's `Sec-Fetch-Site`
-  header says `cross-site`, or, without that header, when the `Origin` header names a host other than `Host` (or is
-  `null`). `Sec-Fetch-Site: same-origin` is accepted even when a reverse proxy rewrites `Host`. `curl`, `sma`,
-  Sonarr, Radarr and the trigger scripts send no `Origin`, so they are not affected. `GET` requests are not checked.
+  header says `cross-site`, or, without that header, when the `Origin` header names a host other than `Host` or
+  `X-Forwarded-Host` (or is `null`). `Sec-Fetch-Site: same-origin` is accepted even when a reverse proxy rewrites
+  `Host`. `curl`, `sma`, Sonarr, Radarr and the trigger scripts send no `Origin`, so they are not affected. `GET`
+  requests are not checked. This check alone does not stop DNS rebinding: a rebound page is same-origin to the
+  browser.
 - **Unknown host names.** A hostile page can point its own DNS name at your daemon (DNS rebinding) and then read and
   write through the browser as if it were same-origin. To block that, list the names you reach the daemon by in
   `daemon.allowed-hosts`. A keyless request whose `Host` header names anything else gets `403 Host not allowed`, and
   keyless `/health` and `/status` calls get the minimal view. IP addresses, `localhost` and requests without a `Host`
-  header always pass. Names are matched without the port and case-insensitively. Include every name clients use,
-  such as the Docker service name (`sma-ng`) that Sonarr or Radarr call and the name a reverse proxy forwards.
+  header always pass. Names are matched exactly (no wildcards), without the port and case-insensitively;
+  internationalised names are stored in their ASCII (`xn--`) form.
+
+The Host check applies to every keyless request, browser or not, because a rebinding `GET` looks exactly like `curl`.
+So list every name your clients use, not only the one you type into the browser: the Docker service or container name
+(`sma-ng`) that Sonarr, Radarr, the trigger scripts and the `sma` command call, any DNS names, and the name a reverse
+proxy forwards. A client that reaches the daemon by an unlisted name without the key gets `403 Host not allowed`.
 
 ```yaml
 daemon:
@@ -484,7 +491,24 @@ daemon:
 ```
 
 The default `allowed-hosts: []` checks no `Host`. Without it, a keyless daemon is open to DNS rebinding from any page
-a browser on the network visits; set `allowed-hosts`, or require an API key and leave `trusted-networks` empty.
+a browser on the network visits; set `allowed-hosts`, or require an API key and leave `trusted-networks` empty. At
+start the daemon logs `Host allow-list: N name(s)`, or, when keyless access is possible and the list is empty, the
+warning `Keyless access is open to DNS rebinding: set daemon.allowed-hosts ...`.
+
+**Behind a reverse proxy.** A plain-HTTP proxy that rewrites `Host` (nginx's default `proxy_pass` behaviour) gives
+the daemon its upstream address as `Host`, and browsers send no `Sec-Fetch-Site` on plain HTTP, so dashboard actions
+look cross-site unless the proxy passes the public name. Either keep the original `Host` or add `X-Forwarded-Host`
+(browsers cannot set that header on a cross-site request, and the daemon answers no CORS preflight):
+
+```nginx
+location / {
+  proxy_pass http://sma-ng:8585;
+  proxy_set_header Host $http_host;              # or keep Host and add:
+  proxy_set_header X-Forwarded-Host $http_host;
+}
+```
+
+With `proxy_set_header Host`, add the public name to `allowed-hosts` when the list is set.
 
 ---
 

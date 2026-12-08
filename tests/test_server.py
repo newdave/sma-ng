@@ -657,6 +657,19 @@ class TestDaemonServerReloadConfig:
       server.reload_config()
     assert server.allowed_hosts == ["sma.example.lan"]
 
+  def test_reload_swaps_auth_snapshot_as_one_object(self, tmp_path):
+    from resources.daemon.handler import AuthSettings
+
+    server, pcm, _ = self._make_reloadable_server(tmp_path)
+    before = server.auth
+    pcm.api_key = "new-key"
+    pcm.trusted_networks = []
+    pcm.allowed_hosts = ["sma-ng"]
+    with patch("resources.daemon.server.ScannerThread"), patch("resources.daemon.server.RecycleBinCleanerThread"), patch.dict("os.environ", {}, clear=True):
+      server.reload_config()
+    assert isinstance(server.auth, AuthSettings) and server.auth is not before
+    assert server.auth == AuthSettings("new-key", None, [], ["sma-ng"])
+
   def test_reload_ignores_env_api_key_when_no_cli_key(self, tmp_path):
     server, pcm, _ = self._make_reloadable_server(tmp_path)
     server._cli_api_key = None

@@ -417,3 +417,37 @@ class TestDaemonMainArgParsing:
     if mock_ds.call_args:
       kwargs = mock_ds.call_args[1]
       assert kwargs.get("job_timeout_seconds") == 3600
+
+
+class TestLogAuthSummary:
+  """SMANG-91: the start log states the Host allow-list, or warns that keyless access is open to DNS rebinding."""
+
+  @staticmethod
+  def _pcm(trusted=(), allowed=()):
+    pcm = MagicMock()
+    pcm.trusted_networks = list(trusted)
+    pcm.allowed_hosts = list(allowed)
+    return pcm
+
+  def test_allow_list_count_is_logged(self):
+    log = MagicMock()
+    daemon_entry._log_auth_summary(log, self._pcm(allowed=["sma-ng", "sma.lan"]), None, None)
+    log.info.assert_any_call("Host allow-list: 2 name(s)")
+    log.warning.assert_not_called()
+
+  def test_no_auth_and_empty_list_warns_once(self):
+    log = MagicMock()
+    daemon_entry._log_auth_summary(log, self._pcm(), None, None)
+    log.warning.assert_called_once()
+    assert "DNS rebinding" in log.warning.call_args.args[0] and "daemon.allowed-hosts" in log.warning.call_args.args[0]
+
+  def test_trusted_networks_and_empty_list_warns(self):
+    log = MagicMock()
+    daemon_entry._log_auth_summary(log, self._pcm(trusted=["10.0.0.0/8"]), "key", None)
+    log.warning.assert_called_once()
+
+  def test_key_without_trusted_networks_does_not_warn(self):
+    log = MagicMock()
+    daemon_entry._log_auth_summary(log, self._pcm(), "key", None)
+    log.info.assert_called_once_with("Authentication: ENABLED (API key required)")
+    log.warning.assert_not_called()

@@ -7,7 +7,7 @@ import threading
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 import requests
@@ -48,7 +48,7 @@ from resources.daemon.queueing import (
 )
 from resources.log import LOG_BACKUP_COUNT
 
-__all__ = ["WebhookHandler", "_inline"]
+__all__ = ["AuthSettings", "WebhookHandler", "_inline"]
 from resources.daemon import job_kinds
 from resources.daemon.db import JOB_OUTPUT_COLUMNS
 from resources.daemon.routes import dispatch_get, dispatch_post, dispatch_post_job_action
@@ -71,6 +71,15 @@ def _json_default(value):
       return value.isoformat(timespec="seconds")
     return value.astimezone(_LOCAL_TIMEZONE).isoformat(timespec="seconds")
   raise TypeError("Object of type %s is not JSON serializable" % type(value).__name__)
+
+
+class AuthSettings(NamedTuple):
+  """Authentication settings, swapped as one object on reload so a request never sees a mix of old and new."""
+
+  api_key: str | None
+  basic_auth: tuple | None
+  trusted_networks: list
+  allowed_hosts: list
 
 
 class _BadRequest(Exception):
@@ -338,8 +347,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
     Returns True if authenticated or no API key is configured.
     Returns False and sends 401 response if authentication fails.
     """
-    api_key = self.server.api_key
-    basic_auth = self.server.basic_auth  # (username, password) tuple or None
+    auth = self._auth()
+    api_key = auth.api_key
+    basic_auth = auth.basic_auth  # (username, password) tuple or None
 
     if not api_key and not basic_auth:
       # No authentication configured: allow the request unless a browser was
@@ -386,13 +396,29 @@ class WebhookHandler(BaseHTTPRequestHandler):
     self.wfile.write(json.dumps({"error": "Unauthorized", "message": "Valid API key required"}).encode("utf-8"))
     return False
 
+  def _auth(self):
+    """Return this request's AuthSettings, read once from the server so a concurrent reload cannot mix them."""
+    snapshot = self.__dict__.get("_auth_snapshot")
+    if snapshot is None:
+      snapshot = getattr(self.server, "auth", None)
+      if not isinstance(snapshot, AuthSettings):
+        # Servers built without a snapshot (tests, embedders): read the individual attributes.
+        snapshot = AuthSettings(
+          getattr(self.server, "api_key", None),
+          getattr(self.server, "basic_auth", None),
+          getattr(self.server, "trusted_networks", None),
+          getattr(self.server, "allowed_hosts", None),
+        )
+      self._auth_snapshot = snapshot
+    return snapshot
+
   def _client_is_trusted(self):
     """Return True when the client address lies inside ``daemon.trusted-networks``.
 
     Uses the TCP peer address only; forwarded-for headers are never consulted, so a
     reverse proxy inside a trusted network makes every client it forwards trusted.
     """
-    networks = [n for n in (getattr(self.server, "trusted_networks", None) or []) if isinstance(n, (ipaddress.IPv4Network, ipaddress.IPv6Network))]
+    networks = [n for n in (self._auth().trusted_networks or []) if isinstance(n, (ipaddress.IPv4Network, ipaddress.IPv6Network))]
     if not networks:
       return False
     try:
@@ -419,7 +445,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
     state-changing request that a browser sent on behalf of another site. Non-browser clients
     (curl, ``sma``, Sonarr/Radarr, triggers) send no ``Origin`` and pass.
     """
-    hint = "" if not (self.server.api_key or self.server.basic_auth) else "; send the API key instead"
+    auth = self._auth()
+    hint = "" if not (auth.api_key or auth.basic_auth) else "; send the API key instead"
     if not self._host_allowed():
       self.server.logger.warning("%s from %s rejected: Host header not in daemon.allowed-hosts" % (self.command, self.address_string()))
       self._send_forbidden("Host not allowed%s" % hint)
@@ -450,7 +477,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
     IP literals and ``localhost`` are always allowed: DNS rebinding needs a host name the attacker controls. A request
     without ``Host`` (HTTP/1.0 clients) is allowed.
     """
-    allowed = getattr(self.server, "allowed_hosts", None)
+    allowed = self._auth().allowed_hosts
     if not isinstance(allowed, (list, tuple)) or not allowed:
       return True
     host = (self.headers.get("Host") or "").strip().lower()
@@ -471,20 +498,28 @@ class WebhookHandler(BaseHTTPRequestHandler):
     return name == "localhost" or name in allowed
 
   def _origin_matches_host(self):
-    """Return True when the request has no ``Origin`` header (non-browser client) or it names this daemon's ``Host``."""
+    """Return True when the request has no ``Origin`` header (non-browser client) or it names this daemon's ``Host``.
+
+    ``X-Forwarded-Host`` also counts: a reverse proxy that rewrites ``Host`` sets it, and a cross-site page cannot,
+    because it is not a CORS-safelisted header and the daemon answers no CORS preflight.
+    """
     origin = self.headers.get("Origin")
     if not origin:
       return True
-    host = (self.headers.get("Host") or "").strip().lower()
     try:
       netloc = urlsplit(origin.strip()).netloc.lower()
     except ValueError:
       return False
-    return bool(host) and netloc == host
+    if not netloc:
+      return False
+    hosts = {(self.headers.get("Host") or "").strip().lower()}
+    hosts.update(h.strip().lower() for h in (self.headers.get("X-Forwarded-Host") or "").split(","))
+    return netloc in hosts
 
   def _is_authenticated(self):
     """Return True if the request carries valid credentials (or none are required). Sends no response."""
-    if not self.server.api_key and not self.server.basic_auth:
+    auth = self._auth()
+    if not auth.api_key and not auth.basic_auth:
       return self._host_allowed()
     if self._client_is_trusted() and self._host_allowed():
       return True

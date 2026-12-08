@@ -79,6 +79,23 @@ def _resolve_setting(cli_value, path_config_manager, name, default):
   return default
 
 
+def _log_auth_summary(log, path_config_manager, api_key, basic_auth):
+  """Log the authentication mode and the Host allow-list (or that keyless access is open to DNS rebinding)."""
+  trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
+  exempt = "; %d trusted network(s) exempt" % len(trusted) if trusted else ""
+  if api_key:
+    log.info("Authentication: ENABLED (API key required%s)" % exempt)
+  elif basic_auth:
+    log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
+  else:
+    log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
+  allowed_hosts = list(getattr(path_config_manager, "allowed_hosts", None) or [])
+  if allowed_hosts:
+    log.info("Host allow-list: %d name(s)" % len(allowed_hosts))
+  elif trusted or not (api_key or basic_auth):
+    log.warning("Keyless access is open to DNS rebinding: set daemon.allowed-hosts to the host names clients use (see docs/daemon.md)")
+
+
 def _create_job_database(db_url, logger):
   """Create the configured job database backend."""
   # Labels are logged: never include credentials from the URL.
@@ -249,14 +266,7 @@ def main():
     log.debug("Job timeout: %ds" % job_timeout_seconds)
   else:
     log.debug("Job timeout: disabled")
-  trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
-  exempt = "; %d trusted network(s) exempt" % len(trusted) if trusted else ""
-  if api_key:
-    log.info("Authentication: ENABLED (API key required%s)" % exempt)
-  elif basic_auth:
-    log.info("Authentication: ENABLED (HTTP Basic Auth required%s)" % exempt)
-  else:
-    log.info("Authentication: DISABLED (no credentials configured — suitable for use behind a reverse proxy)")
+  _log_auth_summary(log, path_config_manager, api_key, basic_auth)
 
   # Show config mappings
   log.debug("Config to log file mappings:")
