@@ -89,6 +89,24 @@ jobs:
     # tested=true skips the job on main.
     if: ${{ !cancelled() && needs.changes.outputs.tested != 'true' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')) }}
 
+    # Throwaway PostgreSQL for the integration tests that skip without TEST_DB_URL.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: smatest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d smatest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DB_URL: postgresql://test:test@localhost:5432/smatest
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
