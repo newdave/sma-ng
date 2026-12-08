@@ -1,0 +1,35 @@
+converter/ffmpeg.py
+  s_96680baba0d6fc::t_4bd7b2b63a16eb 477-478,866,892-894,903-906,909,911-912
+manual.py
+  s_96680baba0d6fc::t_d3a5de4594b6e6 711-712
+resources/media_repair.py
+  s_96680baba0d6fc::t_fa6d05118002ab 447
+resources/mediaprocessor.py
+  s_96680baba0d6fc::t_1e28ace538db31 1144,1159,1175-1177,1233-1236,1246,1252-1255,1259,1262,1266,1268,1273,1277,1304,1308,1312,1320,1340,1509-1519,1525-1526,1528,1532,1538,1541-1542
+tests/mediaprocessor/test_mp_process.py
+  s_96680baba0d6fc::t_bdd5eade370646 1443,1469-1471
+tests/test_ffmpeg_integration.py
+  s_96680baba0d6fc::t_8d01d7903fb38c 55-66
+tests/test_job_telemetry.py
+  s_96680baba0d6fc::t_47b4e83b9f7055 76,80-105
+tests/test_manual.py
+  s_96680baba0d6fc::t_3e6990b1e5e5e7 605-629
+tests/test_media_repair.py
+  s_96680baba0d6fc::t_a83ade46a4afd3 389,392-393,397-401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "89045c89d1afaebe91433db12adb46cc4647ff35",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
