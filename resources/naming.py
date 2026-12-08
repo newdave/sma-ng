@@ -18,20 +18,16 @@ try:
 except ImportError:
   _requests = None
 
-# Single-pass token regex: matches all four token forms in one scan.
-#   {[Token]}          → bracket-optional (group 'bkey')
-#   {(Token)}          → paren-optional   (group 'pkey2') — Radarr year convention
-#   {-Token:fmt}       → prefix-optional  (groups 'pfx', 'pkey', 'pfmt')
-#   { Token:fmt}       → space-prefix     (groups 'pfx', 'pkey', 'pfmt')
-#   {Token:fmt}        → standard         (groups 'skey', 'sfmt')
+# Sonarr/Radarr token grammar: {<prefix>Token Name<:fmt><suffix>}. The prefix and
+# suffix are literal non-alphanumeric text written only when the token has a value:
+#   {[Token]} {(Token)} {-Token} { Token} {Token:00}
+# and one bracket may span two tokens: {[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}
 _TOKEN_RE = re.compile(
   r"\{"
-  r"(?:"
-  r"\[(?P<bkey>[^\]]+)\]"  # {[Token]}
-  r"|\((?P<pkey2>[^)]+)\)"  # {(Token)} — paren-wrapped optional
-  r"|(?P<pfx>[-\s])(?P<pkey>[^}:]+)(?P<pfmt>:[^}]*)?"  # {-Token:fmt} / { Token:fmt}
-  r"|(?P<skey>[^}\[\](-][^}:]*)(?P<sfmt>:[^}]*)?"  # {Token:fmt}
-  r")"
+  r"(?P<pre>[^A-Za-z0-9{}]*)"
+  r"(?P<key>[A-Za-z0-9](?:[^{}:]*[A-Za-z0-9])?)"
+  r"(?P<fmt>:[^{}\[\]()]*?)?"
+  r"(?P<suf>[^A-Za-z0-9{}:]*)"
   r"\}"
 )
 _EMPTY_BRACKETS_RE = re.compile(r"\[\]")
@@ -80,22 +76,25 @@ AUDIO_CHANNELS_DISPLAY = {
   8: "7.1",
 }
 
+# Resolution labels as Sonarr/Radarr spell them inside quality names (Bluray-2160p)
 QUALITY_MAP = {
-  (7600, 99999): "8K",
-  (3800, 7599): "4K",
+  (7600, 99999): "4320p",
+  (3800, 7599): "2160p",
   (1900, 3799): "1080p",
   (1260, 1899): "720p",
   (0, 1259): "SD",
 }
 
+# guessit source -> source prefix of the Sonarr/Radarr quality name (Bluray-2160p, WEBDL-1080p)
 SOURCE_MAP = {
-  "bluray": "BluRay",
-  "blu-ray": "BluRay",
-  "bdrip": "BluRay",
-  "brrip": "BluRay",
-  "web-dl": "WEB-DL",
-  "webdl": "WEB-DL",
-  "web": "WEB-DL",
+  "bluray": "Bluray",
+  "blu-ray": "Bluray",
+  "ultra hd blu-ray": "Bluray",
+  "bdrip": "Bluray",
+  "brrip": "Bluray",
+  "web-dl": "WEBDL",
+  "webdl": "WEBDL",
+  "web": "WEBDL",
   "webrip": "WEBRip",
   "web-rip": "WEBRip",
   "hdtv": "HDTV",
@@ -112,11 +111,15 @@ _RIP_SOURCE_MAP = {"web": "WEBRip", "dvd": "DVDRip"}
 # Video codec tokens as written in release names
 _SOURCE_CODEC_RE = re.compile(r"(?<![A-Za-z0-9])(h[.\s]?26[45]|x26[45]|hevc|avc|av1|xvid|divx)(?![A-Za-z0-9])", re.IGNORECASE)
 
+# classify_hdr() class -> Sonarr/Radarr {MediaInfo VideoDynamicRangeType} value
 HDR_DISPLAY = {
-  "smpte2084": "HDR",
-  "arib-std-b67": "HLG",
-  "bt2020": "HDR10",
+  "hdr10": "HDR10",
+  "hdr10plus": "HDR10Plus",
+  "hlg": "HLG",
+  "dolby_vision": "DV",
 }
+# Dolby Vision with a base-layer fallback is "DV HDR10" / "DV HLG" in arr names
+_DV_FALLBACK_DISPLAY = {"smpte2084": "DV HDR10", "arib-std-b67": "DV HLG"}
 
 _HDR_CLASS_TRANSFERS = {"smpte2084": "hdr10", "arib-std-b67": "hlg"}
 
@@ -144,10 +147,10 @@ def classify_hdr(video):
   return hdr
 
 
-# Default naming templates
-DEFAULT_TV_TEMPLATE = "{Series TitleYear} - S{season:00}E{episode:00} - {Episode CleanTitle} [{Quality Full}][{AudioCodec} {AudioChannels}][{VideoCodec}]{-ReleaseGroup}"
-DEFAULT_TV_AIRDATE_TEMPLATE = "{Series TitleYear} - {Air-Date} - {Episode CleanTitle:90} {[Custom Formats]}{[Quality Full]}{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}{[MediaInfo VideoDynamicRangeType]}{[Mediainfo VideoCodec]}{-Release Group}"
-DEFAULT_MOVIE_TEMPLATE = "{Movie CleanTitle} ({Release Year}) {tmdb-{TmdbId}} {edition-{Edition Tags}} [{Quality Full}][{AudioCodec} {AudioChannels}][{VideoCodec}]{-ReleaseGroup}"
+# Default naming templates: the TRaSH Sonarr 'default' and Radarr 'plex-tmdb' formats Recyclarr syncs
+DEFAULT_TV_TEMPLATE = "{Series CleanTitleWithoutYear} {(Series Year)} - S{season:00}E{episode:00} - {Episode CleanTitle:90} {[Custom Formats]}{[Quality Full]}{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}{[MediaInfo VideoDynamicRangeType]}{[Mediainfo VideoCodec]}{-Release Group}"
+DEFAULT_TV_AIRDATE_TEMPLATE = "{Series CleanTitleWithoutYear} {(Series Year)} - {Air-Date} - {Episode CleanTitle:90} {[Custom Formats]}{[Quality Full]}{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}{[MediaInfo VideoDynamicRangeType]}{[Mediainfo VideoCodec]}{-Release Group}"
+DEFAULT_MOVIE_TEMPLATE = "{Movie CleanTitle} {(Release Year)} {tmdb-{TmdbId}} - {edition-{Edition Tags}} {[MediaInfo 3D]}{[Custom Formats]}{[Quality Full]}{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}{[MediaInfo VideoDynamicRangeType]}{[Mediainfo VideoCodec]}{-Release Group}"
 
 # Characters unsafe for filenames
 UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -218,7 +221,7 @@ def _get_source(guess_data):
     # guessit reports WEBRip as source 'Web' + other 'Rip'; DVDRip likewise.
     if "rip" in flags and key in _RIP_SOURCE_MAP:
       return _RIP_SOURCE_MAP[key]
-    if "remux" in flags and key in ("blu-ray", "bluray"):
+    if "remux" in flags and key in ("blu-ray", "bluray", "ultra hd blu-ray"):
       return "Remux"
     return SOURCE_MAP.get(key, source)
   if not source and "remux" in flags:
@@ -302,10 +305,12 @@ class NamingData:
       codec_name = (info.video.codec or "").lower()
       self.video_codec = VIDEO_CODEC_DISPLAY.get(codec_name, codec_name.upper())
 
-      # HDR detection
-      transfer = info.video.framedata.get("color_transfer", "") or info.video.color.get("transfer", "")
-      if transfer:
-        self.hdr = HDR_DISPLAY.get(transfer.lower(), "")
+      # HDR detection, spelled like the arr VideoDynamicRangeType token
+      hdr_class = classify_hdr(info.video)
+      self.hdr = HDR_DISPLAY.get(hdr_class or "", "")
+      if hdr_class == "dolby_vision":
+        transfer = (info.video.framedata.get("color_transfer", "") or (info.video.color or {}).get("transfer", "") or "").lower()
+        self.hdr = _DV_FALLBACK_DISPLAY.get(transfer, self.hdr)
 
     if info.audio and len(info.audio) > 0:
       audio = info.audio[0]
@@ -416,14 +421,25 @@ class NamingData:
       return False
 
   def _apply_arr_quality(self, data):
-    """Extract quality/source/release-group from a Sonarr or Radarr parse response."""
-    if data.get("quality"):
-      q = data["quality"].get("quality", {})
-      self.quality = q.get("resolution", self.quality) or self.quality
-      self.source = q.get("source", self.source) or self.source
-    if data.get("releaseGroup"):
-      self.release_group = data["releaseGroup"]
-    self.quality_full = ("%s-%s" % (self.source, self.quality)) if self.source else self.quality
+    """Extract quality/source/release-group from a Sonarr or Radarr parse response.
+
+    Both arrs nest them under ``parsedEpisodeInfo`` / ``parsedMovieInfo``; the
+    quality ``name`` (``Bluray-2160p``) is exactly what the arr renders for
+    ``{Quality Full}``.
+    """
+    parsed = data.get("parsedMovieInfo") or data.get("parsedEpisodeInfo") or {}
+    q = (parsed.get("quality") or {}).get("quality") or {}
+    resolution = q.get("resolution")
+    if isinstance(resolution, int) and resolution > 0:
+      self.quality = "%dp" % resolution
+    if parsed.get("releaseGroup"):
+      self.release_group = parsed["releaseGroup"]
+    name = q.get("name") or ""
+    if name and name.lower() != "unknown":
+      self.source = name.split("-", 1)[0] if "-" in name else self.source
+      self.quality_full = name
+    else:
+      self.quality_full = ("%s-%s" % (self.source, self.quality)) if self.source else self.quality
 
   def _apply_sonarr_data(self, data, log):
     """Apply Sonarr parse response fields to this NamingData instance."""
@@ -488,6 +504,7 @@ def apply_template(template, data):
   - {[token]} - optional bracket-wrapped section (omitted if token is empty)
   - {-token} - optional dash-prefixed (omitted if token is empty)
   - { token} - optional space-prefixed (omitted if token is empty)
+  - {[tokenA}{ tokenB]} - one bracket spanning two tokens (arr audio form)
 
   Supported tokens:
   TV: Series TitleYear, season, episode, Episode CleanTitle, Episode Title
@@ -498,6 +515,7 @@ def apply_template(template, data):
   token_map = {
     "series titleyear": data.series_titleyear,
     "series title": data.series_title,
+    "series cleantitlewithoutyear": sanitize_filename(data.series_title),
     "series year": data.series_year,
     "season": data.season,
     "episode": data.episodes if len(data.episodes) > 1 else data.episode,
@@ -550,30 +568,11 @@ def apply_template(template, data):
     return str(val)
 
   def _replace(m):
-    if m.group("bkey") is not None:
-      # {[Token]} — bracket-wrapped optional
-      key = m.group("bkey").strip().lower()
-      val = token_map.get(key, "")
-      return "[%s]" % _apply_format(val, None) if val else ""
-    if m.group("pkey2") is not None:
-      # {(Token)} — paren-wrapped optional (Radarr year convention)
-      key = m.group("pkey2").strip().lower()
-      val = token_map.get(key, "")
-      return "(%s)" % _apply_format(val, None) if val else ""
-    if m.group("pfx") is not None:
-      # {-Token} or { Token} — prefix-optional
-      prefix = m.group("pfx")
-      key = m.group("pkey").strip().lower()
-      fmt = m.group("pfmt")
-      val = token_map.get(key, "")
-      if not val and val != 0:
-        return ""
-      return prefix + _apply_format(val, fmt)
-    # {Token} or {Token:fmt} — standard
-    key = m.group("skey").strip().lower()
-    fmt = m.group("sfmt")
-    val = token_map.get(key, "")
-    return _apply_format(val, fmt)
+    # Prefix and suffix are written only around a non-empty value (0 counts as a value).
+    val = token_map.get(m.group("key").strip().lower(), "")
+    if not val and val != 0:
+      return ""
+    return m.group("pre") + _apply_format(val, m.group("fmt")) + m.group("suf")
 
   # Pre-process Radarr/Plex-style nested-brace tokens.
   # {tmdb-{TmdbId}}  → {tmdb-id}     renders as {tmdb-NNNNN} or ""

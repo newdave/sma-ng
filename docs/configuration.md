@@ -665,14 +665,30 @@ cover art, and their other tags are left unchanged.
 | Option | Type | Default | Description |
 | --------------------- | ------ | ------------------- | -------------------------------------------------------------- |
 | `enabled` | bool | `false` | Rename output files using the templates below after conversion |
-| `tv-template` | string | Sonarr-style SxxExx | Template for standard (weekly) TV episodes |
-| `tv-airdate-template` | string | Sonarr daily style | Template for air-date (daily) TV episodes |
-| `movie-template` | string | Radarr-style | Template for movies; the default keeps `{tmdb-N}` and `{edition-X}` tags |
+| `tv-template` | string | TRaSH Sonarr `default` standard format | Template for standard (weekly) TV episodes |
+| `tv-airdate-template` | string | TRaSH Sonarr `default` daily format | Template for air-date (daily) TV episodes |
+| `movie-template` | string | TRaSH Radarr `plex-tmdb` format | Template for movies; keeps `{tmdb-N}` and `{edition-X}` tags |
+
+The defaults are the TRaSH Guides formats that Recyclarr's `media_naming` presets (Sonarr `default`, Radarr
+`plex-tmdb`) sync to the arrs, so a file SMA renames gets the name Sonarr/Radarr would give it:
+
+```text
+Deadpool 2 (2018) {tmdb-383498} - [Bluray-2160p][EAC3 Atmos 7.1][HDR10][x265]-hallowed.mp4
+The Bear (2022) - S01E01 - System [WEBDL-1080p][EAC3 5.1][h264]-NTb.mp4
+```
+
+If the arrs use another naming preset, copy their episode and movie formats (Settings > Media Management) into
+these keys. Templates use the arr token syntax: text between `{` and the token name, or between the name and `}`,
+is written only when the token has a value, so `{[Mediainfo AudioCodec}{ Mediainfo AudioChannels]}` renders
+`[EAC3 7.1]` or nothing. `{[Custom Formats]}` and `{[MediaInfo 3D]}` always render empty.
 
 Naming data comes from the matching Sonarr/Radarr instance's parse API when
 the file path falls under a configured `services.*` path, with FFprobe,
-guessit, and TMDB as fallbacks. When the arr API does not supply them, the release source and release group come
-from the input (or original) filename via guessit, and the video codec token written in that name (for example
+guessit, and TMDB as fallbacks. `{Quality Full}` is the arr quality name (`Bluray-2160p`, `WEBDL-1080p`).
+`{MediaInfo VideoDynamicRangeType}` comes from the probed output: `HDR10`, `HDR10Plus`, `HLG`, `DV`, `DV HDR10` or
+`DV HLG`. When the arr API does not supply them, the release source and release group come
+from the input (or original) filename via guessit, spelled like the arr quality names (`Bluray`, `WEBDL`, `2160p`).
+The video codec token written in that name (for example
 `h264`) is kept only when the video stream is copied; a re-encode is named `x264`/`x265`.
 
 Movie templates may use the Plex/Radarr tags `{tmdb-{TmdbId}}` and `{edition-{Edition Tags}}`. They render as
