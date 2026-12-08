@@ -1,0 +1,23 @@
+resources/mediaprocessor.py
+  s_98a439840fd088::t_0a55f688b69c0d 4158-4160,4171-4173
+converter/ffmpeg.py
+  s_98a439840fd088::t_0a55f688b69c0d 640,660,671,677,683
+tests/test_ffmpeg_probe_timeout.py
+  s_98a439840fd088::t_562fe2f879c142 48-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "060b3bda3718cbe4087de19fad3f526a5a6bd418",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
