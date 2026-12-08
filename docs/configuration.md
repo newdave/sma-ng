@@ -188,9 +188,11 @@ SMA-NG never overwrites an existing file that is not the input it is replacing:
   `identity not comparable`, `different episode`).
 - With `output-directory` set and no `move-to`, the output is moved back next to the source. When the
   source has the same name (`movie.mp4` to `movie.mp4`) it is replaced only when `delete-original` is
-  `true` (after copying it to `recycle-bin`, if set). With `delete-original: false` the original is kept
-  and the output is restored as `movie.2.mp4`. An existing file at the restore name that is not the source
-  follows the same earlier-SMA-NG-output replacement rule described above.
+  `true`, and only after a `recycle-bin` copy of the source succeeds (a no-op when `recycle-bin` is not
+  set). A failed recycle copy keeps the source and restores the output as `movie.2.mp4` instead, with the
+  INFO line `Not replacing input ...: recycle bin copy failed.`. With `delete-original: false` the
+  original is kept and the output is restored as `movie.2.mp4`. An existing file at the restore name that
+  is not the source follows the same earlier-SMA-NG-output replacement rule described above.
 - Replacement needs tagging on (`tagfile`) and metadata found for the new output; without them the identity
   cannot be compared and outputs are numbered. Numbering done by `move-to` and by the bypass-copy-into-
   `output-directory` path is not covered by this replacement.

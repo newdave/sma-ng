@@ -4497,8 +4497,10 @@ class MediaProcessor(FileOpsMixin):
   def _resolve_restore_collision(self, inputfile, outputfile, target, tagdata=None):
     """Pick a safe destination when moving *outputfile* back onto an existing *target*.
 
-    - *target* is the input and ``delete`` is enabled: replace it by design
-      (the caller recycles the original first). Returns *target*.
+    - *target* is the input and ``delete`` is enabled: recycle it (a no-op
+      when no recycle bin is configured) and replace it by design. A failed
+      recycle copy keeps the input and numbers instead, so a backup failure
+      never costs the original.
     - *target* holds the same bytes as *outputfile* (a bypass copy of the
       input): drop the redundant copy and return ``None`` (nothing to move).
     - ``delete`` is enabled and *target* is provably an earlier SMA output of
@@ -4512,7 +4514,9 @@ class MediaProcessor(FileOpsMixin):
 
     is_input = os.path.abspath(target) == os.path.abspath(inputfile)
     if is_input and self.settings.delete:
-      return target
+      if self._recycle_to_bin(target):
+        return target
+      self.log.warning("Not replacing input %s: recycle bin copy failed." % target)
     try:
       if os.path.getsize(target) == os.path.getsize(outputfile) and filecmp.cmp(target, outputfile, shallow=False):
         self.log.debug("%s already holds identical content; dropping redundant output copy %s." % (target, outputfile))
@@ -4529,11 +4533,13 @@ class MediaProcessor(FileOpsMixin):
         self.log.warning("Not replacing earlier SMA-NG output %s: recycle bin copy failed." % target)
       else:
         self.log.info("Not replacing existing %s: %s [output-collision-reason]." % (target, reason))
+    if is_input:
+      reason = "delete is disabled" if not self.settings.delete else "recycle bin copy failed"
+    else:
+      reason = "is not the input being replaced"
     base, ext = os.path.splitext(target)
     candidate = self._first_free_numbered_path(base, ext, exists=os.path.exists)
-    self.log.warning(
-      "%s already exists and %s; keeping it and restoring the output as %s [output-collision]." % (target, "delete is disabled" if is_input else "is not the input being replaced", candidate),
-    )
+    self.log.warning("%s already exists and %s; keeping it and restoring the output as %s [output-collision]." % (target, reason, candidate))
     return candidate
 
   # Reverse map option back to source stream
