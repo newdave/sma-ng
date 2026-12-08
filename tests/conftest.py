@@ -220,14 +220,48 @@ def daemon_log(caplog):
     daemon_logger.setLevel(original_level)
 
 
+@pytest.fixture(autouse=True)
+def _drop_queue_depth_callbacks():
+  """Stop the process-global queue-depth gauge from calling a closed job DB.
+
+  DaemonServer registers ``job_db.pending_count`` as the gauge callback; a later test that
+  scrapes /metrics would otherwise call into a pool an earlier test already closed.
+  """
+  yield
+  from resources.daemon import metrics_prom
+
+  metrics_prom.QUEUE_DEPTH.clear()
+
+
+def reset_pg_database(db_url):
+  """Empty every table in the public schema of the throwaway TEST_DB_URL database.
+
+  PostgreSQL integration tests share one database, so each test starts from empty tables
+  (schema is kept; the job DB recreates anything missing with CREATE TABLE IF NOT EXISTS).
+  """
+  import psycopg2
+
+  conn = psycopg2.connect(db_url)
+  try:
+    conn.autocommit = True
+    with conn.cursor() as cur:
+      cur.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+      tables = [row[0] for row in cur.fetchall()]
+      if tables:
+        cur.execute("TRUNCATE %s RESTART IDENTITY CASCADE" % ", ".join('"%s"' % t for t in tables))
+  finally:
+    conn.close()
+
+
 @pytest.fixture
 def job_db():
-  """Yield an open PostgreSQLJobDatabase and close it after the test."""
+  """Yield an open PostgreSQLJobDatabase on emptied tables and close it after the test."""
   import os
 
   db_url = os.environ.get("TEST_DB_URL")
   if not db_url:
     pytest.skip("TEST_DB_URL not set")
+  reset_pg_database(db_url)
   from daemon import PostgreSQLJobDatabase
 
   db = PostgreSQLJobDatabase(db_url)
