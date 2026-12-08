@@ -464,6 +464,7 @@ using `deploy:setup` and `deploy:remote`, which manage the same `/opt/sma` layou
 | `plane-check.yml` | Manual dispatch | Calls the Plane MCP server and reads the configured project; no writes |
 | `plane-comment.yml` | Manual dispatch on `main` | Appends a workflow-run link to one Plane work item |
 | `plane-complete.yml` | Reusable (`workflow_call`) | Appends evidence, then sets a completed state on one work item |
+| `plane-close-merged.yml` | Push to `main`; manual dispatch | Closes the Plane tasks named by `Plane: SMANG-N` trailers in the pushed commits |
 
 Every job installs Python through the shared `.github/actions/setup-python` action, which reads `.python-version`, so
 workflows never name a Python version. The pre-commit hooks pin Node (`default_language_version.node` in
@@ -481,8 +482,26 @@ Python build) and the FFmpeg `.deb` files per runner image.
 `plane-check.yml`, `plane-comment.yml` and `plane-complete.yml` are the
 [plane-toolchain](https://github.com/newdave/plane-toolchain) v0.11.0 GitHub examples, installed unchanged. They do
 not run on push or pull request. `plane-check` and `plane-comment` start only from the Actions tab.
-`plane-complete` runs only when another workflow calls it after a verified deployment; nothing calls it yet, and a
-merged PR never marks a task Done.
+`plane-complete` runs only when another workflow calls it after a verified deployment; nothing calls it yet.
+
+`plane-close-merged.yml` is this repository's own workflow and is one way a task closes (others: a person or agent
+finishing it after checking acceptance, and `deploy:remote` after a passing health check). It runs on every push to
+`main`, or from the Actions tab with an optional `commit` (a hex sha reachable from `main`) to re-run one commit.
+`scripts/plane_close_merged.py` reads the commits in `github.event.before..github.sha` (just the head commit when
+`before` is empty, all zeros or not an ancestor, as after a force-push) and takes `SMANG-<n>` ids only from lines that
+start with `Plane:`, including indented ones inside a squash-merge body. Titles, subjects and other text never select
+a task, and release-please commits (author `github-actions[bot]` or subject `chore(main): release`) are skipped.
+Put the trailer only on a commit that completes the task's acceptance; use `Refs: SMANG-N` for partial work.
+
+For each task the helper reads it through the pinned plane-toolchain CLI and then:
+
+- leaves it open (a `::notice::`) when it is Done, Cancelled, or labelled `awaiting-decision` or `needs-infrastructure`;
+- otherwise adds the comment `Merged to main in <sha> (PR link). Closed on merge by GitHub Actions.` unless one with
+  that sha already exists, runs `task finish --done`, and reads the state back.
+
+Reruns are safe: finished tasks are skipped and the comment is never repeated. A Plane error is retried up to three
+times, re-reading the task each time. A task that still fails, or an unknown id, gives a `::warning::` and turns the
+job red at the end; the other tasks are still processed and no other workflow is affected.
 
 Each run fetches the exact plane-toolchain commit in `PLANE_TOOLCHAIN_REF` into `.plane-toolchain` and installs its
 locked dependencies; no repository code runs. A secret-free `preconditions` job fails the run, visibly red, unless
@@ -498,7 +517,7 @@ Set these Actions repository variables and the secret:
 | `PLANE_MCP_URL` | variable | `https://mcp.plane.so/http/api-key/mcp` on Plane Cloud |
 | `PLANE_WORKSPACE` | variable | Workspace slug |
 | `PLANE_PROJECT` | variable | Project UUID |
-| `PLANE_DONE_STATE_ID` | variable | UUID of the project's completed state; completion only |
+| `PLANE_DONE_STATE_ID` | variable | UUID of the project's completed state; `plane-complete` only (`plane-close-merged` finds the state named Done) |
 | `PLANE_API_KEY` | secret | The Plane Bot user's API key |
 
 `python3 scripts/plane_github_setup.py` sets the variables (reading `config/local.env`, with the pin and MCP URL

@@ -1,0 +1,76 @@
+name: Close Plane tasks named in merged commits
+# Owner decision: a commit merged to main that carries `Plane: SMANG-N` closes that task.
+# Only trailer lines select tasks; titles and PR text never do (scripts/plane_close_merged.py).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Re-run for this one commit on main (hex sha); empty scans the head commit only
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: plane-close-merged
+  cancel-in-progress: false
+jobs:
+  preconditions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require trusted event, default branch and enablement
+        env:
+          PLANE_ENABLED: ${{ vars.PLANE_ENABLED }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$PLANE_ENABLED" == 'true' ]] || { echo '::error::PLANE_ENABLED is not true'; exit 1; }
+          case "$EVENT_NAME" in
+            workflow_dispatch|push|schedule) ;;
+            *) echo "::error::Untrusted event $EVENT_NAME; Plane writes refused"; exit 1 ;;
+          esac
+          [[ "$REF" == "$DEFAULT_REF" ]] || { echo '::error::Not the default branch'; exit 1; }
+  close:
+    needs: preconditions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate pinned toolchain revision
+        env:
+          TOOLCHAIN_REF: ${{ vars.PLANE_TOOLCHAIN_REF }}
+        run: '[[ "$TOOLCHAIN_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: newdave/plane-toolchain
+          ref: ${{ vars.PLANE_TOOLCHAIN_REF }}
+          path: .plane-toolchain
+          persist-credentials: false
+      - name: Install locked dependencies
+        working-directory: .plane-toolchain
+        run: |
+          # pip in this venv is unpinned; uv is verified by the hashes in the requirements file.
+          python3 -m venv .bootstrap
+          .bootstrap/bin/pip install --require-hashes --only-binary :all: -r examples/github/uv-requirements.txt
+          .bootstrap/bin/uv sync --locked --no-dev
+      - name: Close tasks named by Plane trailers
+        env:
+          PLANE_ENABLED: 'true'
+          PLANE_MCP_URL: ${{ vars.PLANE_MCP_URL }}
+          PLANE_WORKSPACE: ${{ vars.PLANE_WORKSPACE }}
+          PLANE_PROJECT: ${{ vars.PLANE_PROJECT }}
+          PLANE_API_KEY: ${{ secrets.PLANE_API_KEY }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit }}
+          REPO: ${{ github.repository }}
+        run: >-
+          python3 scripts/plane_close_merged.py --toolchain .plane-toolchain
+          --repo "$REPO" --sha "$HEAD_SHA" --before "$BEFORE_SHA" --commit "$COMMIT"
