@@ -581,6 +581,23 @@ class TestRepairProcessor:
     assert "original may be damaged, verified copy kept at %s" % (tmp_path / "a.sma") in result.detail
     assert (tmp_path / "a.sma").read_bytes() == b"repaired"
 
+  def test_interrupt_during_remux_removes_temp_and_reraises(self, media, tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+      _processor(FakeFFMpeg(DAMAGED, convert_error=KeyboardInterrupt())).repair_file(str(media))
+    assert media.read_bytes() == b"original"
+    assert os.listdir(tmp_path) == ["a.mp4"]
+
+  def test_interrupt_during_in_place_rewrite_keeps_verified_copy(self, media, tmp_path):
+    os.link(media, tmp_path / "seed.mp4")
+    log = mock.MagicMock()
+    with mock.patch.object(mr.shutil, "copyfile", side_effect=KeyboardInterrupt()):
+      with pytest.raises(KeyboardInterrupt):
+        _processor(FakeFFMpeg(DAMAGED, REPAIRED), logger=log).repair_file(str(media))
+    assert (tmp_path / "a.sma").read_bytes() == b"repaired"
+    message = log.error.call_args[0][0]
+    assert "verified copy kept at %s" % (tmp_path / "a.sma") in message
+    assert "\n" not in message
+
   def test_in_place_rewrite_size_mismatch_fails(self, media, tmp_path):
     media.write_bytes(b"original, longer than the copy")
     os.link(media, tmp_path / "seed.mp4")

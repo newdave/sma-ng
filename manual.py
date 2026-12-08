@@ -17,6 +17,7 @@ import os
 import signal
 import struct
 import sys
+import tempfile
 import time
 
 import guessit
@@ -465,6 +466,49 @@ def checkAlreadyProcessed(inputfile, processedList):
   return inputfile in processedList
 
 
+def resolveInputPath(path):
+  """Return *path* as is when it exists (so names containing ``[...]`` resolve to themselves), else its first glob match."""
+  if os.path.exists(path):
+    return path
+  try:
+    return glob.glob(path)[0]
+  except Exception:
+    return path
+
+
+def loadProcessedArchive(processedArchive):
+  """Load the JSON archive list of path strings.
+
+  A transient read error (OSError) logs one line and returns an empty list without touching the file. Invalid JSON or
+  non-list content is moved aside to ``<archive>.corrupt-<timestamp>`` and treated as empty. Non-string entries are
+  dropped.
+  """
+  try:
+    with open(processedArchive, encoding="utf8") as pa:
+      data = json.load(pa)
+    if not isinstance(data, list):
+      raise ValueError("archive is not a JSON list")
+  except OSError as exc:
+    log.error("Processed archive %s could not be read (%s), starting with an empty archive" % (processedArchive, exc))
+    return []
+  except ValueError as exc:
+    backup = "%s.corrupt-%s" % (processedArchive, time.strftime("%Y%m%d-%H%M%S"))
+    number = 2
+    while os.path.exists(backup):
+      backup = "%s.corrupt-%s.%d" % (processedArchive, time.strftime("%Y%m%d-%H%M%S"), number)
+      number += 1
+    log.error("Processed archive %s is invalid (%s), backing it up to %s and starting empty" % (processedArchive, exc, backup))
+    try:
+      os.replace(processedArchive, backup)
+    except OSError:
+      pass
+    return []
+  entries = [item for item in data if isinstance(item, str)]
+  if len(entries) != len(data):
+    log.warning("Processed archive %s: ignored %d non-string entries" % (processedArchive, len(data) - len(entries)))
+  return entries
+
+
 def addtoProcessedArchive(files, processedList, processedArchive):
   """Append processed file paths to the in-memory list and persist to the JSON archive.
 
@@ -478,8 +522,18 @@ def addtoProcessedArchive(files, processedList, processedArchive):
     return
 
   processedList.extend(files)
-  with open(processedArchive, "w", encoding="utf8") as pa:
-    json.dump(list(set(processedList)), pa, indent=4)
+  # Write beside the archive and swap it in, so a crash never leaves a truncated archive.
+  fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(processedArchive)), prefix=".processed-", suffix=".tmp")
+  try:
+    with os.fdopen(fd, "w", encoding="utf8") as pa:
+      json.dump(sorted({f for f in processedList if isinstance(f, str)}), pa, indent=4)
+    os.replace(tmp, processedArchive)
+  except BaseException:
+    try:
+      os.remove(tmp)
+    except OSError:
+      pass
+    raise
   log.debug("Adding %s to processed archive %s" % (files, processedArchive))
 
 
@@ -1148,8 +1202,7 @@ def main():
       json.dump([], pa)
     log.info("Processed archived specified at %s but file does not exist, creating" % (processedArchive))
   if processedArchive:
-    pa = open(processedArchive, encoding="utf8")
-    processedList = json.load(pa)
+    processedList = loadProcessedArchive(processedArchive)
     log.info("Loaded archive list containing %d files" % (len(processedList)))
 
   type_hint = apply_cli_overrides(args, settings)
@@ -1157,10 +1210,7 @@ def main():
   # Establish the path we will be working with
   if args["input"]:
     path = str(args["input"])
-    try:
-      path = glob.glob(path)[0]
-    except Exception:
-      pass
+    path = resolveInputPath(path)
   else:
     path = getValue("Enter path to file")
 
