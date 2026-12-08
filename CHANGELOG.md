@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.75](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.74...sma-ng-v3.2.75) (2026-12-08)
+
+
+### Bug Fixes
+
+* **naming:** name renamed files exactly as Sonarr/Radarr would ([#344](https://github.com/newdave/sma-ng/issues/344)) ([0837525](https://github.com/newdave/sma-ng/commit/08375251e310023e80b09b9de5ce2bf856170355))
+
+
+### Documentation
+
+* docs/configuration.md base.naming; sample regenerated. ([0837525](https://github.com/newdave/sma-ng/commit/08375251e310023e80b09b9de5ce2bf856170355))
+
 ## [3.2.74](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.73...sma-ng-v3.2.74) (2026-12-07)
 
 
