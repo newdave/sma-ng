@@ -287,8 +287,36 @@ class TestDockerfileRuntime:
   def test_healthcheck_present(self, dockerfile):
     assert any(i == "HEALTHCHECK" for i, _ in dockerfile)
 
-  def test_healthcheck_uses_health_endpoint(self, dockerfile_raw):
-    assert "/health" in dockerfile_raw
+  def test_healthcheck_uses_helper_script(self, dockerfile, dockerfile_raw):
+    # No inline `python3 -c` in the Dockerfile: the probe lives in a shipped helper.
+    health = next(rest for i, rest in dockerfile if i == "HEALTHCHECK")
+    assert "scripts/docker_healthcheck.py" in health
+    assert "python3 -c" not in dockerfile_raw
+    assert "/health" in _read("scripts/docker_healthcheck.py")
+
+  def test_healthcheck_helper_exit_codes(self):
+    import importlib.util
+    from unittest import mock
+
+    spec = importlib.util.spec_from_file_location("docker_healthcheck", os.path.join(PROJECT_ROOT, "scripts", "docker_healthcheck.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ok = mock.MagicMock()
+    ok.__enter__.return_value.status = 200
+    with mock.patch.object(mod.urllib.request, "urlopen", return_value=ok) as urlopen:
+      assert mod.main(["x", "9999"]) == 0
+      assert urlopen.call_args[0][0] == "http://localhost:9999/health"
+    with mock.patch.object(mod.urllib.request, "urlopen", side_effect=OSError("down")):
+      assert mod.main(["x"]) == 1
+
+  def test_inline_python_hook_fails_closed_and_covers_all_shell(self):
+    cfg = _load_yaml(".pre-commit-config.yaml")
+    hook = next(h for repo in cfg["repos"] for h in repo["hooks"] if h["id"] == "no-inline-python-in-shell")
+    assert "rg " not in hook["entry"]
+    assert "grep -nE" in hook["entry"]
+    pattern = re.compile(hook["files"])
+    for path in ("triggers/sonarr/x.sh", "setup/sma-host.sh", "docker/Dockerfile", ".mise/tasks/dev/lint"):
+      assert pattern.search(path), path
 
   def test_entrypoint_uses_tini(self, dockerfile):
     entrypoints = _instructions_of("ENTRYPOINT", dockerfile)

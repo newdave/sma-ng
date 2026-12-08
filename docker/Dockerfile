@@ -412,7 +412,7 @@ EXPOSE 8585
 # RENDER_GID/VIDEO_GID in .env to match their host.
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8585/health')" || exit 1
+    CMD ["/venv/bin/python3", "/app/scripts/docker_healthcheck.py"]
 
 # tini as PID 1 → entrypoint seeds /app/config → daemon starts
 # Daemon options are passed explicitly; persistent settings live in
