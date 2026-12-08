@@ -4,6 +4,7 @@ import json
 import os
 import re as _re
 import threading
+import time
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
@@ -57,6 +58,42 @@ from resources.daemon.webhook_parsing import arr_payload_paths, parse_generic_we
 
 if TYPE_CHECKING:
   from resources.daemon.server import DaemonServer
+
+# ARR tag lists change rarely but were fetched (10 s timeout) on every webhook.
+_ARR_TAG_TTL_SECONDS = 60.0
+_ARR_TAG_FAILURE_TTL_SECONDS = 15.0
+_arr_tag_cache = {}
+_arr_tag_cache_lock = threading.Lock()
+
+
+def _arr_tag_labels(base_url, api_key):
+  """Return ``{tag_id: label}`` for an ARR instance, cached ~60 s; ``None`` when the lookup failed.
+
+  Failures are cached briefly so a down instance does not stall every webhook for the request timeout.
+  """
+  key = (base_url, api_key)
+  now = time.monotonic()
+  with _arr_tag_cache_lock:
+    hit = _arr_tag_cache.get(key)
+  if hit is not None and hit[0] > now:
+    return hit[1]
+  try:
+    response = requests.get(base_url + "/api/v3/tag", headers={"X-Api-Key": api_key}, timeout=10)
+    response.raise_for_status()
+    payload = response.json()
+  except Exception:
+    with _arr_tag_cache_lock:
+      _arr_tag_cache[key] = (now + _ARR_TAG_FAILURE_TTL_SECONDS, None)
+    return None
+  labels_by_id = {}
+  if isinstance(payload, list):
+    for row in payload:
+      if isinstance(row, dict) and isinstance(row.get("id"), int) and isinstance(row.get("label"), str):
+        labels_by_id[row["id"]] = row["label"]
+  with _arr_tag_cache_lock:
+    _arr_tag_cache[key] = (now + _ARR_TAG_TTL_SECONDS, labels_by_id)
+  return labels_by_id
+
 
 _LOCAL_TIMEZONE = datetime.now().astimezone().tzinfo
 
@@ -1700,24 +1737,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
       if not base_url or not api_key:
         continue
 
-      try:
-        response = requests.get(
-          base_url + "/api/v3/tag",
-          headers={"X-Api-Key": api_key},
-          timeout=10,
-        )
-        response.raise_for_status()
-        payload = response.json()
-      except Exception:
+      labels_by_id = _arr_tag_labels(base_url, api_key)
+      if labels_by_id is None:
         self.server.logger.warning("Unable to fetch %s tag labels for profile override; using routing profile." % arr_type)
         continue
-
-      labels_by_id = {}
-      if isinstance(payload, list):
-        for row in payload:
-          if isinstance(row, dict) and isinstance(row.get("id"), int) and isinstance(row.get("label"), str):
-            labels_by_id[row["id"]] = row["label"]
-
       labels = [labels_by_id[x] for x in tag_ids if x in labels_by_id]
       profile = self._extract_profile_from_tag_labels(labels)
       if profile:
