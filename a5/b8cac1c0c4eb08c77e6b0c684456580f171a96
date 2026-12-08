@@ -1,0 +1,22 @@
+resources/mediaprocessor.py
+  s_98a439840fd088::t_8d57588e52c5e7 839
+  s_98a439840fd088::t_a1518233885bb3 4156,4168,5311-5314
+tests/mediaprocessor/test_mp_hwaccel.py
+  s_98a439840fd088::t_6c592021e536ed 43-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a5b8cac1c0c4eb08c77e6b0c684456580f171a96",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
