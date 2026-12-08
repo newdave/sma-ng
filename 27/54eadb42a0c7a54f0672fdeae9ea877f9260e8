@@ -1,0 +1,74 @@
+CHANGELOG.md
+  s_98a439840fd088::t_b4123ee780c4d3 3-10
+tests/test_cluster.py
+  s_98a439840fd088::t_b4123ee780c4d3 33-34,499,509,523,533,543,685,694-695,703,708,716-717
+.release-please-manifest.json
+  s_98a439840fd088::t_b4123ee780c4d3 2
+setup/post_process/sonarr_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 30-41,43-45,48-56,59,65
+tests/conftest.py
+  s_98a439840fd088::t_b4123ee780c4d3 223-255,258,264
+resources/daemon/threads.py
+  s_98a439840fd088::t_b4123ee780c4d3 144,154,157-160
+resources/config_schema.py
+  s_98a439840fd088::t_b4123ee780c4d3 1070
+tests/test_post_process_helpers.py
+  s_98a439840fd088::t_b4123ee780c4d3 6-8,35-104
+docs/daemon.md
+  s_98a439840fd088::t_b4123ee780c4d3 1431-1435,1467-1468
+tests/test_daemon.py
+  s_98a439840fd088::t_b4123ee780c4d3 561,563,2249,2319-2320,2358,2370,2383,2675-2677
+setup/post_process/radarr_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 30-41,43-45,48-56,59,65
+setup/post_process/deluge_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 31-42,44-46,49-57,62
+tests/test_manual.py
+  s_98a439840fd088::t_b4123ee780c4d3 1423-1437
+setup/post_process/utorrent_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 32-43,45-47,50-58,63
+tests/test_threads.py
+  s_98a439840fd088::t_b4123ee780c4d3 702-705,711,1317,1321-1360,1365,1381
+manual.py
+  s_98a439840fd088::t_b4123ee780c4d3 414-415,420,434,445
+setup/post_process/qbittorrent_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 32-43,45-47,50-58,63
+resources/mediamanager.py
+  s_98a439840fd088::t_b4123ee780c4d3 169,173-174,178-197,205-207,220,223,238,335
+tests/test_mediamanager.py
+  s_98a439840fd088::t_b4123ee780c4d3 19,621-632
+  s_98a439840fd088::t_91766a6a7b86c7 633
+.github/workflows/ci.yml
+  s_98a439840fd088::t_b4123ee780c4d3 92-109
+pyproject.toml
+  s_98a439840fd088::t_b4123ee780c4d3 7
+docs/deployment.md
+  s_98a439840fd088::t_b4123ee780c4d3 495-504
+docs/configuration.md
+  s_98a439840fd088::t_b4123ee780c4d3 94,929
+.github/workflows/renovate-lock.yml
+  s_98a439840fd088::t_b4123ee780c4d3 1-73
+docs/integrations.md
+  s_98a439840fd088::t_b4123ee780c4d3 49
+renovate.json
+  s_98a439840fd088::t_b4123ee780c4d3 10
+setup/post_process/sabnzbd_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 37-48,50-52,55-63,68
+setup/post_process/nzbget_post_process.sh
+  s_98a439840fd088::t_b4123ee780c4d3 52-63,65-67,70-78,83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2754eadb42a0c7a54f0672fdeae9ea877f9260e8",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
