@@ -1,0 +1,22 @@
+daemon.py
+  s_98a439840fd088::t_2ba852a914ba39 82-86,89,91,98,275
+tests/test_daemon_entry.py
+  s_98a439840fd088::t_76547044636fab 503-508
+  s_98a439840fd088::t_2ba852a914ba39 483,489,495,500
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "51d27f6a5be87515b75d40aa9e0bde21ee22feac",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
