@@ -466,6 +466,10 @@ the package directories, `setup/`, `docker/`, `scripts/`, `sma-webhook.sh`, `pyp
 therefore reach a host with the next image build. A `pyproject.toml` change that edits only its `version =` line is a
 release-please bump: the release workflow builds that version's image, so the bump alone builds no `main` image.
 
+`.dockerignore` is an allow-list (`*`, then `!` entries for the application, `setup/`, `scripts/`, `docs/` and
+packaging files), so a local `mise run build:docker` from a dev checkout never bakes worktrees, agent directories or
+staged deploy config into `/app`. A new top-level file or directory the image needs must be added to that list.
+
 - **Pull request:** CI compares the merge commit with the base branch, then builds and smoke-tests the image alongside
   the other checks. Pull requests from this repository push the smoke-tested linux/amd64 image as `tree-<hash>` only;
   forks and Dependabot push nothing.

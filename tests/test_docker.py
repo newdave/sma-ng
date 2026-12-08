@@ -546,50 +546,67 @@ def dockerignore():
   return _read(".dockerignore")
 
 
+def _allowed_entries(dockerignore):
+  lines = [line.strip() for line in dockerignore.splitlines()]
+  lines = [line for line in lines if line and not line.startswith("#")]
+  return {line[1:].rstrip("/") for line in lines if line.startswith("!")}, lines
+
+
 class TestDockerignore:
-  def test_excludes_git(self, dockerignore):
-    assert ".git" in dockerignore
+  def test_default_deny_allow_list(self, dockerignore):
+    # `*` first, then explicit re-includes: dev dirs, agent dirs and staged secrets stay out of the context.
+    _, lines = _allowed_entries(dockerignore)
+    assert lines[0] == "*"
 
-  def test_excludes_venv(self, dockerignore):
-    assert "venv/" in dockerignore
+  def test_dockerfile_copy_sources_are_allowed(self, dockerfile, dockerignore):
+    allowed, _ = _allowed_entries(dockerignore)
+    sources = []
+    for instr, rest in dockerfile:
+      if instr != "COPY" or "--from=" in rest:
+        continue
+      args = [a for a in rest.split() if not a.startswith("--")]
+      sources.extend(args[:-1])
+    assert sources
+    for src in sources:
+      if src == ".":
+        continue  # the context root itself; the allow-list decides its content
+      assert src.rstrip("/") in allowed or src.split("/")[0] in allowed, src
 
-  def test_excludes_tests(self, dockerignore):
-    assert "tests/" in dockerignore
+  @pytest.mark.parametrize(
+    "path",
+    ["daemon.py", "manual.py", "rename.py", "repair.py", "converter", "resources", "autoprocess", "triggers", "setup", "scripts"]
+    + ["docs", "CHANGELOG.md", "pyproject.toml", "mise.toml", "README.md", "license.md", "sma-webhook.sh", "logo.png"],
+  )
+  def test_runtime_paths_allowed(self, dockerignore, path):
+    allowed, _ = _allowed_entries(dockerignore)
+    assert path in allowed
 
-  def test_excludes_pycache(self, dockerignore):
-    assert "__pycache__" in dockerignore
+  @pytest.mark.parametrize(
+    "path",
+    [".git", ".worktrees", ".plane", ".codegraph", ".deploy-staging", ".gstack", ".omnigent", ".polly", ".agents", ".grok", ".mise"]
+    + [".mcp.json", "cov.json", "config", "tests", "venv", ".claude", ".codex", ".github"],
+  )
+  def test_dev_and_secret_paths_not_allowed(self, dockerignore, path):
+    allowed, _ = _allowed_entries(dockerignore)
+    assert path not in allowed
 
-  def test_excludes_dist_and_build(self, dockerignore):
-    assert "dist/" in dockerignore
-    assert "build/" in dockerignore
+  def test_excludes_pycache_and_bytecode(self, dockerignore):
+    assert "**/__pycache__" in dockerignore
+    assert "**/*.py[cod]" in dockerignore
 
-  def test_excludes_coverage_artefacts(self, dockerignore):
-    assert "coverage.xml" in dockerignore or ".coverage" in dockerignore
-
-  def test_excludes_config_dir(self, dockerignore):
-    # Runtime state injected via volume — must not be baked into the image
-    assert "config/" in dockerignore
-
-  def test_excludes_logs_dir(self, dockerignore):
-    assert "logs/" in dockerignore or "logs" in dockerignore
-
-  def test_excludes_pre_commit(self, dockerignore):
-    assert ".pre-commit-config.yaml" in dockerignore
+  def test_excludes_operator_local_overrides(self, dockerignore):
+    assert "setup/local.yml" in dockerignore
 
   def test_ships_operator_docs_and_changelog(self, dockerignore):
     # The daemon renders docs/*.md and CHANGELOG.md at /docs — excluding
     # them from the image breaks the docs webui in production.
-    lines = [line.strip() for line in dockerignore.splitlines()]
-    assert "docs/" not in lines
-    assert "!CHANGELOG.md" in lines
+    allowed, _ = _allowed_entries(dockerignore)
+    assert {"docs", "CHANGELOG.md"} <= allowed
 
   def test_excludes_planning_docs(self, dockerignore):
     lines = [line.strip() for line in dockerignore.splitlines()]
     assert "docs/prps/" in lines
     assert "docs/tasks/" in lines
-
-  def test_excludes_github_dir(self, dockerignore):
-    assert ".github" in dockerignore
 
 
 # ──────────────────────────────────────────────────────────────────────────────
