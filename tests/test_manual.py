@@ -1420,4 +1420,4 @@ class TestTriggerRescan:
       patch("resources.mediamanager.wait_for_command", return_value=True),
     ):
       triggerRescan("/tv/show/ep.mp4", MagicMock(), tvdbid="424855", tmdbid=1234)
-    assert rescan.call_args.kwargs == {"tvdbid": "424855", "tmdbid": 1234}
+    assert rescan.call_args.kwargs == {"tvdbid": "424855", "tmdbid": 1234, "path_mapping": None}

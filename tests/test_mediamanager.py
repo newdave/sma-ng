@@ -16,6 +16,7 @@ from resources.mediamanager import (
   matching_arr_instances,
   rename_via_arr,
   rescan_via_arr,
+  resolve_arr_media_id,
   wait_for_command,
 )
 
@@ -616,6 +617,19 @@ class TestRescanViaArrLookup:
     cmd_id = rescan_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Blade Runner 2099 (2026)/Season 01/ep.mp4", log)
     assert cmd_id == 6
     assert mock_post.call_args[1]["json"] == {"name": "RescanSeries", "seriesId": 2116}
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_path_fallback_applies_path_mapping(self, mock_get):
+    """SMANG-127: container path differs from the arr path; mapped path resolves the series."""
+    mock_get.side_effect = self._get_by_url({"/api/v3/parse": {"series": None}, "/api/v3/series": [{"id": 2116, "path": "/data/tv/Show X"}]})
+    ep = "/media/tv/Show X/Season 01/ep.mp4"
+    assert resolve_arr_media_id("http://h", {}, "sonarr", ep, MagicMock()) is None
+    assert resolve_arr_media_id("http://h", {}, "sonarr", ep, MagicMock(), path_mapping={"/media/tv": "/data/tv"}) == 2116
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_path_fallback_unmapped_path_still_works_with_mapping(self, mock_get):
+    mock_get.side_effect = self._get_by_url({"/api/v3/parse": {"series": None}, "/api/v3/series": [{"id": 7, "path": "/tv/Show"}]})
+    assert resolve_arr_media_id("http://h", {}, "sonarr", "/tv/Show/S01/ep.mp4", MagicMock(), path_mapping={"/media/tv": "/data/tv"}) == 7
 
   @patch("resources.mediamanager._SESSION.post")
   @patch("resources.mediamanager._SESSION.get")
