@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.79](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.78...sma-ng-v3.2.79) (2026-12-08)
+
+
+### Bug Fixes
+
+* **daemon:** daemon runtime reliability (worker kill, restart, db logs, reload, scanner) ([#354](https://github.com/newdave/sma-ng/issues/354)) ([27600a0](https://github.com/newdave/sma-ng/commit/27600a07064ef305c8d49c351fc0b2d82871afae))
+
 ## [3.2.78](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.77...sma-ng-v3.2.78) (2026-12-08)
 
 
