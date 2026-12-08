@@ -1,0 +1,22 @@
+resources/daemon/log_archiver.py
+  s_98a439840fd088::t_d79da0ccf36e68 78-80
+  s_98a439840fd088::t_1138da8d15fa89 65,67-69
+tests/test_log_archiver.py
+  s_98a439840fd088::t_b9d630fad0d226 182-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "77ffafd464fc8d28f33febdced4f3e50b8126de6",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
