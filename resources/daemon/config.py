@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 
 from resources.config_loader import ConfigError, ConfigLoader
 from resources.config_schema import SmaConfig
-from resources.daemon.constants import DEFAULT_PROCESS_CONFIG, LOGS_DIR, SECRET_KEYS, SERVICE_SECRET_FIELDS
+from resources.daemon.constants import DEFAULT_PROCESS_CONFIG, LOGS_DIR
 from resources.daemon.context import JobContextFilter
 from resources.log import LOG_BACKUP_COUNT, LOG_MAX_BYTES, JSONFormatter, getLogger
 
@@ -50,60 +50,6 @@ def _write_node_id_to_yaml(config_file: str, node_id: str) -> None:
       config_file,
       exc_info=True,
     )
-
-
-def _strip_secrets(data: dict) -> dict:
-  """Return a deep copy of data with all secret fields redacted.
-
-  Redacts:
-  - SECRET_KEYS from the top-level ``daemon:`` section (api_key, db_url,
-    username, password, node_id)
-  - SERVICE_SECRET_FIELDS from every ``services.<type>.<instance>`` map
-    (apikey, token, password)
-  - ``username``/``password`` under ``base.subtitle.subliminal.auth`` (and
-    the same path inside ``profiles.<name>``)
-
-  Key names are matched with ``-`` normalised to ``_`` so kebab-case YAML
-  keys (``api-key``, ``db-url``, ``node-id``) are caught as well.
-  """
-  result = copy.deepcopy(data)
-
-  daemon = result.get("daemon", {})
-  if isinstance(daemon, dict):
-    for key in list(daemon):
-      if _norm_key(key) in SECRET_KEYS:
-        del daemon[key]
-
-  services = result.get("services", {})
-  if isinstance(services, dict):
-    for instances in services.values():
-      if not isinstance(instances, dict):
-        continue
-      for instance in instances.values():
-        if not isinstance(instance, dict):
-          continue
-        for field in list(instance):
-          if _norm_key(field) in SERVICE_SECRET_FIELDS:
-            del instance[field]
-
-  sections = [result.get("base")]
-  profiles = result.get("profiles", {})
-  if isinstance(profiles, dict):
-    sections.extend(profiles.values())
-  for section in sections:
-    if not isinstance(section, dict):
-      continue
-    subtitle = section.get("subtitle")
-    subliminal = subtitle.get("subliminal") if isinstance(subtitle, dict) else None
-    auth = subliminal.get("auth") if isinstance(subliminal, dict) else None
-    if isinstance(auth, dict):
-      subliminal["auth"] = {k: ("***" if v else v) for k, v in auth.items()}
-  return result
-
-
-def _norm_key(key) -> str:
-  """Normalise a YAML key (kebab-case) to snake_case for secret-name matching."""
-  return key.replace("-", "_") if isinstance(key, str) else key
 
 
 class ConfigLockManager:
@@ -306,8 +252,8 @@ class PathConfigManager:
     else:
       self.log.info("No config found, using defaults for all paths")
 
-  def load_config(self, config_file, job_db=None):
-    """Load and validate sma-ng.yml; merge cluster config from DB if distributed."""
+  def load_config(self, config_file):
+    """Load and validate sma-ng.yml, then swap the projected state in atomically."""
     try:
       cfg = self._loader.load(config_file)
     except ConfigError as exc:
@@ -316,23 +262,6 @@ class PathConfigManager:
     except Exception as e:
       self.log.exception("Error loading daemon config: %s" % e)
       raise
-
-    # Merge DB-shared cluster config if distributed. DB provides shared
-    # defaults; only keys explicitly set in the local YAML override DB
-    # values. We use raw dict merging on the daemon section so we can
-    # detect "explicitly set" via key presence in the local YAML.
-    if job_db is not None and getattr(job_db, "is_distributed", False):
-      try:
-        db_raw = job_db.get_cluster_config() or {}
-        db_daemon = (db_raw or {}).get("daemon", {})
-        local_daemon = self._raw_local_daemon_section(config_file)
-        if db_daemon and local_daemon is not None:
-          merged_daemon = {**db_daemon, **local_daemon}
-          merged_full = cfg.model_dump(by_alias=True)
-          merged_full["daemon"] = merged_daemon
-          cfg = SmaConfig.model_validate(merged_full)
-      except Exception:
-        self.log.warning("Failed to fetch cluster config from DB; using local only")
 
     # Handler and worker threads read these attributes while a reload runs.
     # Project the final config onto a shallow copy, then swap every
@@ -353,22 +282,6 @@ class PathConfigManager:
         self.log.debug("  %s -> profile=%s services=%s" % (rule.match, rule.profile, rule.services))
     self._ensure_node_id(config_file)
     return self._cfg
-
-  @staticmethod
-  def _raw_local_daemon_section(config_file: str) -> dict | None:
-    """Read just the ``daemon:`` section from disk (raw, pre-validation).
-
-    Used to detect which keys the local user explicitly set, so the DB
-    cluster-config merge knows which keys to let win locally.
-    """
-    try:
-      from resources.yamlconfig import load as _yaml_load
-
-      data = _yaml_load(config_file) or {}
-      daemon_section = data.get("daemon")
-      return daemon_section if isinstance(daemon_section, dict) else {}
-    except Exception:
-      return None
 
   def _apply_smaconfig(self, cfg: SmaConfig, config_file: str) -> None:
     """Project the validated SmaConfig.daemon section onto manager attributes."""

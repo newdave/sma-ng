@@ -3437,35 +3437,6 @@ class TestPathConfigManagerExtendedYaml:
     ]
 
 
-class TestRawLocalDaemonSection:
-  def test_returns_dict_when_section_present(self, tmp_path):
-    cfg = str(tmp_path / "sma-ng.yml")
-    y = _YAML()
-    with open(cfg, "w") as f:
-      y.dump({"daemon": {"api_key": "x"}, "services": {}}, f)
-    out = PathConfigManager._raw_local_daemon_section(cfg)
-    assert out == {"api_key": "x"}
-
-  def test_returns_empty_dict_when_section_missing(self, tmp_path):
-    cfg = str(tmp_path / "sma-ng.yml")
-    y = _YAML()
-    with open(cfg, "w") as f:
-      y.dump({"services": {}}, f)
-    out = PathConfigManager._raw_local_daemon_section(cfg)
-    assert out == {}
-
-  def test_returns_empty_dict_when_section_not_a_dict(self, tmp_path):
-    cfg = str(tmp_path / "sma-ng.yml")
-    with open(cfg, "w") as f:
-      f.write("daemon: just-a-string\nservices: {}\n")
-    out = PathConfigManager._raw_local_daemon_section(cfg)
-    assert out == {}
-
-  def test_returns_empty_dict_on_load_error(self, tmp_path):
-    out = PathConfigManager._raw_local_daemon_section(str(tmp_path / "missing.yml"))
-    assert out == {}
-
-
 class TestParseArgsList:
   def test_string_input_split_with_shlex(self):
     out = PathConfigManager._parse_args_list('--profile hq --debug "with space"')
@@ -3666,50 +3637,6 @@ class TestPGExtendedMocked:
     writer = MagicMock()
     assert db.archive_logs(30, writer) == 0
     writer.assert_not_called()
-
-  # ------------------------------------------------------------------
-  # cluster_config
-  # ------------------------------------------------------------------
-
-  def test_get_cluster_config_returns_parsed(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    cur.fetchone.return_value = {"config": "daemon:\n  api_key: x\n"}
-    out = db.get_cluster_config()
-    assert out == {"daemon": {"api_key": "x"}}
-
-  def test_get_cluster_config_returns_none_when_no_row(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    cur.fetchone.return_value = None
-    assert db.get_cluster_config() is None
-
-  def test_set_cluster_config_strips_secrets(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    cfg = {"daemon": {"api_key": "leak", "node_id": "ok"}, "base": {}}
-    db.set_cluster_config(cfg, updated_by="ui")
-    written_yaml = cur.execute.call_args[0][1][0]
-    # api_key should be stripped from the serialized output
-    assert "api_key" not in written_yaml
-
-  def test_set_cluster_config_strips_kebab_case_secrets(self):
-    db, _, _, cur = _make_db_with_mock_pool()
-    cfg = {
-      "daemon": {
-        "api-key": "leak-key",
-        "db-url": "postgresql://u:pw@h/db",
-        "node-id": "node-leak",
-        "username": "admin",
-        "password": "pw",
-        "workers": 4,
-      },
-      "base": {},
-    }
-    db.set_cluster_config(cfg, updated_by="ui")
-    written_yaml = cur.execute.call_args[0][1][0]
-    for leaked in ("api-key", "leak-key", "db-url", "pw@h", "node-id", "node-leak", "username", "password"):
-      assert leaked not in written_yaml
-    assert "workers: 4" in written_yaml
-    # The caller's dict is not mutated.
-    assert "api-key" in cfg["daemon"]
 
   # ------------------------------------------------------------------
   # node lifecycle

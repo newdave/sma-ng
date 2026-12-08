@@ -28,6 +28,7 @@ graph LR
 
 - Every node runs an identical `sma-ng` container that reads `config/sma-ng.yml`. `mise run deploy:config` generates
   that file per host from `setup/local.yml`.
+  Config is per node: each node uses its own `sma-ng.yml`, and there is no shared cluster config in the database.
 - All nodes point `daemon.db-url` at the same external PostgreSQL server. Compose does not bundle PostgreSQL.
 - Cluster identity is `daemon.node-id`. `deploy:config` sets it to the host key from `setup/local.yml`, and the same
   string is the `<host>` in every `/admin/nodes/<host>/...` call and every `mise run cluster` command. If you run

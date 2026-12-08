@@ -311,8 +311,6 @@ class TestSQLiteHelpers:
     assert db.insert_logs([{"a": 1}]) is None
     assert db.cleanup_old_logs(7) == 0
     assert db.get_logs() == []
-    assert db.get_cluster_config() is None
-    assert db.set_cluster_config({"x": 1}) is None
     assert db.expire_offline_nodes(7) == []
     assert db.cleanup_orphaned_commands(["n"]) == 0
     assert db.archive_logs(7, lambda rows: [r["id"] for r in rows]) == 0

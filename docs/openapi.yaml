@@ -1750,7 +1750,6 @@ paths:
         Distributed-mode node management endpoint used by the admin page.
         `approve` and `reject` set the approval state. `drain`, `pause`, `resume`, `restart` and `shutdown`
         queue a command that the node runs on its next heartbeat. `delete` removes the node from the registry.
-        `push-config` stores this daemon's config (secrets stripped) as the shared cluster base config.
       operationId: adminNodeAction
       tags: [management]
       parameters:
@@ -1764,7 +1763,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [approve, reject, drain, pause, resume, restart, shutdown, delete, push-config]
+            enum: [approve, reject, drain, pause, resume, restart, shutdown, delete]
         - name: X-Actor
           in: header
           required: false
@@ -1783,7 +1782,7 @@ paths:
                   description: Optional approval or rejection note
       responses:
         "200":
-          description: Approval, rejection, delete or push-config completed
+          description: Approval, rejection or delete completed
           content:
             application/json:
               schema:
@@ -1810,73 +1809,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: Node not found or unknown action
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "503":
-          description: push-config on a daemon that has no config file loaded
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /admin/config:
-    get:
-      summary: Read the shared cluster base config
-      description: Returns the base config stored in the database, or an empty object when none is stored.
-      operationId: getClusterConfig
-      tags: [management]
-      responses:
-        "200":
-          description: Stored base config
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  config:
-                    type: object
-                    additionalProperties: true
-        "503":
-          description: Not in distributed (PostgreSQL) mode
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-    post:
-      summary: Store the shared cluster base config
-      description: >
-        Secrets (api-key, db-url, username, password, node-id and service credentials) are stripped before the
-        config is stored. The body may be `{"config": {...}}` or the config object itself.
-      operationId: setClusterConfig
-      tags: [management]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: Config saved
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    example: saved
-        "400":
-          description: Invalid JSON, or the config is not an object
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "503":
-          description: Not in distributed (PostgreSQL) mode
           content:
             application/json:
               schema:

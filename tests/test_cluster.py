@@ -695,73 +695,6 @@ class TestClusterNodesVersionHwaccel:
 
 
 # ---------------------------------------------------------------------------
-# TestClusterConfigDB  (requires TEST_DB_URL) — Phase 2
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("job_db")
-class TestClusterConfigDB:
-  """Integration tests for cluster_config table methods."""
-
-  def test_get_cluster_config_returns_none_when_absent(self, job_db):
-    # Wipe any leftover row from previous runs
-    with job_db._conn() as conn:
-      with conn.cursor() as cur:
-        cur.execute("DELETE FROM cluster_config WHERE id = 1")
-    assert job_db.get_cluster_config() is None
-
-  def test_roundtrip_set_then_get(self, job_db):
-    data = {"video": {"codec": ["hevc"]}, "daemon": {"log_ttl_days": 7}}
-    job_db.set_cluster_config(data, updated_by="test-node")
-    result = job_db.get_cluster_config()
-    assert result is not None
-    assert result["video"]["codec"] == ["hevc"]
-    assert result["daemon"]["log_ttl_days"] == 7
-
-  def test_set_strips_secret_keys_from_daemon_section(self, job_db):
-    data = {
-      "daemon": {
-        "api_key": "supersecret",
-        "db_url": "postgres://user:pass@host/db",
-        "username": "admin",
-        "password": "hunter2",
-        "node_id": "abc-123",
-        "log_ttl_days": 30,
-      }
-    }
-    job_db.set_cluster_config(data, updated_by="test-node")
-    result = job_db.get_cluster_config()
-    assert result is not None
-    daemon = result.get("daemon", {})
-    assert "api_key" not in daemon
-    assert "db_url" not in daemon
-    assert "username" not in daemon
-    assert "password" not in daemon
-    assert "node_id" not in daemon
-    assert daemon.get("log_ttl_days") == 30
-
-  def test_overwrite_updates_existing_row(self, job_db):
-    job_db.set_cluster_config({"daemon": {"log_ttl_days": 10}})
-    job_db.set_cluster_config({"daemon": {"log_ttl_days": 99}})
-    result = job_db.get_cluster_config()
-    assert result is not None
-    assert result["daemon"]["log_ttl_days"] == 99
-
-  def test_get_returns_dict(self, job_db):
-    job_db.set_cluster_config({"video": {"preset": "fast"}})
-    result = job_db.get_cluster_config()
-    assert isinstance(result, dict)
-
-  def test_non_daemon_keys_preserved(self, job_db):
-    data = {"video": {"codec": ["h264"]}, "audio": {"codec": ["aac"]}, "daemon": {"log_ttl_days": 5}}
-    job_db.set_cluster_config(data)
-    result = job_db.get_cluster_config()
-    assert result is not None
-    assert result["video"]["codec"] == ["h264"]
-    assert result["audio"]["codec"] == ["aac"]
-
-
-# ---------------------------------------------------------------------------
 # TestNodeExpiryDB  (requires TEST_DB_URL) — Phase 2
 # ---------------------------------------------------------------------------
 
@@ -996,12 +929,12 @@ class TestLogArchivalUnit:
 
 
 # ---------------------------------------------------------------------------
-# TestConfigMerge  (unit, no DB required) — Phase 2
+# TestConfigReload  (unit, no DB required)
 # ---------------------------------------------------------------------------
 
 
-class TestConfigMerge:
-  """Unit tests for DB-config merge logic in PathConfigManager.load_config()."""
+class TestConfigReload:
+  """Unit tests for PathConfigManager.load_config() reload semantics."""
 
   def _make_manager(self, tmp_path, yml_content):
     from resources.daemon.config import PathConfigManager
@@ -1009,60 +942,6 @@ class TestConfigMerge:
     cfg = tmp_path / "sma-ng.yml"
     cfg.write_text(yml_content)
     return PathConfigManager(str(cfg)), str(cfg)
-
-  def test_db_config_provides_base_when_local_missing_key(self, tmp_path):
-    yml = "daemon:\n  log_ttl_days: 15\n"
-    mgr, cfg_path = self._make_manager(tmp_path, yml)
-
-    db = mock.MagicMock()
-    db.is_distributed = True
-    db.get_cluster_config.return_value = {"daemon": {"node_expiry_days": 42}}
-
-    mgr.load_config(cfg_path, job_db=db)
-    assert mgr.node_expiry_days == 42
-
-  def test_local_config_wins_over_db(self, tmp_path):
-    yml = "daemon:\n  log_ttl_days: 99\n"
-    mgr, cfg_path = self._make_manager(tmp_path, yml)
-
-    db = mock.MagicMock()
-    db.is_distributed = True
-    db.get_cluster_config.return_value = {"daemon": {"log_ttl_days": 1}}
-
-    mgr.load_config(cfg_path, job_db=db)
-    assert mgr.log_ttl_days == 99
-
-  def test_none_db_config_does_not_crash(self, tmp_path):
-    yml = "daemon:\n  log_ttl_days: 10\n"
-    mgr, cfg_path = self._make_manager(tmp_path, yml)
-
-    db = mock.MagicMock()
-    db.is_distributed = True
-    db.get_cluster_config.return_value = None
-
-    mgr.load_config(cfg_path, job_db=db)
-    assert mgr.log_ttl_days == 10
-
-  def test_reload_applies_only_the_final_merged_config(self, tmp_path):
-    # Readers must never see the unmerged local state mid-reload: the
-    # projection runs once, on the merged config.
-    from resources.daemon.config import PathConfigManager
-
-    mgr, cfg_path = self._make_manager(tmp_path, "daemon:\n  log_ttl_days: 15\n")
-    db = mock.MagicMock()
-    db.is_distributed = True
-    db.get_cluster_config.return_value = {"daemon": {"node_expiry_days": 42}}
-    seen = []
-    real_apply = PathConfigManager._apply_smaconfig
-
-    def _spy(self, cfg, config_file):
-      seen.append(cfg.daemon.node_expiry_days)
-      return real_apply(self, cfg, config_file)
-
-    with mock.patch.object(PathConfigManager, "_apply_smaconfig", _spy):
-      mgr.load_config(cfg_path, job_db=db)
-    assert seen == [42]
-    assert mgr.node_expiry_days == 42
 
   def test_failed_projection_leaves_previous_state_untouched(self, tmp_path):
     from resources.daemon.config import PathConfigManager
@@ -1082,26 +961,6 @@ class TestConfigMerge:
     assert mgr.api_key == "old-key"
     assert mgr.log_ttl_days == 15
     assert mgr._cfg is old_cfg
-
-  def test_no_db_merge_when_job_db_not_passed(self, tmp_path):
-    yml = "daemon:\n  log_ttl_days: 20\n"
-    mgr, cfg_path = self._make_manager(tmp_path, yml)
-
-    db = mock.MagicMock()
-    db.is_distributed = True
-
-    mgr.load_config(cfg_path)
-    db.get_cluster_config.assert_not_called()
-
-  def test_non_distributed_db_skips_merge(self, tmp_path):
-    yml = "daemon:\n  log_ttl_days: 5\n"
-    mgr, cfg_path = self._make_manager(tmp_path, yml)
-
-    db = mock.MagicMock()
-    db.is_distributed = False
-
-    mgr.load_config(cfg_path, job_db=db)
-    db.get_cluster_config.assert_not_called()
 
 
 class TestPostgreSQLStartupRequeue:
