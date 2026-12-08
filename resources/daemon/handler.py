@@ -1220,6 +1220,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
     self.send_json_response(200, {"deleted": deleted})
 
   def _post_admin_delete_all_jobs(self):
+    # Cancel running jobs first, as bulk delete does, so their conversions stop
+    # now instead of running on until the watchdog notices the missing row.
+    for job in self.server.job_db.get_running_jobs() or []:
+      try:
+        self.server.cancel_job(job["id"])
+      except Exception as e:
+        self.server.logger.error("Delete all jobs: failed to cancel running job %s before delete: %s" % (job.get("id"), type(e).__name__))
     deleted = self.server.job_db.delete_all_jobs()
     self.send_json_response(200, {"deleted": deleted})
 

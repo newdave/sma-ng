@@ -1926,7 +1926,9 @@ paths:
   /admin/delete-all-jobs:
     post:
       summary: Delete every job
-      description: Permanent. Finished jobs still count toward the lifetime totals. Running jobs are not counted.
+      description: >
+        Permanent. Running jobs are cancelled first (their conversions are stopped), then every
+        job is deleted. Finished jobs still count toward the lifetime totals. Running jobs are not counted.
       operationId: deleteAllJobs
       tags: [management]
       responses:

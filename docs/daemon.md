@@ -201,7 +201,7 @@ returns more detail when credentials are supplied.
 | `POST` | `/admin/config` | Yes | Store the shared cluster base config (PostgreSQL only) |
 | `POST` | `/admin/delete-failed` | Yes | Delete every failed job |
 | `POST` | `/admin/delete-offline-nodes` | Yes | Delete every node that is not online |
-| `POST` | `/admin/delete-all-jobs` | Yes | Delete every job |
+| `POST` | `/admin/delete-all-jobs` | Yes | Cancel running jobs, then delete every job |
 | `POST` | `/library/audit` | Yes | Trigger an audit. Body: `{"paths": [...]}` (optional; default `daemon.audit.paths`) |
 | `POST` | `/library/findings/<id>/ack` | Yes | Acknowledge a finding |
 | `POST` | `/library/findings/<id>/dismiss` | Yes | Dismiss a finding |

@@ -2089,6 +2089,24 @@ class TestPostAdminEndpoints:
     body = _get_response_body(h)
     assert body["deleted"] == 50
 
+  def test_delete_all_jobs_cancels_running_jobs_before_deleting(self):
+    h = _make_handler(method="POST")
+    calls = []
+    h.server.job_db.get_running_jobs.return_value = [{"id": 7}, {"id": 9}]
+    h.server.cancel_job.side_effect = lambda jid: calls.append(("cancel", jid)) or True
+    h.server.job_db.delete_all_jobs.side_effect = lambda: calls.append(("delete",)) or 2
+    h._post_admin_delete_all_jobs()
+    assert calls == [("cancel", 7), ("cancel", 9), ("delete",)]
+    assert _get_response_body(h)["deleted"] == 2
+
+  def test_delete_all_jobs_still_deletes_when_a_cancel_fails(self):
+    h = _make_handler(method="POST")
+    h.server.job_db.get_running_jobs.return_value = [{"id": 7}]
+    h.server.cancel_job.side_effect = OSError("/secret/path gone")
+    h._post_admin_delete_all_jobs()
+    h.server.job_db.delete_all_jobs.assert_called_once()
+    h.server.logger.error.assert_called_once_with("Delete all jobs: failed to cancel running job 7 before delete: OSError")
+
 
 # ---------------------------------------------------------------------------
 # TestPostJobsRequeueBulk
