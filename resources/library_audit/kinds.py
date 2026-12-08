@@ -28,12 +28,13 @@ TMP_EXTS = frozenset({".tmp", ".partial", ".tag"})
 # `.tag` covers SMA's tag-step leftovers (Converter.tag renames the freshly
 # converted output to `<file>.<ext>.tag` before re-muxing it; older releases
 # left these behind on tagging failure).
-TMP_SUFFIXES = (".2.mp4", ".3.mp4", ".4.mp4", ".5.mp4")  # recycle-bin collision leftovers
+# `Name.2.mp4` is NOT a leftover: it is the legitimate collision-numbered
+# output SMA writes instead of overwriting `Name.mp4`.
 # In-transit SMA output: the default temp-extension (the configured one is
 # matched too) and `.smatmp` atomic-copy partials, left by an interrupted
-# conversion or repair. Only reported once older than
-# IN_TRANSIT_MIN_AGE_SECONDS (the storage janitor's default max age) so a
-# file still being written is never flagged.
+# conversion or repair. Every temporary kind (these and TMP_EXTS) is only
+# reported once older than IN_TRANSIT_MIN_AGE_SECONDS (the storage janitor's
+# default max age) so a file still being written or tagged is never flagged.
 IN_TRANSIT_EXTS = frozenset({".sma", ".smatmp"})
 IN_TRANSIT_MIN_AGE_SECONDS = 21600
 MEDIA_CONTAINER_EXTS = frozenset({".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".wmv", ".flv", ".webm"})
@@ -51,6 +52,5 @@ __all__ = [
   "NON_MP4_CONTAINERS",
   "SIDECAR_EXTS",
   "TMP_EXTS",
-  "TMP_SUFFIXES",
   "FindingKind",
 ]

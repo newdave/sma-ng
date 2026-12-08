@@ -25,6 +25,7 @@ from resources.library_audit.kinds import (
 )
 from resources.library_audit.probes import (
   ffprobe_check,
+  media_duration,
   preconv_original_check,
   repair_check,
   sidecar_orphan_check,
@@ -33,6 +34,23 @@ from resources.library_audit.probes import (
 from resources.library_audit.recycler import move_to_recycle_bin
 from resources.library_audit.tag_reader import derive_media_id, read_media_ids
 from resources.media_repair import STATUS_REPAIRED, RepairProcessor
+
+# A converted sibling must run for about as long as the original before the
+# original counts as stale: within the larger of this many seconds or this
+# fraction of the original's duration.
+PRECONV_DURATION_TOLERANCE_SECONDS = 5.0
+PRECONV_DURATION_TOLERANCE_FRACTION = 0.02
+
+
+def _sibling_matches_original(original: str, sibling: str, ffmpeg_dir: str | None) -> bool:
+  """True when *sibling*'s duration is within tolerance of *original*'s. An
+  unknown duration on either side is not a match: err toward keeping the original."""
+  sibling_duration = media_duration(sibling, ffmpeg_dir=ffmpeg_dir)
+  original_duration = media_duration(original, ffmpeg_dir=ffmpeg_dir)
+  if sibling_duration is None or original_duration is None:
+    return False
+  tolerance = max(PRECONV_DURATION_TOLERANCE_SECONDS, PRECONV_DURATION_TOLERANCE_FRACTION * original_duration)
+  return abs(sibling_duration - original_duration) <= tolerance
 
 
 @dataclass
@@ -124,6 +142,9 @@ class AuditEngine:
     if sibling_fail is not None:
       # The mp4 is bad; the original is NOT stale — skip.
       return None
+    if not _sibling_matches_original(path, mp4_sibling, self.ffmpeg_dir):
+      # Truncated (or unmeasurable) sibling: the original may be the only complete copy.
+      return None
     return Finding(FindingKind.PRECONV_ORIGINAL, path, candidate)
 
   # ------------------------------------------------------------------
@@ -190,7 +211,7 @@ class AuditEngine:
     return "skipped"
 
   def _recycle(self, path: str) -> str:
-    bin_dir = self.pcm.get_recycle_bin(self.pcm.default_config)
+    bin_dir = self.pcm.get_recycle_bin(self.pcm.get_config_for_path(path))
     try:
       dst = move_to_recycle_bin(path, bin_dir)
     except OSError as exc:
@@ -303,29 +324,34 @@ def _inline_fix(
   return None
 
 
+def _inline_media_probe(path: str, ffmpeg_dir: str | None, observed_ids: dict[str, list[str]]) -> Finding | None:
+  """Media branch shared by every media-like hint, mirroring the daemon's ``_probe_media``."""
+  fail = ffprobe_check(path, ffmpeg_dir=ffmpeg_dir)
+  if fail is not None:
+    return Finding(FindingKind.FFPROBE_FAILED, path, fail)
+  if path.lower().endswith(".mp4"):
+    ids = read_media_ids(path)
+    mid = derive_media_id(ids)
+    if mid:
+      observed_ids.setdefault(mid, []).append(path)
+  damage = repair_check(path, ffmpeg_dir=ffmpeg_dir)
+  if damage is not None:
+    return Finding(damage[0], path, damage[1])
+  return None
+
+
 def _inline_probe(path: str, hint: str, ffmpeg_dir: str | None, observed_ids: dict[str, list[str]], temp_extension: str | None = None) -> Finding | None:
   if hint == KIND_HINT_MEDIA:
-    fail = ffprobe_check(path, ffmpeg_dir=ffmpeg_dir)
-    if fail is not None:
-      return Finding(FindingKind.FFPROBE_FAILED, path, fail)
-    if path.lower().endswith(".mp4"):
-      ids = read_media_ids(path)
-      mid = derive_media_id(ids)
-      if mid:
-        observed_ids.setdefault(mid, []).append(path)
-    damage = repair_check(path, ffmpeg_dir=ffmpeg_dir)
-    if damage is not None:
-      return Finding(damage[0], path, damage[1])
-    return None
+    return _inline_media_probe(path, ffmpeg_dir, observed_ids)
   if hint == KIND_HINT_PRECONV:
     cand = preconv_original_check(path)
     if cand is None:
-      fail = ffprobe_check(path, ffmpeg_dir=ffmpeg_dir)
-      if fail is not None:
-        return Finding(FindingKind.FFPROBE_FAILED, path, fail)
-      return None
+      # No mp4 sibling: a regular media file, so run the full media probe (repair check included).
+      return _inline_media_probe(path, ffmpeg_dir, observed_ids)
     sibling_fail = ffprobe_check(cand["mp4_sibling"], ffmpeg_dir=ffmpeg_dir)
     if sibling_fail is not None:
+      return None
+    if not _sibling_matches_original(path, cand["mp4_sibling"], ffmpeg_dir):
       return None
     return Finding(FindingKind.PRECONV_ORIGINAL, path, cand)
   if hint == KIND_HINT_SIDECAR:
