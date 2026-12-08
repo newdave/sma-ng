@@ -14,8 +14,8 @@ daemon that uses the local SQLite database, the scheduled audit does not run and
 | Kind | Trigger |
 | --- | --- |
 | `ffprobe_failed` | FFprobe cannot read the file (corrupt, truncated, empty, or zero-byte). |
-| `orphan_sidecar` | A `.srt`/`.sub`/`.idx`/`.ass`/`.ssa`/`.vtt`/`.nfo`/`.jpg`/`.jpeg`/`.png` with no matching parent media file in the same directory. A language suffix such as `Movie.en.srt` still matches `Movie.mkv`. |
-| `leftover_tmp` | A `.tmp`/`.partial`/`.tag` file or a recycle-bin collision artifact (`*.2.mp4` to `*.5.mp4`) (reason `leftover_artifact`), or in-transit SMA output left by an interrupted conversion or repair: the configured `temp-extension` (`.sma` by default) or a `.smatmp` atomic-copy partial (reason `in_transit_leftover`). In-transit files are only reported once older than `storage-janitor-max-age-seconds` (6 hours by default), so a file still being written is never flagged. |
+| `orphan_sidecar` | A `.srt`/`.sub`/`.idx`/`.ass`/`.ssa`/`.vtt`/`.nfo`/`.jpg`/`.jpeg`/`.png` with no matching parent media file in the same directory. A sidecar matches a media file when its name starts with the media stem followed by `.` or `-`, so `Movie.en.forced.srt`, `Movie.eng.sdh.srt`, `Movie.nfo` and `Movie-poster.jpg` all match `Movie.mkv`. Folder-level artwork and nfo names (`poster`, `fanart`, `folder`, `banner`, `logo`, `clearart`, `landscape`, `thumb`, `backdrop`, `season01-poster`, `movie.nfo`, `tvshow.nfo`, `season.nfo`) are never orphans. |
+| `leftover_tmp` | A `.tmp`/`.partial`/`.tag` file (reason `leftover_artifact`), or in-transit SMA output left by an interrupted conversion or repair: the configured `temp-extension` (`.sma` by default) or a `.smatmp` atomic-copy partial (reason `in_transit_leftover`). Every temporary file is only reported once older than `storage-janitor-max-age-seconds` (6 hours by default), so a file still being written or tagged is never flagged. Collision-numbered outputs such as `Movie.2.mp4` are ordinary media, not leftovers. |
 | `preconv_original` | A non-MP4 video file (`.mkv`, `.avi`, `.mov`, `.m4v`, `.ts`, `.m2ts`, `.wmv`, `.flv`, `.webm`) sitting next to a same-stem `.mp4` that probes cleanly. The original was never deleted (for example `delete-original: false`). |
 | `duplicate_id` | The same TMDB/TVDB id appears at two or more paths within the same audit run. |
 | `stream_damage` | An `.mp4`/`.m4v`/`.mov`/`.mkv` carrying streams SMA never keeps: data streams (`tmcd`, stray `bin_data`), unknown streams, or artwork (attached pictures, cover art demoted to a real `mp4v` video track, image attachments). The `repair` detail lists the affected stream indexes, as `repair.py -n` reports them. The MP4 chapter track is not damage. |
@@ -185,8 +185,7 @@ you want. A finding whose auto-fix fails or cannot run stays open. When enabled:
   per-path advisory lock and existing duplicate-suppression apply.
 - `orphan-sidecar`, `leftover-tmp`, `preconv-original` → atomic copy to the default config's
   `base.converter.recycle-bin` (collision-safe with a `.2`, `.3`, ... suffix), followed by `os.remove` on the
-  source. Files are never deleted directly. Because the same suffix scheme names recycle-bin collisions, a
-  `*.2.mp4` file outside the recycle bin is reported as a `leftover_tmp` finding.
+  source. Files are never deleted directly.
 - `hybrid-aspect` and `stream-damage` → the same lossless repair as
   `repair.py` (see [Troubleshooting](troubleshooting.md#repairing-damaged-media-without-transcoding)),
   using the settings the daemon would convert the file with (its routed

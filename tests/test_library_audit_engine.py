@@ -4,6 +4,8 @@ import os
 import time
 import unittest.mock as mock
 
+import pytest
+
 from converter.ffmpeg import MediaInfo
 from resources.library_audit.engine import AuditEngine, Finding, run_audit_inline
 from resources.library_audit.enumerator import enumerate_paths
@@ -93,17 +95,96 @@ def test_sidecar_orphan_skips_non_sidecars(tmp_path):
 def test_tmp_artifact_check(tmp_path):
   p1 = tmp_path / "x.tmp"
   p1.write_text("")
-  p2 = tmp_path / "movie.2.mp4"
-  p2.write_bytes(b"")
+  _age(p1, IN_TRANSIT_MIN_AGE_SECONDS + 60)
   p3 = tmp_path / "fine.mp4"
   p3.write_bytes(b"")
   r1 = tmp_artifact_check(str(p1))
   assert r1 is not None
   assert r1["reason"] == "leftover_artifact"
-  r2 = tmp_artifact_check(str(p2))
-  assert r2 is not None
-  assert r2["reason"] == "leftover_artifact"
   assert tmp_artifact_check(str(p3)) is None
+
+
+def test_numbered_collision_output_is_media_not_tmp(tmp_path):
+  """SMANG-61: Movie.2.mp4 is SMA's collision-numbered output, never a leftover."""
+  for n in (2, 3, 4, 5):
+    p = tmp_path / ("Movie.%d.mp4" % n)
+    p.write_bytes(b"x")
+    _age(p, IN_TRANSIT_MIN_AGE_SECONDS + 60)
+    assert not is_tmp_artifact(str(p))
+    assert tmp_artifact_check(str(p)) is None
+    assert dict(enumerate_paths([str(tmp_path)]))[str(p)] == KIND_HINT_MEDIA
+
+
+def test_fresh_tag_leftover_not_reported_old_one_is(tmp_path):
+  """SMANG-63: a live Converter.tag() file must not be reported."""
+  for name in ("a.mp4.tag", "b.partial", "c.tmp"):
+    p = tmp_path / name
+    p.write_bytes(b"x")
+    assert tmp_artifact_check(str(p)) is None
+    _age(p, IN_TRANSIT_MIN_AGE_SECONDS + 60)
+    assert tmp_artifact_check(str(p))["reason"] == "leftover_artifact"
+
+
+@pytest.mark.parametrize(
+  "sidecar",
+  [
+    "Movie.srt",
+    "Movie.en.srt",
+    "Movie.en.forced.srt",
+    "Movie.en.hi.srt",
+    "Movie.eng.sdh.srt",
+    "Movie.pt-BR.forced.ass",
+    "Movie.nfo",
+    "Movie-poster.jpg",
+    "Movie-fanart.jpg",
+    "Movie-thumb.jpg",
+    "movie-banner.png",
+    "poster.jpg",
+    "Poster.JPG",
+    "fanart.jpg",
+    "fanart1.jpg",
+    "folder.jpg",
+    "banner.jpg",
+    "logo.png",
+    "clearart.png",
+    "clearlogo.png",
+    "landscape.jpg",
+    "thumb.jpg",
+    "backdrop.jpg",
+    "movie.nfo",
+    "tvshow.nfo",
+    "season.nfo",
+    "season01-poster.jpg",
+    "season-all-poster.jpg",
+    "season-specials-poster.jpg",
+  ],
+)
+def test_valid_sidecars_are_not_orphans(tmp_path, sidecar):
+  """SMANG-62: multi-tag subtitles, artwork and nfo names are valid sidecars."""
+  (tmp_path / "Movie.mkv").write_bytes(b"")
+  (tmp_path / sidecar).write_bytes(b"x")
+  assert sidecar_orphan_check(str(tmp_path / sidecar)) is None
+
+
+def test_episode_thumb_matches_episode(tmp_path):
+  (tmp_path / "Show - S01E01 - Pilot.mp4").write_bytes(b"")
+  (tmp_path / "Show - S01E01 - Pilot-thumb.jpg").write_bytes(b"x")
+  assert sidecar_orphan_check(str(tmp_path / "Show - S01E01 - Pilot-thumb.jpg")) is None
+
+
+def test_folder_level_art_without_media_not_orphan(tmp_path):
+  (tmp_path / "poster.jpg").write_bytes(b"x")
+  (tmp_path / "tvshow.nfo").write_bytes(b"x")
+  assert sidecar_orphan_check(str(tmp_path / "poster.jpg")) is None
+  assert sidecar_orphan_check(str(tmp_path / "tvshow.nfo")) is None
+
+
+def test_truly_orphaned_sidecars_still_reported(tmp_path):
+  (tmp_path / "Movie.mkv").write_bytes(b"")
+  for name in ("Other.srt", "Other.en.forced.srt", "Other-poster.jpg", "Movies.srt", "Other.nfo"):
+    (tmp_path / name).write_bytes(b"x")
+    result = sidecar_orphan_check(str(tmp_path / name))
+    assert result is not None and result["reason"] == "no_parent_media"
 
 
 def test_preconv_original_with_mp4_sibling(tmp_path):
@@ -147,6 +228,7 @@ def test_tmp_artifact_check_flags_mp4_tag_leftover(tmp_path):
   recycled by the auto-fix path."""
   p = tmp_path / "Movie.mp4.tag"
   p.write_bytes(b"")
+  _age(p, IN_TRANSIT_MIN_AGE_SECONDS + 60)
   result = tmp_artifact_check(str(p))
   assert result is not None
   assert result["reason"] == "leftover_artifact"
@@ -1028,9 +1110,11 @@ class TestInTransitLeftovers:
     assert not is_tmp_artifact(str(p), ".mp4")
     assert tmp_artifact_check(str(p), temp_extension="mp4") is None
 
-  def test_other_tmp_artifacts_have_no_age_gate(self, tmp_path):
+  def test_other_tmp_artifacts_are_age_gated_too(self, tmp_path):
     p = tmp_path / "x.tmp"
     p.write_bytes(b"x")
+    assert tmp_artifact_check(str(p)) is None
+    _age(p, IN_TRANSIT_MIN_AGE_SECONDS + 60)
     assert tmp_artifact_check(str(p))["reason"] == "leftover_artifact"
 
   def test_missing_file_returns_none(self, tmp_path):

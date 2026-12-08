@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import Any
 
@@ -14,7 +15,6 @@ from resources.library_audit.kinds import (
   NON_MP4_CONTAINERS,
   SIDECAR_EXTS,
   TMP_EXTS,
-  TMP_SUFFIXES,
   FindingKind,
 )
 from resources.media_repair import HYBRID_DIMS_TABLE, REPAIRABLE_EXTS, diagnose
@@ -125,17 +125,38 @@ def is_in_transit(path: str, temp_extension: str | None = None) -> bool:
 
 def is_tmp_artifact(path: str, temp_extension: str | None = None) -> bool:
   ext = os.path.splitext(path)[1].lower()
-  if ext in TMP_EXTS or is_in_transit(path, temp_extension):
-    return True
-  return any(path.endswith(suf) for suf in TMP_SUFFIXES)
+  return ext in TMP_EXTS or is_in_transit(path, temp_extension)
+
+
+# Artwork/nfo names that belong to a folder (show, season, movie) rather than
+# to one media file: Plex, Jellyfin and Kodi all read these.
+_FOLDER_ART = re.compile(
+  r"^(poster|fanart|folder|banner|logo|clearart|clearlogo|landscape|thumb|backdrop|background|cover|disc|discart|art|keyart)"
+  r"(-?\d+)?$"
+)
+_SEASON_ART = re.compile(r"^season(\d+|-all|-specials)?(-(poster|banner|fanart|landscape|thumb|backdrop|clearlogo|clearart))?$")
+_FOLDER_NFO = frozenset({"movie", "tvshow", "season", "artist", "album"})
+
+
+def _is_folder_level_sidecar(stem: str, ext: str) -> bool:
+  stem = stem.lower()
+  if ext == ".nfo":
+    return stem in _FOLDER_NFO
+  if ext in (".jpg", ".jpeg", ".png"):
+    return bool(_FOLDER_ART.match(stem) or _SEASON_ART.match(stem))
+  return False
 
 
 def sidecar_orphan_check(path: str) -> dict[str, Any] | None:
   """Sidecar with no matching parent media file in the same directory.
 
-  Match is by basename: ``Movie.en.srt`` matches ``Movie.mkv``/``Movie.mp4``.
-  Returns finding-details when orphaned; ``None`` when a matching parent is
-  found (or when *path* is not actually a sidecar).
+  A sidecar belongs to a media file when its stem equals the media stem or
+  starts with it followed by ``.`` or ``-``: ``Movie.en.forced.srt``,
+  ``Movie.eng.sdh.srt``, ``Movie-poster.jpg``, ``S01E01-thumb.jpg`` and
+  ``Movie.nfo`` all match ``Movie.mkv``/``Movie.mp4``. Folder-level artwork and
+  nfo names (``poster.jpg``, ``fanart.jpg``, ``tvshow.nfo``, ...) never count
+  as orphans. Returns finding-details when orphaned; ``None`` when a matching
+  parent is found (or when *path* is not actually a sidecar).
   """
   if not is_sidecar(path):
     return None
@@ -143,28 +164,30 @@ def sidecar_orphan_check(path: str) -> dict[str, Any] | None:
     return None
   directory = os.path.dirname(path)
   base = os.path.basename(path)
-  stem = os.path.splitext(base)[0]
-  # Strip optional language code: "Movie.en" → "Movie", "Movie" stays "Movie".
-  if "." in stem:
-    head, _sep, _tail = stem.rpartition(".")
-    candidate_stems = {stem, head} if head else {stem}
-    del _sep, _tail
-  else:
-    candidate_stems = {stem}
+  stem, ext = os.path.splitext(base)
+  if _is_folder_level_sidecar(stem, ext.lower()):
+    return None
   try:
     siblings = os.listdir(directory)
   except OSError:
     return None
-  sibling_stems = {os.path.splitext(s)[0] for s in siblings if os.path.splitext(s)[1].lower() in MEDIA_CONTAINER_EXTS}
-  if candidate_stems & sibling_stems:
-    return None
+  folded = stem.lower()
+  for sibling in siblings:
+    media_stem, media_ext = os.path.splitext(sibling)
+    if media_ext.lower() not in MEDIA_CONTAINER_EXTS or not media_stem:
+      continue
+    media_stem = media_stem.lower()
+    if folded == media_stem or folded.startswith((media_stem + ".", media_stem + "-")):
+      return None
   return {"reason": "no_parent_media", "directory": directory, "stem": stem}
 
 
 def tmp_artifact_check(path: str, temp_extension: str | None = None, min_age_seconds: int | None = None) -> dict[str, Any] | None:
-  """Leftover transcoder artifact. In-transit output (see :func:`is_in_transit`)
-  is only reported once its mtime is older than *min_age_seconds* (default
-  ``IN_TRANSIT_MIN_AGE_SECONDS``), so a file still being written is skipped."""
+  """Leftover transcoder artifact. Every temporary kind (``.tag``, ``.partial``,
+  ``.tmp`` and in-transit output, see :func:`is_in_transit`) is only reported
+  once its mtime is older than *min_age_seconds* (default
+  ``IN_TRANSIT_MIN_AGE_SECONDS``), so a file still being written or tagged is
+  skipped."""
   if not is_tmp_artifact(path, temp_extension):
     return None
   if not os.path.isfile(path):
@@ -173,10 +196,10 @@ def tmp_artifact_check(path: str, temp_extension: str | None = None, min_age_sec
     age = os.path.getmtime(path)
   except OSError:
     age = None
+  min_age = min_age_seconds or IN_TRANSIT_MIN_AGE_SECONDS
+  if age is None or time.time() - age < min_age:
+    return None
   if is_in_transit(path, temp_extension):
-    min_age = min_age_seconds or IN_TRANSIT_MIN_AGE_SECONDS
-    if age is None or time.time() - age < min_age:
-      return None
     return {"reason": "in_transit_leftover", "mtime": age}
   return {"reason": "leftover_artifact", "mtime": age}
 
