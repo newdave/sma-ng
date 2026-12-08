@@ -27,22 +27,41 @@ TIMEOUT="${TIMEOUT:-0}"
 
 log() { echo "[radarr_post_process] $*" >&2; }
 
-AUTH_ARGS=()
+# Credentials go to curl as a config on stdin (curl -K -), never in argv where
+# `ps` would show them. Mirrors sma_curl in triggers/lib/common.sh.
+_curl_quote() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf '%s' "$v"
+}
+
+SMA_CURL_AUTH_CONFIG=""
 if [[ -n "${DAEMON_API_KEY:-}" ]]; then
-    AUTH_ARGS=(-H "X-API-Key: ${DAEMON_API_KEY}")
+    SMA_CURL_AUTH_CONFIG="header = \"X-API-Key: $(_curl_quote "${DAEMON_API_KEY}")\""
+elif [[ -n "${DAEMON_USERNAME:-}" && -n "${DAEMON_PASSWORD:-}" ]]; then
+    SMA_CURL_AUTH_CONFIG="user = \"$(_curl_quote "${DAEMON_USERNAME}:${DAEMON_PASSWORD}")\""
 fi
+
+# sma_curl ARGS... - request bodies must use -d "$body", never stdin.
+sma_curl() {
+    if [[ -n "$SMA_CURL_AUTH_CONFIG" ]]; then
+        curl -K - "$@" <<< "$SMA_CURL_AUTH_CONFIG"
+    else
+        curl "$@"
+    fi
+}
 
 curl_get() {
     local url="$1"
-    curl -sf ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} "$url"
+    sma_curl -sf "$url"
 }
 
 curl_post_json() {
     local url="$1"
     local body="$2"
-    curl -sf -X POST \
+    sma_curl -sf -X POST \
         -H "Content-Type: application/json" \
-        ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
         -d "$body" \
         "$url"
 }
