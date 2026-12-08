@@ -637,7 +637,7 @@ class FFMpeg:
     if not os.path.exists(self.ffprobe_path):
       raise FFMpegError("ffprobe binary not found: " + self.ffprobe_path)
 
-  @property
+  @functools.cached_property
   def codecs(self):
     """Return a dict mapping codec names to their encoder/decoder lists.
 
@@ -657,7 +657,7 @@ class FFMpeg:
       codecs[codec] = dict(decoders=(decoders_match and decoders_match.group(1).split()) or self_decoder, encoders=(encoders_match and encoders_match.group(1).split()) or self_encoder)
     return codecs
 
-  @property
+  @functools.cached_property
   def hwaccels(self):
     """Return a list of hardware acceleration method names supported by FFmpeg."""
     return [hwaccel.strip() for hwaccel in self._get_stdout([self.ffmpeg_path, "-hide_banner", "-hwaccels"]).split("\n")[1:] if hwaccel.strip()]
@@ -668,19 +668,19 @@ class FFMpeg:
     lines = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-bsfs"]).split("\n")
     return {line.strip() for line in lines if line.strip() and not line.strip().endswith(":")}
 
-  @property
+  @functools.cached_property
   def encoders(self):
     """Return a list of all encoder names available in the FFmpeg build."""
     encoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-encoders"])
     return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(encoders)]
 
-  @property
+  @functools.cached_property
   def decoders(self):
     """Return a list of all decoder names available in the FFmpeg build."""
     decoders = self._get_stdout([self.ffmpeg_path, "-hide_banner", "-decoders"])
     return [line_match.group(2) for line_match in self.CODECS_LINE_RE.finditer(decoders)]
 
-  @property
+  @functools.cached_property
   def pix_fmts(self):
     """Return a dict mapping pixel format names to their maximum bit depth.
 

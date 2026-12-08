@@ -45,3 +45,14 @@ def test_probe_of_damaged_file_still_returns_none(tmp_path):
   media = tmp_path / "a.mkv"
   media.write_bytes(b"x")
   assert ff.probe(str(media)) is None
+
+
+def test_capability_probes_spawn_once_per_instance(tmp_path):
+  counter = tmp_path / "count"
+  ff = _ffmpeg(tmp_path, 'echo x >> "%s"; echo " DEV.LS h264 H.264"' % counter)
+  ffmpeg_script = tmp_path / "ffmpeg"
+  ffmpeg_script.write_text('#!/bin/sh\necho x >> "%s"\necho out\n' % counter)
+  for _ in range(3):
+    ff.codecs, ff.hwaccels, ff.encoders, ff.decoders, ff.pix_fmts  # noqa: B018
+  # one spawn per property (codecs, hwaccels, encoders, decoders, pix_fmts), not per access
+  assert len(counter.read_text().split()) == 5
