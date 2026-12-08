@@ -1,3 +1,27 @@
+# Settings shared by every profile; each service merges them with `<<: *sma` and adds its profile and GPU access.
+x-sma-common: &sma
+  image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
+  container_name: sma-ng
+  hostname: "sma-ng"
+  restart: unless-stopped
+  # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
+  # Jobs still running at the deadline are requeued on the next start.
+  stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
+  ports:
+    - "${PORT:-8585}:8585"
+  volumes:
+    - "/opt/sma/config:/config:rslave"
+    - "/opt/sma/logs:/logs:rslave"
+    - "/opt/sma/data:/data:rslave"
+    - "/mnt:/mnt:rslave"
+    - "/transcode:/transcode:rslave"
+    - "/recycle:/recycle:rslave"
+  env_file:
+    - path: ../config/daemon.env
+      required: true
+  networks:
+    - sma-net
+
 services:
 
   # ────────────────────────────────────────────────────────────────────
@@ -18,71 +42,16 @@ services:
   #   docker compose --profile nvidia-pg up
   # ────────────────────────────────────────────────────────────────────
   sma-software:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [software]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
-    env_file:
-      - path: ../config/daemon.env
-        required: true
-    networks:
-      - sma-net
 
   sma-software-pg:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [software-pg]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
-    env_file:
-      - path: ../config/daemon.env
-        required: true
-    networks:
-      - sma-net
 
   sma-nvidia:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [nvidia]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
     deploy:
       resources:
         reservations:
@@ -90,33 +59,13 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu, video]
-    env_file:
-      - path: ../config/daemon.env
-        required: true
     environment:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}"
-    networks:
-      - sma-net
 
   sma-nvidia-pg:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [nvidia-pg]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
     deploy:
       resources:
         reservations:
@@ -124,33 +73,13 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu, video]
-    env_file:
-      - path: ../config/daemon.env
-        required: true
     environment:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}"
-    networks:
-      - sma-net
 
   sma-intel:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [intel]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
     devices:
       - /dev/dri:/dev/dri
     # Declarative GPU access: the container's `ubuntu` runtime user joins
@@ -165,30 +94,10 @@ services:
       - "video"
       - "render"
       - "992"
-    env_file:
-      - path: ../config/daemon.env
-        required: true
-    networks:
-      - sma-net
 
   sma-intel-pg:
-    image: ${IMAGE:-ghcr.io/newdave/sma-ng}:${IMAGE_TAG:-latest}
-    container_name: sma-ng
-    hostname: "sma-ng"
+    <<: *sma
     profiles: [intel-pg]
-    restart: unless-stopped
-    # SIGTERM starts the daemon's graceful drain; give it time before SIGKILL.
-    # Jobs still running at the deadline are requeued on the next start.
-    stop_grace_period: ${STOP_GRACE_PERIOD:-2m}
-    ports:
-      - "${PORT:-8585}:8585"
-    volumes:
-      - "/opt/sma/config:/config:rslave"
-      - "/opt/sma/logs:/logs:rslave"
-      - "/opt/sma/data:/data:rslave"
-      - "/mnt:/mnt:rslave"
-      - "/transcode:/transcode:rslave"
-      - "/recycle:/recycle:rslave"
     devices:
       - /dev/dri:/dev/dri
     # Declarative GPU access (mirrors sma-intel). Set
@@ -199,11 +108,6 @@ services:
       - "video"
       - "render"
       - "992"
-    env_file:
-      - path: ../config/daemon.env
-        required: true
-    networks:
-      - sma-net
 
 networks:
   sma-net:

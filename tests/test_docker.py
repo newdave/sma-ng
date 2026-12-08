@@ -412,6 +412,17 @@ class TestComposeBaseService:
     assert any("daemon.env" in str(e) for e in env_file)
 
 
+class TestComposeSharedAnchor:
+  def test_every_service_merges_the_shared_block(self, compose):
+    shared = compose["x-sma-common"]
+    raw = _read("docker/docker-compose.yml")
+    assert raw.count("    <<: *sma\n") == len(compose["services"]) == 6
+    for name, service in compose["services"].items():
+      for key in ("image", "restart", "stop_grace_period", "ports", "volumes", "env_file", "networks"):
+        assert service[key] == shared[key], (name, key)
+      assert service["profiles"]
+
+
 class TestComposeAppArmor:
   def test_no_profile_disables_apparmor(self, compose):
     # apparmor=unconfined is a nested-LXC workaround; it is opt-in via the override example.
