@@ -1,0 +1,27 @@
+docs/architecture.md
+  s_96680baba0d6fc::t_49e5685739f8e8 219-222
+docs/library-audit.md
+  s_96680baba0d6fc::t_8d7fd7394ebbd9 21
+docs/troubleshooting.md
+  s_96680baba0d6fc::t_c57b7205d5013a 279
+resources/media_repair.py
+  s_96680baba0d6fc::t_095b90483078ca 3,18-21,100-104,129-132,138,150-151,183-197,244-245,248-249,262-264
+tests/test_media_repair.py
+  s_96680baba0d6fc::t_3afb562dd33bbc 14-15,25-27,148-169,256-266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d0f40e07797263ec1657e8ac03b72865b24a5b71",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
