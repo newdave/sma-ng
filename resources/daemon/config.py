@@ -295,6 +295,9 @@ class PathConfigManager:
     # single source of truth if config load is skipped or fails.
     self._config_file = None
     self._apply_smaconfig(SmaConfig(), DEFAULT_PROCESS_CONFIG)
+    # Without a config file only the --smoke-test flag may drive the smoke path;
+    # the schema's smoke-test: true must not run it or silence the janitor.
+    self.smoke_test = False
 
     self._loader = ConfigLoader(logger=self.log)
     self._cfg: SmaConfig | None = None  # validated config tree, populated by load_config

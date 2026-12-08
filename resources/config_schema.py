@@ -740,19 +740,28 @@ def _validate_service_url(value: str) -> str:
   """Require ``http(s)://host[:port][/webroot]`` for a service ``url``.
 
   A scheme-less value such as ``sonarr:8989`` parses with no hostname and every
-  API call would go to ``http://:80``; reject it at config load instead. An
-  empty string stays valid (the service is treated as unconfigured).
+  API call would go to ``http://:80``; reject it at config load instead. The
+  error names the corrected form. Credentials, a query string and a fragment are
+  rejected too because the API URL is rebuilt from host, port and path only and
+  they would be dropped silently (use ``apikey`` / ``token``). An empty string
+  stays valid (the service is treated as unconfigured).
   """
   if not value or not value.strip():
     return value
   url = value.strip()
+  hint = "use http://" + url.split("://", 1)[-1].lstrip("/")
   try:
     parsed = urlparse(url)
-    parsed.port  # noqa: B018 - raises ValueError for a non-numeric or out-of-range port
+    port = parsed.port
   except ValueError as e:
-    raise ValueError(f"service url {value!r} is not a valid URL: {e}") from e
+    raise ValueError(f"service url {value!r} is not a valid URL ({e}); {hint}") from e
   if parsed.scheme not in ("http", "https") or not parsed.hostname:
-    raise ValueError(f"service url {value!r} must look like http(s)://host[:port][/path]")
+    raise ValueError(f"service url {value!r} must look like http(s)://host[:port][/path]; {hint}")
+  if port == 0:
+    raise ValueError(f"service url {value!r} has port 0; use the service's real port, e.g. {hint}")
+  if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    clean = f"{parsed.scheme}://{parsed.netloc.rpartition('@')[2]}{parsed.path}"
+    raise ValueError(f"service url {value!r} must not carry credentials, a query string or a fragment (they would be ignored); put the key in apikey/token and use {clean}")
   return url
 
 
@@ -1005,9 +1014,11 @@ class AuditAutoFix(_Base):
 class AuditSettings(_Base):
   enabled: bool = False
   paths: list[AuditPath] = Field(default_factory=list)
-  interval_seconds: int = Field(default=86400, ge=1)
+  # The audit loop clamps to a 60 s minimum, so 0 degrades rather than fails.
+  interval_seconds: int = Field(default=86400, ge=0)
   skip_dirs: list[str] = Field(default_factory=lambda: list(_DEFAULT_AUDIT_SKIP_DIRS))
-  concurrency: int = Field(default=2, ge=1)
+  # Clamped to at least 1 worker at run time.
+  concurrency: int = Field(default=2, ge=0)
   batch_size: int = Field(default=50, ge=1)
   claim_stale_seconds: int = Field(default=600, ge=1)
   dry_run: bool = True
@@ -1106,7 +1117,7 @@ class DaemonConfig(_Base):
       except ValueError as e:
         raise ValueError("trusted-networks entry %r is not an IP network or address: %s" % (raw, e)) from e
       if net.prefixlen == 0:
-        raise ValueError("trusted-networks entry %r (/0) would trust every client and disable API-key auth; list the real networks instead" % (raw,))
+        raise ValueError("trusted-networks entry %r (/0) would trust every client and disable API-key auth; list your real networks instead, e.g. trusted-networks: [192.168.1.0/24]" % (raw,))
       out.append(str(net))
     return out
 

@@ -215,7 +215,7 @@ class TestSafeRetentionDefaults:
     assert pcm.job_timeout_seconds == d.job_timeout_seconds
     assert pcm.shutdown_grace_seconds == d.shutdown_grace_seconds
     assert pcm.progress_log_interval == d.progress_log_interval
-    assert pcm.smoke_test == d.smoke_test
+    # smoke_test is deliberately off pre-load: see test_configless_manager_does_not_smoke_test.
     assert pcm.strict_routing == d.strict_routing
     assert pcm.recycle_bin_max_age_days == d.recycle_bin_max_age_days
     assert pcm.recycle_bin_min_free_gb == d.recycle_bin_min_free_gb
@@ -259,9 +259,7 @@ class TestDaemonIntegerBounds:
       {"recycle-bin-min-free-gb": -1},
       {"config-watch": {"interval-seconds": -1}},
       {"config-watch": {"debounce-seconds": -1}},
-      {"audit": {"concurrency": 0}},
       {"audit": {"batch-size": 0}},
-      {"audit": {"interval-seconds": 0}},
       {"audit": {"claim-stale-seconds": 0}},
     ],
   )
@@ -318,3 +316,35 @@ class TestArrProjection:
     assert by_section["main"]["webroot"] == "/sonarr"
     assert by_section["sonarr-tls"]["port"] == 443
     assert by_section["sonarr-tls"]["ssl"] is True
+
+
+class TestOperatorActionableErrors:
+  def test_audit_interval_and_concurrency_zero_degrade(self):
+    cfg = SmaConfig.model_validate({"daemon": {"audit": {"interval-seconds": 0, "concurrency": 0}}})
+    assert cfg.daemon.audit.concurrency == 0
+
+  def test_scheme_less_url_error_names_key_and_fix(self):
+    with pytest.raises(ValidationError) as exc:
+      SmaConfig.model_validate({"services": {"sonarr": {"main": {"url": "sonarr:8989"}}}})
+    text = str(exc.value)
+    assert "services.sonarr.main.url" in text
+    assert "use http://sonarr:8989" in text
+
+  def test_trusted_networks_error_names_key_and_fix(self):
+    with pytest.raises(ValidationError) as exc:
+      SmaConfig.model_validate({"daemon": {"trusted-networks": ["0.0.0.0/0"]}})
+    text = str(exc.value)
+    assert "daemon.trusted-networks" in text
+    assert "192.168.1.0/24" in text
+
+  @pytest.mark.parametrize("url", ["http://h:0", "http://user:pw@h:8989", "http://h:8989/?a=1", "http://h:8989/#x"])
+  def test_port_zero_credentials_query_rejected(self, url):
+    with pytest.raises(ValidationError, match="service url"):
+      SmaConfig.model_validate({"services": {"radarr": {"main": {"url": url}}}})
+
+  def test_configless_manager_does_not_smoke_test(self, tmp_path):
+    from resources.daemon.config import PathConfigManager
+
+    pcm = PathConfigManager(config_file=str(tmp_path / "missing.yml"))
+    assert pcm._config_file is None
+    assert pcm.smoke_test is False

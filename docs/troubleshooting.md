@@ -48,6 +48,19 @@ curl -H "X-API-Key: SECRET" "http://localhost:8585/logs/sma-ng?level=ERROR"
 
 ## Common Issues
 
+### Daemon refuses to start: "Config validation failed" for a URL or trusted network
+
+Config validation is strict for two settings that used to be accepted and then misbehaved. The error names the key
+path (pydantic prints it on the line before the message) and the corrected form.
+
+| Error text | Cause | Fix |
+| ---------- | ----- | --- |
+| `services.sonarr.main.url` ... `service url 'sonarr:8989' must look like http(s)://host[:port][/path]; use http://sonarr:8989` | The `url` has no `http://` or `https://` scheme, so every API call went to `http://:80`. The same check covers radarr, plex, emby, jellyfin and autoscan. | Add the scheme: `url: http://sonarr:8989`. |
+| `service url ... has port 0` or `... must not carry credentials, a query string or a fragment` | The URL is rebuilt from host, port and path only, so userinfo, `?query` and `#fragment` would be dropped. | Use the real port, move the key to `apikey` / `token`, and keep only `scheme://host[:port][/path]`. |
+| `daemon.trusted-networks` ... `trusted-networks entry '0.0.0.0/0' (/0) would trust every client and disable API-key auth` | A `/0` entry (`0.0.0.0/0`, `::/0`) trusts every client. | List the real networks, for example `trusted-networks: [192.168.1.0/24]`, or remove the key to require the API key for everyone. |
+
+See [Breaking changes](configuration.md#breaking-changes--upgrade-notes).
+
 ### "File ... is not valid" (a file is skipped as an invalid source)
 
 The log shows `File /path/to/file is not valid` at INFO level, and the reason at DEBUG level: `Invalid source, no

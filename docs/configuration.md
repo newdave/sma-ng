@@ -108,7 +108,7 @@ image, whose CMD shim maps `SMA_WORKERS` to `--workers` (see [Daemon Mode](daemo
 | `config-watch.enabled` | bool | `true` | Reload the config automatically when the file changes |
 | `config-watch.interval-seconds` | int | `5` | Polling interval (`0` disables the watcher) |
 | `config-watch.debounce-seconds` | int | `2` | Quiet period after a change before reloading |
-| `audit.*` | block | disabled | Library audit: `enabled`, `paths`, `interval-seconds`, `skip-dirs`, `concurrency`, `batch-size`, `claim-stale-seconds` (each at least `1`), `dry-run`, `auto-fix.*`. See [Library Audit](library-audit.md#configuration-sma-ngyml) |
+| `audit.*` | block | disabled | Library audit: `enabled`, `paths`, `interval-seconds`, `skip-dirs`, `concurrency`, `batch-size`, `claim-stale-seconds` (`batch-size` and `claim-stale-seconds` at least `1`), `dry-run`, `auto-fix.*`. See [Library Audit](library-audit.md#configuration-sma-ngyml) |
 
 Values outside the documented ranges are rejected at load with a validation error naming the offending key.
 
@@ -1110,3 +1110,21 @@ The JSON preview includes an `analyzer` object. It may be empty when the analyze
 5. Sort by the `base.audio.sorting` rules
 6. Select default stream
 7. Optionally generate Universal Audio stream (stereo compatibility)
+
+## Breaking changes / upgrade notes
+
+- **Service URLs are validated.** Every `services.<type>.<name>.url` must be `http://` or `https://` followed by a
+  host, with an optional port and path. `sonarr:8989` is rejected (use `http://sonarr:8989`), as are port `0`,
+  credentials, a query string and a fragment. The daemon refuses to start and prints the key path and the corrected
+  form; see [Troubleshooting](troubleshooting.md#daemon-refuses-to-start-config-validation-failed-for-a-url-or-trusted-network).
+- **`trusted-networks` rejects `/0`.** `0.0.0.0/0` and `::/0` would disable API-key authentication for everyone. List
+  the real networks instead.
+- **Retention defaults keep data.** `recycle-bin-max-age-days`, `recycle-bin-min-free-gb`, `log-ttl-days`,
+  `node-expiry-days` and `log-delete-after-days` now default to `0` (never delete), and `storage-clear-on-start` to
+  `false`. Set a positive value to restore the old cleanup.
+- **Integer bounds.** `progress-log-interval`, `audit.batch-size` and `audit.claim-stale-seconds` must be at least `1`;
+  negative values are rejected for the other integer settings. `audit.interval-seconds` and `audit.concurrency` accept
+  `0` and are clamped at run time.
+- **Without a config file** the daemon now starts from the schema defaults: `workers` 4 (was 1),
+  `progress-log-interval` 30 (was 60), `job-timeout-seconds` 7200 (was 0), the schema's `media-extensions`.
+  `smoke-test` stays off unless `--smoke-test` is passed.
