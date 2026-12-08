@@ -498,8 +498,9 @@ Renovate dependency PRs refresh the lock on their own. The hosted Renovate app b
 from forks and other authors, commits nothing when the locks are current (so it cannot loop), and its commit author is
 listed in `gitIgnoredAuthors` in `renovate.json` so Renovate does not treat the branch as hand-edited and keeps
 rebasing it. A push with the default `GITHUB_TOKEN` does not start CI, so the workflow pushes with the
-`LOCK_REFRESH_TOKEN` repository secret (or `RELEASE_PLEASE_TOKEN`), a PAT or app token with `contents: write`. Without
-either secret it falls back to `GITHUB_TOKEN`, and CI must be re-triggered by closing and reopening the PR.
+`LOCK_REFRESH_TOKEN` repository secret (or `RELEASE_PLEASE_TOKEN`), a PAT or app token with `contents: write`. The job
+fails when the locks are stale and neither secret is set. Checkout keeps no credentials: the token is exposed only to
+the final push step, never to the lock script.
 
 `.dockerignore` is an allow-list (`*`, then `!` entries for the application, `setup/`, `scripts/`, `docs/` and
 packaging files), so a local `mise run build:docker` from a dev checkout never bakes worktrees, agent directories or
