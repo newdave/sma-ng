@@ -833,9 +833,12 @@ class TestHttpTimeoutsAndConnectionCap:
     assert data.startswith(b"HTTP/1.0 400")
     assert b"No path provided" in data
 
-  def test_connections_beyond_cap_get_503(self, live):
+  def test_connections_beyond_cap_get_503(self, live, monkeypatch):
+    from resources.daemon.handler import WebhookHandler
+
+    monkeypatch.setattr(WebhookHandler, "timeout", 5)
     live._connection_slots = threading.BoundedSemaphore(1)
-    holder = self._connect(live)  # occupies the only slot until the 0.5 s timeout
+    holder = self._connect(live)  # occupies the only slot until it closes
     try:
       time.sleep(0.1)
       extra = self._connect(live)
