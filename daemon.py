@@ -250,7 +250,7 @@ def main():
   else:
     log.debug("Job timeout: disabled")
   trusted = list(getattr(path_config_manager, "trusted_networks", None) or [])
-  exempt = "; %d trusted network(s) exempt" % len(trusted) if trusted else ""
+  exempt = "; %d trusted network(s) exempt: %s" % (len(trusted), ", ".join(str(n) for n in trusted)) if trusted else ""
   if api_key:
     log.info("Authentication: ENABLED (API key required%s)" % exempt)
   elif basic_auth:

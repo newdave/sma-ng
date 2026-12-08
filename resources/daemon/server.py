@@ -145,6 +145,23 @@ class DaemonServer(ThreadingHTTPServer):
     # key: (from_tier, to_tier, reason) -> count
     self.fallback_counters: dict[tuple[str, str, str], int] = {}
 
+    # Optional start-up removal of leftover SMA temp files (*.sma, *.smatmp,
+    # zero-byte *.mp4) from the output directory. Opt-in (default off), never
+    # touches other files, and runs before the worker pool so no job of this
+    # node can be writing there yet. Skipped under --smoke-test.
+    clear_dir = path_config_manager.output_directory
+    if clear_dir and path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
+      try:
+        freed = storage.clear_output_directory(clear_dir, path_config_manager.temp_extension)
+        logger.info(
+          json.dumps(
+            {"event": "storage.clear_on_start", "output_dir": clear_dir, "freed_bytes": freed},
+            sort_keys=True,
+          )
+        )
+      except Exception:
+        logger.exception("storage.clear_on_start failed for %s" % clear_dir)
+
     # Start worker threads via WorkerPool — each worker gets its own Event
     # so workers never race to clear a shared flag.
     self.worker_pool = WorkerPool(
@@ -183,20 +200,6 @@ class DaemonServer(ThreadingHTTPServer):
         self.node_id,
         lambda: storage.output_dir_usage(path_config_manager.output_directory),
       )
-      # Optional fresh-start wipe of the output-directory so leftover
-      # partials from a prior daemon don't waste disk (SMA-NG can't
-      # resume transcodes across restarts). Skipped under --smoke-test.
-      if path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
-        try:
-          freed = storage.clear_output_directory(output_dir)
-          logger.info(
-            json.dumps(
-              {"event": "storage.clear_on_start", "output_dir": output_dir, "freed_bytes": freed},
-              sort_keys=True,
-            )
-          )
-        except Exception:
-          logger.exception("storage.clear_on_start failed for %s" % output_dir)
 
     # Start heartbeat thread (only does real work with PostgreSQL backend)
     self.heartbeat_thread = HeartbeatThread(

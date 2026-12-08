@@ -75,7 +75,7 @@ image, whose CMD shim maps `SMA_WORKERS` to `--workers` (see [Daemon Mode](daemo
 | `workers` | int | `4` | Concurrent conversions per node. Must be `>= 1`; `0` or negative fails validation |
 | `api-key` | string | unset | API authentication key |
 | `username` / `password` | string | empty | Optional HTTP-basic credentials for the dashboard |
-| `trusted-networks` | list | `[]` | Client networks (CIDR or single address, IPv4 or IPv6) that may call every endpoint without the API key or Basic credentials, judged by the TCP peer address. Lets browsers on a home LAN use the web UI without the key dialog. Empty keeps the key required for everyone; `0.0.0.0/0` disables authentication. See [Daemon Mode](daemon.md#authentication) for the Docker and cross-origin caveats |
+| `trusted-networks` | list | `[]` | Client networks (CIDR or single address, IPv4 or IPv6) that may call every endpoint without the API key or Basic credentials, judged by the TCP peer address. Lets browsers on a home LAN use the web UI without the key dialog. Empty keeps the key required for everyone. A `/0` prefix (`0.0.0.0/0`, `::/0`) is rejected at config load because it would trust every client. The effective set is logged at startup. See [Daemon Mode](daemon.md#authentication) for the Docker and cross-origin caveats |
 | `db-url` | string | unset | SQLite or PostgreSQL URL for job persistence (cluster mode requires PostgreSQL) |
 | `ffmpeg-dir` | path | unset | Directory holding `ffmpeg`/`ffprobe`, prepended to `PATH` for each conversion |
 | `node-id` | string | auto UUID | Stable cluster identity |
@@ -83,21 +83,21 @@ image, whose CMD shim maps `SMA_WORKERS` to `--workers` (see [Daemon Mode](daemo
 | `shutdown-grace-seconds` | int | `100` | Longest wait for in-flight jobs on shutdown or restart before they are killed and requeued (`0` = job timeout + 5 minutes, or 24 hours with no job timeout). Under Docker keep it below `STOP_GRACE_PERIOD` (default 2m): the effective drain on `docker stop` is the smaller of the two; `POST /shutdown`, `POST /restart` and SIGHUP wait the full grace |
 | `heartbeat-interval` | int | `30` | Cluster (PostgreSQL) heartbeat cadence in seconds; CLI `--heartbeat-interval` overrides |
 | `stale-seconds` | int | `120` | Seconds without a heartbeat before a node is declared stale and its running jobs requeued; CLI `--stale-seconds` overrides |
-| `progress-log-interval` | int | `30` | Seconds between progress log lines |
+| `progress-log-interval` | int | `30` | Seconds between progress log lines (minimum `1`) |
 | `smoke-test` | bool | `true` | Dry-run option generation against the loaded config at startup; exits `1` on failure |
-| `recycle-bin-max-age-days` | int | `30` | Delete recycle-bin media older than this many days (`0` = disabled) |
+| `recycle-bin-max-age-days` | int | `0` | Opt-in: delete recycle-bin media older than this many days. `0` (the default) never deletes by age |
 | `recycle-bin-min-free-gb` | int | `50` | Delete oldest recycle-bin media when free space drops below this many GiB (`0` = disabled) |
 | `recycle-bin-interval-seconds` | int | `300` | Seconds between recycle-bin cleanup sweeps (minimum `60`) |
 | `job-dedupe-window-seconds` | int | `21600` | Skip a path whose job completed within this many seconds (`0` = disabled); pending and running duplicates are always skipped |
 | `job-retention-days` | int | `0` | Opt-in: delete finished jobs older than this many days, checked hourly. `0` (the default) keeps job history forever. A positive value permanently deletes job rows, but the lifetime job totals reported by `/stats` are kept; jobs inside the dedupe window are never deleted |
-| `log-ttl-days` | int | `30` | Cluster mode: retention of log rows in PostgreSQL (`0` = never clean up) |
-| `node-expiry-days` | int | `7` | Cluster mode: hard-delete offline nodes after this many days (`0` = disabled) |
+| `log-ttl-days` | int | `0` | Opt-in, cluster mode: delete log rows in PostgreSQL older than this many days. `0` (the default) keeps them forever |
+| `node-expiry-days` | int | `0` | Opt-in, cluster mode: hard-delete offline nodes after this many days. `0` (the default) keeps node records forever |
 | `log-archive-dir` | path | empty | Cluster mode: directory for gzipped JSONL log archives (empty = archival disabled) |
 | `log-archive-after-days` | int | `7` | Cluster mode: move log rows older than this to `log-archive-dir` |
-| `log-delete-after-days` | int | `30` | Cluster mode: prune archive files older than this many days |
+| `log-delete-after-days` | int | `0` | Opt-in, cluster mode: prune archive files older than this many days. `0` (the default) keeps archives forever |
 | `storage-janitor-interval-seconds` | int \| null | `900` | Seconds between sweeps of leftover `*.sma` / `*.smatmp` / zero-byte `*.mp4` in `converter.output-directory`; `<=0`/`null` disables |
 | `storage-janitor-max-age-seconds` | int \| null | `21600` | Minimum age before the janitor deletes a leftover file; `<=0`/`null` disables |
-| `storage-clear-on-start` | bool | `true` | Wipe every entry under `converter.output-directory` at startup (set `false` if it is a final destination) |
+| `storage-clear-on-start` | bool | `false` | Opt-in: at startup remove leftover SMA temp files (`*.sma`, `*.smatmp`, zero-byte `*.mp4`, older than a minute) from `converter.output-directory`. Other files and sub-directories are never touched |
 | `concurrency-budget` | int \| null | `workers` | Per-node capacity budget for `profiles.<name>.concurrency-cost` |
 | `default-args` | list \| string | `[]` | Args prepended to every conversion |
 | `media-extensions` | list | `.mkv .m4v .avi .mov .wmv .ts .flv .webm` | Extensions treated as media by scanning and `/browse` |
@@ -108,7 +108,7 @@ image, whose CMD shim maps `SMA_WORKERS` to `--workers` (see [Daemon Mode](daemo
 | `config-watch.enabled` | bool | `true` | Reload the config automatically when the file changes |
 | `config-watch.interval-seconds` | int | `5` | Polling interval (`0` disables the watcher) |
 | `config-watch.debounce-seconds` | int | `2` | Quiet period after a change before reloading |
-| `audit.*` | block | disabled | Library audit: `enabled`, `paths`, `interval-seconds`, `skip-dirs`, `concurrency`, `batch-size`, `claim-stale-seconds`, `dry-run`, `auto-fix.*`. See [Library Audit](library-audit.md#configuration-sma-ngyml) |
+| `audit.*` | block | disabled | Library audit: `enabled`, `paths`, `interval-seconds`, `skip-dirs`, `concurrency`, `batch-size`, `claim-stale-seconds` (each at least `1`), `dry-run`, `auto-fix.*`. See [Library Audit](library-audit.md#configuration-sma-ngyml) |
 
 Values outside the documented ranges are rejected at load with a validation error naming the offending key.
 

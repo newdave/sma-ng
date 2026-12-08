@@ -1193,6 +1193,22 @@ class TestScannerRecordsOnlyHandledFiles:
 # ---------------------------------------------------------------------------
 
 
+def test_recycle_bin_default_age_keeps_old_media(tmp_path):
+  import os
+  import time
+
+  from resources.daemon.config import PathConfigManager
+
+  media = tmp_path / "old.mkv"
+  media.write_bytes(b"x")
+  old = time.time() - 365 * 86400
+  os.utime(media, (old, old))
+  pcm = PathConfigManager()
+  cleaner = _make_cleaner(path_config_manager=mock.MagicMock(), max_age_days=pcm.recycle_bin_max_age_days, min_free_gb=0)
+  assert cleaner._clean_directory(str(tmp_path)) == 0
+  assert media.exists()
+
+
 class TestHeartbeatMaintenanceThrottle:
   def _run_ticks(self, ht, ticks):
     count = [0]
@@ -1236,6 +1252,22 @@ class TestHeartbeatMaintenanceThrottle:
     with mock.patch("resources.daemon.threads.LogArchiver"):
       ht._maybe_run_maintenance()
     db.cleanup_old_jobs.assert_not_called()
+
+  def test_default_config_deletes_no_logs_nodes_or_archives(self):
+    from resources.daemon.config import PathConfigManager
+
+    db = mock.MagicMock()
+    db.is_distributed = True
+    ht = self._ht(db)
+    pcm = PathConfigManager()
+    ht.server.path_config_manager = pcm
+    ht.log_ttl_days = pcm.log_ttl_days
+    with mock.patch("resources.daemon.threads.LogArchiver") as archiver:
+      ht._maybe_run_maintenance()
+    db.cleanup_old_logs.assert_not_called()
+    db.expire_offline_nodes.assert_not_called()
+    db.cleanup_old_jobs.assert_not_called()
+    archiver.assert_not_called()  # no archive dir by default, so nothing is archived or pruned
 
   def test_maintenance_skips_job_pruning_when_retention_zero(self):
     db = mock.MagicMock()
