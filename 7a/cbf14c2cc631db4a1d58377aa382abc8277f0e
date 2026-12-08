@@ -1,0 +1,25 @@
+resources/daemon/db.py
+  s_98a439840fd088::t_3f1f95a91bca60 772-789,791
+tests/test_sqlite_db.py
+  s_98a439840fd088::t_2d5dfc396138b3 689-717
+tests/test_cluster.py
+  s_98a439840fd088::t_44ba98f34d033b 977-995
+docs/daemon.md
+  s_98a439840fd088::t_436602bbe6ad24 1200-1203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7acbf14c2cc631db4a1d58377aa382abc8277f0e",
+  "prompts": {},
+  "sessions": {
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
