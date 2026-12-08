@@ -19,9 +19,11 @@ from manual import (
   checkAlreadyProcessed,
   find_arr_instance,
   guessInfo,
+  loadProcessedArchive,
   main,
   movieInfo,
   processFile,
+  resolveInputPath,
   showCodecs,
   triggerRescan,
   tvInfo,
@@ -80,6 +82,67 @@ class TestAddToProcessedArchive:
     with open(archive, encoding="utf8") as f:
       data = json.load(f)
     assert data.count("/dupe.mp4") == 1
+
+
+class TestProcessedArchiveRecovery:
+  def test_loads_existing_list(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4"]')
+    assert loadProcessedArchive(str(archive)) == ["/x.mp4"]
+
+  @pytest.mark.parametrize("content", ["{not json", "", '{"a": 1}'])
+  def test_corrupt_archive_is_backed_up_and_empty(self, tmp_path, content):
+    archive = tmp_path / "a.json"
+    archive.write_text(content)
+    assert loadProcessedArchive(str(archive)) == []
+    backups = [f for f in os.listdir(tmp_path) if f.startswith("a.json.corrupt-")]
+    assert len(backups) == 1
+    assert (tmp_path / backups[0]).read_text() == content
+
+  def test_second_corruption_does_not_overwrite_first_backup(self, tmp_path):
+    archive = tmp_path / "a.json"
+    for content in ("{one", "{two"):
+      archive.write_text(content)
+      loadProcessedArchive(str(archive))
+    backups = sorted(f for f in os.listdir(tmp_path) if f.startswith("a.json.corrupt-"))
+    assert sorted((tmp_path / b).read_text() for b in backups) == ["{one", "{two"]
+
+  def test_read_error_does_not_rename_archive(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4"]')
+    with patch("builtins.open", side_effect=PermissionError("denied")):
+      assert loadProcessedArchive(str(archive)) == []
+    assert os.listdir(tmp_path) == ["a.json"]
+
+  def test_non_string_entries_are_dropped(self, tmp_path):
+    archive = tmp_path / "a.json"
+    archive.write_text('["/x.mp4", 5, null, ["y"]]')
+    lst = loadProcessedArchive(str(archive))
+    assert lst == ["/x.mp4"]
+    addtoProcessedArchive(["/n.mp4"], lst, str(archive))
+    assert json.loads(archive.read_text()) == ["/n.mp4", "/x.mp4"]
+
+  def test_write_is_atomic_and_leaves_no_temp(self, tmp_path):
+    archive = tmp_path / "a.json"
+    addtoProcessedArchive(["/n.mp4"], [], str(archive))
+    assert json.loads(archive.read_text()) == ["/n.mp4"]
+    assert os.listdir(tmp_path) == ["a.json"]
+
+
+class TestResolveInputPath:
+  def test_bracketed_literal_name_resolves_to_itself(self, tmp_path):
+    other = tmp_path / "Movie 1.mkv"
+    real = tmp_path / "Movie [1080p].mkv"
+    other.write_text("x")
+    real.write_text("x")
+    assert resolveInputPath(str(real)) == str(real)
+
+  def test_glob_used_when_literal_absent(self, tmp_path):
+    (tmp_path / "a.mkv").write_text("x")
+    assert resolveInputPath(str(tmp_path / "*.mkv")) == str(tmp_path / "a.mkv")
+
+  def test_missing_path_returned_unchanged(self, tmp_path):
+    assert resolveInputPath(str(tmp_path / "nope.mkv")) == str(tmp_path / "nope.mkv")
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +550,33 @@ class TestProcessFile:
           result = processFile("/file.mp4", mp, info=MagicMock())
     assert result is True
 
+  def test_success_sends_final_output_event_after_arr_rename(self, monkeypatch, capsys):
+    from resources import child_events
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    mp = self._make_mp()
+    mp.process.return_value = {
+      "output": "/out/file.mp4",
+      "input": "/file.mp4",
+      "input_deleted": False,
+      "delete": False,
+      "external_subs": [],
+      "options": {},
+      "x": 1920,
+      "y": 1080,
+      "cues_to_front": False,
+    }
+    mp.replicate.return_value = ["/out/file.mp4"]
+    mp.getDefaultAudioLanguage.return_value = None
+    mp.restoreFromOutput.return_value = "/out/file.mp4"
+    with patch("manual.getInfo", return_value=None), patch("manual.find_arr_instance", return_value=(None, None)):
+      with patch("manual.triggerRescan", return_value="/library/Show - S01E01.mp4"), patch("manual.log") as log:
+        assert processFile("/file.mp4", mp, info=MagicMock()) is True
+    # The human marker line is still logged.
+    log.info.assert_any_call("SMA_FINAL_OUTPUT: %s", "/library/Show - S01E01.mp4")
+    events = [child_events.parse(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert {"path": "/library/Show - S01E01.mp4", "type": "sma.final_output"} in events
+
   def test_emits_source_and_dest_job_summary_events(self):
     mp = self._make_mp()
     out_info = TestJobSummaryEvent._info(codec="h264", transfer="bt709", duration=60.0)
@@ -831,12 +921,13 @@ class TestMain:
 
     token = _job_id.set("-")
     try:
-      # Patched so the process-wide SMA_LEVEL= flag does not leak into later tests.
+      # Patched so the process-wide SMA_LEVEL= and event-channel flags do not leak into later tests.
       with patch("sys.argv", ["manual.py", "-cl", "--job-id", "42"]):
-        with patch("manual.showCodecs"), patch("manual.enable_level_token") as enable:
+        with patch("manual.showCodecs"), patch("manual.enable_level_token") as enable, patch("manual.child_events.enable") as enable_events:
           main()
       assert _job_id.get() == "42"
       enable.assert_called_once_with()
+      enable_events.assert_called_once_with()
     finally:
       _job_id.reset(token)
 
@@ -853,6 +944,22 @@ class TestMain:
         with patch("manual.MediaProcessor", return_value=mock_mp):
           with patch("manual.processFile", return_value=True):
             main()
+
+  def test_main_resolves_input_through_resolve_input_path(self, tmp_path):
+    fake_file = tmp_path / "Movie [1080p].mkv"
+    fake_file.write_bytes(b"fake")
+    (tmp_path / "Movie 1.mkv").write_bytes(b"other")
+    mock_mp = MagicMock()
+    mock_mp.isValidSource.return_value = MagicMock()
+    mock_mp.settings = self._mock_settings()
+    with patch("sys.argv", ["manual.py", "-i", str(fake_file), "-a"]):
+      with patch("manual.ReadSettings", return_value=self._mock_settings()):
+        with patch("manual.MediaProcessor", return_value=mock_mp):
+          with patch("manual.resolveInputPath", wraps=resolveInputPath) as resolver:
+            with patch("manual.processFile", return_value=True) as proc:
+              main()
+    resolver.assert_called_once_with(str(fake_file))
+    assert proc.call_args[0][0] == str(fake_file)
 
   def test_nonexistent_file_logs_message(self, capsys):
     with patch("sys.argv", ["manual.py", "-i", "/nonexistent/path.mkv"]):
@@ -1207,21 +1314,39 @@ class TestJobSummaryEvent:
     assert payload["duration_seconds"] == 60.0
     assert '"event":"sma.job.summary"' in line
 
-  def test_emit_job_summary_skips_empty_event(self):
+  def test_emit_job_summary_skips_empty_event(self, monkeypatch, capsys):
     from manual import emit_job_summary
+    from resources import child_events
 
+    monkeypatch.setattr(child_events, "_enabled", True)
     with patch("manual.log") as log:
       emit_job_summary()
     log.info.assert_not_called()
+    assert capsys.readouterr().out == ""
 
-  def test_worker_parses_what_manual_emits(self):
+  def test_emit_job_summary_sends_no_frame_without_job_id(self, capsys):
     from manual import emit_job_summary
-    from tests.test_worker import _make_worker
 
     with patch("manual.log") as log:
+      emit_job_summary(self._info())
+    log.info.assert_called_once()
+    assert "SMA_EVENT" not in capsys.readouterr().out
+
+  def test_worker_parses_what_manual_emits(self, monkeypatch, capsys):
+    from manual import emit_job_summary
+    from resources import child_events
+    from tests.test_worker import _make_worker
+
+    monkeypatch.setattr(child_events, "_enabled", True)
+    with patch("manual.log"):
       emit_job_summary(self._info(), self._info(codec="h264", transfer="bt709"))
+    frames = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(child_events.EVENT_PREFIX)]
+    assert len(frames) == 1
+    event = child_events.parse(frames[0])
+    assert event["type"] == child_events.JOB_SUMMARY
+    assert "event" not in event
     worker = _make_worker()
-    worker._record_job_summary(log.info.call_args[0][0])
+    worker._record_child_event(event)
     assert worker._job_telemetry["source_video_codec"] == "hevc"
     assert worker._job_telemetry["dest_video_codec"] == "h264"
     assert worker._job_telemetry["source_duration_seconds"] == 60.0

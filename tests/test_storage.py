@@ -125,17 +125,36 @@ def test_sweep_summary_fields_are_addressable(kind):
 
 
 class TestClearOutputDirectory:
-  def test_wipes_files_and_subdirs(self, tmp_path):
+  def test_removes_only_old_temp_files(self, tmp_path):
+    import os
+    import time
+
     from resources.daemon.storage import clear_output_directory
 
+    old = time.time() - 3600
+    temp = [tmp_path / "leftover.sma", tmp_path / "partial.smatmp", tmp_path / "empty.mp4"]
     (tmp_path / "leftover.sma").write_bytes(b"abc")
     (tmp_path / "partial.smatmp").write_bytes(b"xyz")
+    (tmp_path / "empty.mp4").write_bytes(b"")
+    keep = {
+      "final.mp4": b"real output",
+      "notes.txt": b"hello",
+      "movie.mkv": b"source",
+    }
+    for name, data in keep.items():
+      (tmp_path / name).write_bytes(data)
     sub = tmp_path / "stage"
     sub.mkdir()
-    (sub / "in.tmp").write_bytes(b"q" * 100)
+    (sub / "in.sma").write_bytes(b"q" * 100)
+    for p in temp + [tmp_path / n for n in keep] + [sub / "in.sma"]:
+      os.utime(p, (old, old))
+    (tmp_path / "fresh.sma").write_bytes(b"in flight")  # another node's active job
+
     freed = clear_output_directory(str(tmp_path))
-    assert freed >= 6  # at least the two top-level files
-    assert list(tmp_path.iterdir()) == []
+
+    assert freed == 6
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([*keep, "fresh.sma", "stage"])
+    assert (sub / "in.sma").exists()
 
   def test_missing_dir_is_noop(self, tmp_path):
     from resources.daemon.storage import clear_output_directory

@@ -224,14 +224,14 @@ RUN --mount=type=cache,id=mise-${TARGETARCH},target=/root/.cache/mise,sharing=lo
     && mise install python \
     && ln -s "$(mise where python)" /opt/mise/python
 
-COPY setup/requirements.txt ./requirements.txt
+COPY setup/requirements.lock setup/requirements-build.lock ./
 COPY pyproject.toml ./
 COPY README.md ./
 
 RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
     /opt/mise/python/bin/python3 -m venv /venv \
-    && /venv/bin/pip install --upgrade pip setuptools wheel \
-    && /venv/bin/pip install --no-warn-script-location -r requirements.txt
+    && /venv/bin/pip install --require-hashes --no-deps -r requirements-build.lock \
+    && /venv/bin/pip install --require-hashes --no-warn-script-location -r requirements.lock
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 3: Runtime image
@@ -367,7 +367,8 @@ RUN find /app -maxdepth 1 -type f \( \
     -name 'daemon.py' -o \
     -name 'manual.py' -o \
     -name 'rename.py' \
-    \) -exec sed -i '1s|^#!/opt/sma/venv/bin/python3$|#!/venv/bin/python3|' {} +
+    \) -exec sed -i '1s|^#!/opt/sma/venv/bin/python3$|#!/venv/bin/python3|' {} + \
+    -exec chown ubuntu:ubuntu {} +
 
 # Register the sma-ng package metadata in the venv so
 # importlib.metadata.version("sma-ng") at runtime returns the real version
@@ -375,7 +376,10 @@ RUN find /app -maxdepth 1 -type f \( \
 # the admin UI's per-node version column useless and hides image lag from
 # operators). --no-deps avoids reinstalling anything from requirements.txt;
 # --no-build-isolation reuses the already-installed setuptools.
-RUN /venv/bin/pip install --no-cache-dir --no-deps --no-build-isolation /app
+# The build leaves root-owned build/ and *.egg-info in /app; the metadata now
+# lives in the venv, so remove them rather than re-chowning the whole tree.
+RUN /venv/bin/pip install --no-cache-dir --no-deps --no-build-isolation /app \
+    && rm -rf /app/build /app/*.egg-info
 
 # Bake the source commit into the image so the running daemon can report it
 # via /health and /status. The semver alone (importlib.metadata) can't
@@ -400,7 +404,7 @@ RUN sed "s|@SMA_GIT_SHA@|${SMA_GIT_SHA}|" /usr/local/bin/sma-host > /tmp/sma-hos
 
 # Runtime directories (seeded at startup via entrypoint; override with volume mounts)
 RUN mkdir -p /config /logs /data /mnt /transcode \
-    && chown -R ubuntu:ubuntu /config /logs /data /app
+    && chown -R ubuntu:ubuntu /config /logs /data
 
 VOLUME ["/config", "/logs", "/data", "/mnt", "/transcode"]
 
@@ -412,7 +416,7 @@ EXPOSE 8585
 # RENDER_GID/VIDEO_GID in .env to match their host.
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8585/health')" || exit 1
+    CMD ["/venv/bin/python3", "/app/scripts/docker_healthcheck.py"]
 
 # tini as PID 1 → entrypoint seeds /app/config → daemon starts
 # Daemon options are passed explicitly; persistent settings live in

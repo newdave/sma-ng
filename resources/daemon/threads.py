@@ -45,7 +45,7 @@ class HeartbeatThread(_StoppableThread):
   # Housekeeping (log TTL, offline-node expiry, log archival) cadence.
   MAINTENANCE_INTERVAL_SECONDS = 3600
 
-  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=30, node_name=None):
+  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None):
     super().__init__()
     self.job_db = job_db
     self.node_id = node_id

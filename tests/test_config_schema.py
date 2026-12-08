@@ -191,3 +191,160 @@ class TestSchemaDefaultsContract:
     assert "main" in cfg.services.autoscan
     assert cfg.services.autoscan["main"].enabled is True
     assert cfg.services.autoscan["main"].url == "http://localhost:3030"
+
+
+class TestSafeRetentionDefaults:
+  """Retention and cleanup defaults keep data forever."""
+
+  def test_defaults_disable_deletion(self):
+    d = SmaConfig().daemon
+    assert d.recycle_bin_max_age_days == 0
+    assert d.recycle_bin_min_free_gb == 0
+    assert d.log_ttl_days == 0
+    assert d.node_expiry_days == 0
+    assert d.log_delete_after_days == 0
+    assert d.job_retention_days == 0
+    assert d.storage_clear_on_start is False
+
+  def test_path_config_manager_preload_defaults_match_schema(self):
+    from resources.daemon.config import PathConfigManager
+
+    d = SmaConfig().daemon
+    pcm = PathConfigManager()
+    assert pcm.workers == d.workers
+    assert pcm.job_timeout_seconds == d.job_timeout_seconds
+    assert pcm.shutdown_grace_seconds == d.shutdown_grace_seconds
+    assert pcm.progress_log_interval == d.progress_log_interval
+    # smoke_test is deliberately off pre-load: see test_configless_manager_does_not_smoke_test.
+    assert pcm.strict_routing == d.strict_routing
+    assert pcm.recycle_bin_max_age_days == d.recycle_bin_max_age_days
+    assert pcm.recycle_bin_min_free_gb == d.recycle_bin_min_free_gb
+    assert pcm.recycle_bin_interval_seconds == d.recycle_bin_interval_seconds
+    assert pcm.job_dedupe_window_seconds == d.job_dedupe_window_seconds
+    assert pcm.job_retention_days == d.job_retention_days
+    assert pcm.media_extensions == frozenset(d.media_extensions)
+    assert pcm.log_ttl_days == d.log_ttl_days
+    assert pcm.node_expiry_days == d.node_expiry_days
+    assert pcm.log_archive_after_days == d.log_archive_after_days
+    assert pcm.log_delete_after_days == d.log_delete_after_days
+    assert pcm.storage_janitor_interval_seconds == d.storage_janitor_interval_seconds
+    assert pcm.storage_janitor_max_age_seconds == d.storage_janitor_max_age_seconds
+    assert pcm.storage_clear_on_start == d.storage_clear_on_start
+    assert pcm.config_watch == d.config_watch
+    assert pcm.audit_settings == d.audit
+
+
+class TestTrustedNetworksRejectAll:
+  @pytest.mark.parametrize("entry", ["0.0.0.0/0", "::/0", "0.0.0.0/0 "])
+  def test_rejects_zero_prefix(self, entry):
+    with pytest.raises(ValidationError, match="would trust every client"):
+      SmaConfig.model_validate({"daemon": {"trusted-networks": [entry]}})
+
+  def test_accepts_narrow_prefix(self):
+    cfg = SmaConfig.model_validate({"daemon": {"trusted-networks": ["10.0.0.0/8"]}})
+    assert cfg.daemon.trusted_networks == ["10.0.0.0/8"]
+
+
+class TestDaemonIntegerBounds:
+  @pytest.mark.parametrize(
+    "daemon",
+    [
+      {"progress-log-interval": 0},
+      {"job-timeout-seconds": -1},
+      {"log-ttl-days": -1},
+      {"node-expiry-days": -1},
+      {"log-delete-after-days": -1},
+      {"log-archive-after-days": -1},
+      {"recycle-bin-max-age-days": -1},
+      {"recycle-bin-min-free-gb": -1},
+      {"config-watch": {"interval-seconds": -1}},
+      {"config-watch": {"debounce-seconds": -1}},
+      {"audit": {"batch-size": 0}},
+      {"audit": {"claim-stale-seconds": 0}},
+    ],
+  )
+  def test_invalid_values_fail_validation(self, daemon):
+    with pytest.raises(ValidationError):
+      SmaConfig.model_validate({"daemon": daemon})
+
+  def test_zero_stays_valid_where_it_means_disabled(self):
+    cfg = SmaConfig.model_validate(
+      {
+        "daemon": {
+          "job-timeout-seconds": 0,
+          "log-ttl-days": 0,
+          "node-expiry-days": 0,
+          "log-delete-after-days": 0,
+          "log-archive-after-days": 0,
+          "recycle-bin-max-age-days": 0,
+          "recycle-bin-min-free-gb": 0,
+          "config-watch": {"interval-seconds": 0, "debounce-seconds": 0},
+        }
+      }
+    )
+    assert cfg.daemon.config_watch.interval_seconds == 0
+
+
+class TestServiceUrlValidation:
+  @pytest.mark.parametrize("kind", ["sonarr", "radarr", "plex", "emby", "jellyfin", "autoscan"])
+  @pytest.mark.parametrize("url", ["sonarr:8989", "localhost:8989", "//host:8989", "ftp://host", "http://", "http://host:notaport"])
+  def test_rejects_bad_urls(self, kind, url):
+    with pytest.raises(ValidationError, match="url"):
+      SmaConfig.model_validate({"services": {kind: {"main": {"url": url}}}})
+
+  def test_accepts_http_urls_with_webroot_and_ipv6(self):
+    cfg = SmaConfig.model_validate({"services": {"sonarr": {"a": {"url": "http://[::1]:8989/sonarr"}, "b": {"url": "https://s.example"}}}})
+    assert cfg.services.sonarr["a"].url == "http://[::1]:8989/sonarr"
+
+
+class TestArrProjection:
+  def _instances(self, services):
+    from resources.readsettings import ReadSettings
+
+    cfg = SmaConfig.model_validate({"services": services})
+    return ReadSettings._build_arr_instances(ReadSettings.__new__(ReadSettings), cfg, "sonarr")
+
+  def test_path_mapping_is_projected(self):
+    out = self._instances({"sonarr": {"main": {"url": "http://s:8989", "apikey": "k", "path-mapping": "/media/tv=/data/tv,/a=/b"}}})
+    assert out[0]["path-mapping"] == {"/media/tv": "/data/tv", "/a": "/b"}
+
+  def test_ipv6_host_keeps_brackets_and_default_ports(self):
+    out = self._instances({"sonarr": {"main": {"url": "http://[::1]/sonarr/"}, "tls": {"url": "https://s.example"}}})
+    by_section = {i["section"]: i for i in out}
+    assert by_section["main"]["host"] == "[::1]"
+    assert by_section["main"]["port"] == 80
+    assert by_section["main"]["webroot"] == "/sonarr"
+    assert by_section["sonarr-tls"]["port"] == 443
+    assert by_section["sonarr-tls"]["ssl"] is True
+
+
+class TestOperatorActionableErrors:
+  def test_audit_interval_and_concurrency_zero_degrade(self):
+    cfg = SmaConfig.model_validate({"daemon": {"audit": {"interval-seconds": 0, "concurrency": 0}}})
+    assert cfg.daemon.audit.concurrency == 0
+
+  def test_scheme_less_url_error_names_key_and_fix(self):
+    with pytest.raises(ValidationError) as exc:
+      SmaConfig.model_validate({"services": {"sonarr": {"main": {"url": "sonarr:8989"}}}})
+    text = str(exc.value)
+    assert "services.sonarr.main.url" in text
+    assert "use http://sonarr:8989" in text
+
+  def test_trusted_networks_error_names_key_and_fix(self):
+    with pytest.raises(ValidationError) as exc:
+      SmaConfig.model_validate({"daemon": {"trusted-networks": ["0.0.0.0/0"]}})
+    text = str(exc.value)
+    assert "daemon.trusted-networks" in text
+    assert "192.168.1.0/24" in text
+
+  @pytest.mark.parametrize("url", ["http://h:0", "http://user:pw@h:8989", "http://h:8989/?a=1", "http://h:8989/#x"])
+  def test_port_zero_credentials_query_rejected(self, url):
+    with pytest.raises(ValidationError, match="service url"):
+      SmaConfig.model_validate({"services": {"radarr": {"main": {"url": url}}}})
+
+  def test_configless_manager_does_not_smoke_test(self, tmp_path):
+    from resources.daemon.config import PathConfigManager
+
+    pcm = PathConfigManager(config_file=str(tmp_path / "missing.yml"))
+    assert pcm._config_file is None
+    assert pcm.smoke_test is False

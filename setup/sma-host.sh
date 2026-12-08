@@ -260,6 +260,10 @@ main() {
     collect_facts
     plan_dir="$(mktemp -d "${TMPDIR:-/tmp}/sma-plan.XXXXXX")" || exit 1
     chmod 700 "$plan_dir"
+    # The plan dir holds `docker inspect` output (container env); remove it on any exit.
+    trap 'rm -rf "$plan_dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     write_argstat "$@" >"$plan_dir/argstat" || {
         rm -rf "$plan_dir"
         exit 2

@@ -1,5 +1,28 @@
 # Changelog
 
+## [3.2.77](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.76...sma-ng-v3.2.77) (2026-12-08)
+
+
+### Bug Fixes
+
+* **config:** safe retention defaults, bounds, URL validation, arr path-mapping ([#350](https://github.com/newdave/sma-ng/issues/350)) ([772e20b](https://github.com/newdave/sma-ng/commit/772e20b6ae4ce12feb4f92693f4fd5dd27adaff5))
+* **converter:** geometry order, probe timeout, capability cache, file: inputs ([#349](https://github.com/newdave/sma-ng/issues/349)) ([a387fdb](https://github.com/newdave/sma-ng/commit/a387fdb6db38a83bb3d6744c3ecf49593bb5afae))
+* integration HTTP robustness (arr status checks, rename id chain, Plex TLS scope, refresh retry) ([#352](https://github.com/newdave/sma-ng/issues/352)) ([d346db8](https://github.com/newdave/sma-ng/commit/d346db856840e49c4bda94ef6085502ca0ceca33))
+* **mediaprocessor:** audio bitrate fallback, hwaccel decoder lookup, subtitle detection, probe reuse ([#353](https://github.com/newdave/sma-ng/issues/353)) ([7895200](https://github.com/newdave/sma-ng/commit/7895200b3aef37d3cf2e16b9196229c52eac5705))
+* repair interrupt cleanup and processed archive robustness ([#346](https://github.com/newdave/sma-ng/issues/346)) ([50da4a7](https://github.com/newdave/sma-ng/commit/50da4a71b0ba6dca864f8316667e45c6018e7a43))
+
+
+### Performance Improvements
+
+* **daemon:** cut repeated work in request paths (SMANG-97) ([#357](https://github.com/newdave/sma-ng/issues/357)) ([294589e](https://github.com/newdave/sma-ng/commit/294589ed4525de91678fd2306613378b991ad673))
+
+## [3.2.76](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.75...sma-ng-v3.2.76) (2026-12-08)
+
+
+### Bug Fixes
+
+* **shell:** harden trigger, host and GPU scripts; pin ShellCheck ([#347](https://github.com/newdave/sma-ng/issues/347)) ([59926e2](https://github.com/newdave/sma-ng/commit/59926e207330ef13789b2ae88d53d64c17892d8b))
+
 ## [3.2.75](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.74...sma-ng-v3.2.75) (2026-12-08)
 
 

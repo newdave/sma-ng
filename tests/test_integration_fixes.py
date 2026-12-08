@@ -90,8 +90,8 @@ class TestMediaManager:
     assert _find_file_id(records, "/y/e.mp4") is None
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_rename_files_payload(self, mock_get, mock_post, _sleep):
     mock_get.side_effect = [
       _resp({"movie": {"id": 5}}),
@@ -270,6 +270,25 @@ class TestRenamePlexmatchAndRefresh:
     with patch("resources.mediamanager.rename_via_arr") as rv:
       proc._rename_file_via_arr("/media/TV-Anime/S/e.mkv", {"new": "x", "changed": False})
     rv.assert_not_called()
+
+  def test_configured_path_mapping_reaches_rename_via_arr(self):
+    from resources.config_schema import SmaConfig
+    from resources.readsettings import ReadSettings
+
+    cfg = SmaConfig.model_validate(
+      {
+        "daemon": {"routing": [{"match": "/media/TV", "services": ["sonarr.main"]}]},
+        "services": {"sonarr": {"main": {"url": "http://s:8989", "apikey": "k", "path-mapping": "/media=/data"}}},
+      }
+    )
+    instances = ReadSettings._build_arr_instances(ReadSettings.__new__(ReadSettings), cfg, "sonarr")
+    settings = MagicMock()
+    settings.sonarr_instances = instances
+    settings.radarr_instances = []
+    proc = self._proc(settings)
+    with patch("resources.mediamanager.rename_via_arr", return_value=None) as rv:
+      proc._rename_file_via_arr("/media/TV/S/e.mkv", {"new": "x", "changed": False})
+    assert rv.call_args.kwargs["path_mapping"] == {"/media": "/data"}
 
 
 class TestGroupResults:

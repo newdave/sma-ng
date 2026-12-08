@@ -40,6 +40,32 @@ class TestSetAcceleration:
     assert "-hwaccel" in opts
     assert "videotoolbox" in opts
 
+  def test_unknown_codec_keeps_hwaccel_preopts(self):
+    mp = self._make_mp_with_hwaccel(
+      hwaccels_available=["cuda"],
+      settings_hwaccels=["cuda"],
+      hwaccel_decoders=["foo_cuvid"],
+    )
+    mp.converter.ffmpeg.hwaccel_decoder = MagicMock(return_value="foo_cuvid")
+    opts, _ = mp.setAcceleration("foo", "yuv420p")
+    assert opts[:2] == ["-hwaccel", "cuda"]
+    assert "-vcodec" not in opts
+
+  def test_mpeg2video_selects_mpeg2_cuvid_via_synonym(self):
+    mp = self._make_mp_with_hwaccel(
+      hwaccels_available=["cuda"],
+      settings_hwaccels=["cuda"],
+      hwoutputfmt={"cuda": "nv12"},
+      codecs={"mpeg2video": {"decoders": ["mpeg2video", "mpeg2_cuvid"], "encoders": []}},
+      hwaccel_decoders=["mpeg2_cuvid"],
+    )
+    # force the fallback loop (no hwaccel_decoder pairing match)
+    mp.converter.ffmpeg.hwaccel_decoder = MagicMock(return_value="nomatch")
+    with patch("resources.mediaprocessor.Converter.decoder") as dec:
+      dec.return_value.supportsBitDepth.return_value = True
+      opts, _ = mp.setAcceleration("mpeg2video", "yuv420p")
+    assert opts[opts.index("-vcodec") + 1] == "mpeg2_cuvid"
+
   def test_hwdevice_appended_when_configured(self):
     mp = self._make_mp_with_hwaccel(
       hwaccels_available=["vaapi"],

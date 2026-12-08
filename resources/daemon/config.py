@@ -286,44 +286,13 @@ class PathConfigManager:
     # Only the daemon owns a cluster identity; CLI tools that borrow this class
     # for routing (repair.py, rename.py) must not write one into sma-ng.yml.
     self._persist_node_id = persist_node_id
-    self.path_rewrites = []
-    self.default_config = DEFAULT_PROCESS_CONFIG
-    self.default_args = []
-    self.api_key = None
-    self.basic_auth = None
-    self.trusted_networks = []
-    self.db_url = None
-    self.ffmpeg_dir = None
-    self.workers = 1
-    self.strict_routing = False
-    self.job_timeout_seconds = 0
-    self.shutdown_grace_seconds = 100
-    self.progress_log_interval = 60
-    self.smoke_test = False
-    self.recycle_bin_max_age_days = 3
-    self.job_dedupe_window_seconds = 21600
-    self.job_retention_days = 0
-    self.recycle_bin_min_free_gb = 50.0
-    self.recycle_bin_interval_seconds = 300
-    self.media_extensions = frozenset([".mp4", ".mkv", ".avi", ".mov", ".ts"])
-    self.scan_paths = []
-    from resources.config_schema import AuditSettings, ConfigWatchSettings
-
-    self.config_watch = ConfigWatchSettings()
-    self.audit_settings = AuditSettings()
+    # Pre-load values come from the schema defaults so DaemonConfig stays the
+    # single source of truth if config load is skipped or fails.
     self._config_file = None
-    self._node_id = None
-    self._log_ttl_days = 30
-    self._node_expiry_days: int = 0
-    self._log_archive_dir: str | None = None
-    self._log_archive_after_days: int = 0
-    self._log_delete_after_days: int = 0
-    self._storage_janitor_interval_seconds: int = 900
-    self._storage_janitor_max_age_seconds: int = 21600
-    self._storage_clear_on_start: bool = True
-    # Absolute base.converter.recycle-bin, resolved once per (re)load so the
-    # per-file is_recycle_bin_path check never re-reads sma-ng.yml.
-    self._recycle_bin: str | None = None
+    self._apply_smaconfig(SmaConfig(), DEFAULT_PROCESS_CONFIG)
+    # Without a config file only the --smoke-test flag may drive the smoke path;
+    # the schema's smoke-test: true must not run it or silence the janitor.
+    self.smoke_test = False
 
     self._loader = ConfigLoader(logger=self.log)
     self._cfg: SmaConfig | None = None  # validated config tree, populated by load_config

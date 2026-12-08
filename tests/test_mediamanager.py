@@ -7,16 +7,14 @@ import requests
 
 from resources.mediamanager import (
   REQUEST_TIMEOUT,
+  _build_session,
   api_command,
-  api_get,
-  api_put,
+  arr_request,
   build_api,
   downloaded_scan_via_arr,
   find_arr_instance,
   matching_arr_instances,
-  rename,
   rename_via_arr,
-  rescan,
   rescan_via_arr,
   wait_for_command,
 )
@@ -42,7 +40,7 @@ class TestBuildApi:
 
 
 class TestApiCommand:
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_posts_to_command_endpoint(self, mock_post):
     mock_post.return_value.json.return_value = {"id": 42, "status": "queued"}
     log = MagicMock()
@@ -50,14 +48,14 @@ class TestApiCommand:
     mock_post.assert_called_once_with("http://localhost:8989/api/v3/command", json={"name": "RescanSeries"}, headers={"X-Api-Key": "k"}, timeout=REQUEST_TIMEOUT)
     assert result["id"] == 42
 
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_unwraps_array_response(self, mock_post):
     mock_post.return_value.json.return_value = [{"id": 1, "status": "started"}]
     log = MagicMock()
     result = api_command("http://localhost:8989", {}, {}, log)
     assert result["id"] == 1
 
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_handles_non_indexable_response(self, mock_post):
     mock_post.return_value.json.return_value = {"id": 5, "status": "queued"}
     log = MagicMock()
@@ -67,7 +65,7 @@ class TestApiCommand:
 
 class TestWaitForCommand:
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_returns_true_when_completed(self, mock_get, mock_sleep):
     mock_get.return_value.json.return_value = {"status": "completed"}
     log = MagicMock()
@@ -75,14 +73,14 @@ class TestWaitForCommand:
     mock_sleep.assert_not_called()
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_returns_true_on_complete(self, mock_get, mock_sleep):
     mock_get.return_value.json.return_value = {"status": "complete"}
     log = MagicMock()
     assert wait_for_command("http://localhost:8989", {}, 42, log) is True
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_polls_until_completed(self, mock_get, mock_sleep):
     mock_get.return_value.json.side_effect = [
       {"status": "started"},
@@ -94,7 +92,7 @@ class TestWaitForCommand:
     assert mock_sleep.call_count == 2
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_backoff_doubles_up_to_max(self, mock_get, mock_sleep):
     mock_get.return_value.json.side_effect = [{"status": "started"}] * 5 + [{"status": "completed"}]
     wait_for_command("http://localhost:8989", {}, 42, MagicMock(), timeout=1000, delay=2, max_delay=10)
@@ -104,7 +102,7 @@ class TestWaitForCommand:
     now = [0.0]
     return now, (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
 
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_returns_false_on_timeout_and_logs_last_status(self, mock_get):
     now, clock, sleep = self._fake_clock()
     mock_get.return_value.json.return_value = {"status": "started"}
@@ -115,7 +113,7 @@ class TestWaitForCommand:
     assert "started" in log.warning.call_args.args[0]
     assert "300" in log.warning.call_args.args[0]
 
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_slow_command_completing_within_budget(self, mock_get):
     now, clock, sleep = self._fake_clock()
     mock_get.return_value.json.side_effect = lambda: {"status": "completed" if now[0] >= 120 else "started"}
@@ -124,7 +122,7 @@ class TestWaitForCommand:
 
   @pytest.mark.parametrize("state", ["failed", "aborted", "cancelled", "orphaned", "Failed"])
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_terminal_state_stops_early_and_logs_status(self, mock_get, mock_sleep, state):
     mock_get.return_value.json.return_value = {"status": state}
     log = MagicMock()
@@ -133,7 +131,7 @@ class TestWaitForCommand:
     assert state.lower() in log.warning.call_args.args[0]
 
   @patch("resources.mediamanager.time.sleep")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_http_error_on_poll_is_retried(self, mock_get, mock_sleep):
     ok = MagicMock()
     ok.json.return_value = {"status": "completed"}
@@ -142,7 +140,7 @@ class TestWaitForCommand:
     assert wait_for_command("http://localhost:8989", {}, 42, log) is True
     assert log.warning.call_count == 2
 
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_persistent_http_error_times_out_false(self, mock_get):
     now, clock, sleep = self._fake_clock()
     mock_get.side_effect = requests.ConnectionError("down")
@@ -152,72 +150,120 @@ class TestWaitForCommand:
     assert "unknown" in log.warning.call_args.args[0]
 
 
-class TestApiGet:
-  @patch("resources.mediamanager.requests.get")
-  def test_gets_endpoint(self, mock_get):
-    mock_get.return_value.json.return_value = [{"id": 1}]
-    log = MagicMock()
-    result = api_get("http://localhost:8989", {"X-Api-Key": "k"}, "series", log)
-    mock_get.assert_called_once_with("http://localhost:8989/api/v3/series", headers={"X-Api-Key": "k"}, timeout=REQUEST_TIMEOUT)
-    assert result == [{"id": 1}]
-
-
-class TestApiPut:
-  @patch("resources.mediamanager.requests.put")
-  def test_puts_data(self, mock_put):
-    mock_put.return_value.json.return_value = {"id": 1, "monitored": True}
-    log = MagicMock()
-    result = api_put("http://localhost:8989", {}, "series/1", {"monitored": True}, log)
-    mock_put.assert_called_once()
-    assert result["monitored"] is True
-
-
-class TestRescan:
-  @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.api_command")
-  def test_calls_command_and_waits(self, mock_cmd, mock_wait):
-    mock_cmd.return_value = {"id": 10}
-    mock_wait.return_value = True
-    log = MagicMock()
-    result = rescan("http://localhost:8989", {}, "RescanSeries", "seriesId", 123, log)
-    mock_cmd.assert_called_once_with("http://localhost:8989", {}, {"name": "RescanSeries", "seriesId": 123}, log)
-    mock_wait.assert_called_once_with("http://localhost:8989", {}, 10, log)
-    assert result is True
-
-
-class TestRename:
-  @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.api_command")
-  def test_rename_with_file_id(self, mock_cmd, mock_wait):
-    mock_cmd.return_value = {"id": 20}
-    log = MagicMock()
-    rename("http://localhost:8989", {}, 55, "RenameFiles", "RenameSeries", "seriesId", 123, log)
-    payload = mock_cmd.call_args[0][2]
-    assert payload["name"] == "RenameFiles"
-    assert payload["files"] == [55]
-    assert payload["seriesId"] == 123
-
-  @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.api_command")
-  def test_rename_without_file_id(self, mock_cmd, mock_wait):
-    mock_cmd.return_value = {"id": 21}
-    log = MagicMock()
-    rename("http://localhost:8989", {}, None, "RenameFiles", "RenameSeries", "seriesId", 123, log)
-    payload = mock_cmd.call_args[0][2]
-    assert payload["name"] == "RenameSeries"
-    assert payload["seriesIds"] == [123]
-
-
-def _make_response(data):
+def _make_response(data, status=200):
   mock = MagicMock()
   mock.json.return_value = data
+  mock.status_code = status
+  mock.ok = status < 400
   return mock
+
+
+class TestArrRequest:
+  """Failures are logged on one line and return None; nothing raises (SMANG-101)."""
+
+  @pytest.mark.parametrize("status", [401, 404, 500])
+  @patch("resources.mediamanager._SESSION.get")
+  def test_http_error_status_logged_once_returns_none(self, mock_get, status):
+    mock_get.return_value = _make_response({"message": "Unauthorized"}, status)
+    log = MagicMock()
+    assert arr_request("get", "http://h/api/v3/series", log, headers={}) is None
+    msg = log.warning.call_args.args[0]
+    assert "HTTP %d" % status in msg
+    assert "\n" not in msg
+    assert log.warning.call_count == 1
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_html_error_page_logged_without_exception(self, mock_get):
+    resp = _make_response(None)
+    resp.json.side_effect = ValueError("Expecting value")
+    resp.text = "<html>\n<body>Bad gateway</body>\n</html>"
+    mock_get.return_value = resp
+    log = MagicMock()
+    assert arr_request("get", "http://h/api/v3/series", log) is None
+    msg = log.warning.call_args.args[0]
+    assert "non-JSON" in msg and "\n" not in msg
+    log.exception.assert_not_called()
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_connection_error_logs_class_name(self, mock_get):
+    mock_get.side_effect = requests.ConnectionError("secret-host refused")
+    log = MagicMock()
+    assert arr_request("get", "http://h/api/v3/series", log) is None
+    assert "ConnectionError" in log.warning.call_args.args[0]
+    assert "secret-host" not in log.warning.call_args.args[0]
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_success_returns_json(self, mock_get):
+    mock_get.return_value = _make_response([{"id": 1}])
+    assert arr_request("get", "http://h/x", MagicMock()) == [{"id": 1}]
+    assert mock_get.call_args.kwargs["timeout"] == REQUEST_TIMEOUT
+
+
+class TestSessionRetryPolicy:
+  def test_retries_gateway_errors_on_idempotent_methods_only(self):
+    retry = _build_session().get_adapter("http://h").max_retries
+    assert set(retry.status_forcelist) == {502, 503, 504}
+    assert retry.allowed_methods is not None and "POST" not in retry.allowed_methods
+    assert "GET" in retry.allowed_methods
+    assert _build_session().get_adapter("https://h").max_retries.total == 2
+
+
+class TestArrFailureNeverRaises:
+  @pytest.mark.parametrize("status", [401, 404])
+  @patch("resources.mediamanager._SESSION.post")
+  def test_api_command_http_error_returns_none(self, mock_post, status):
+    mock_post.return_value = _make_response({"message": "nope"}, status)
+    assert api_command("http://h", {}, {"name": "X"}, MagicMock()) is None
+
+  @pytest.mark.parametrize("status", [401, 404])
+  @patch("resources.mediamanager._SESSION.get")
+  @patch("resources.mediamanager._SESSION.post")
+  def test_rescan_via_arr_http_error_returns_none(self, mock_post, mock_get, status):
+    mock_get.return_value = _make_response([{"id": 3, "path": "/tv/Show"}])
+    mock_post.return_value = _make_response({"message": "nope"}, status)
+    log = MagicMock()
+    assert rescan_via_arr("http://h", {}, "sonarr", "/tv/Show/e.mkv", log) is None
+    log.exception.assert_not_called()
+
+  @patch("resources.mediamanager._SESSION.post")
+  def test_downloaded_scan_html_page_returns_none(self, mock_post):
+    resp = _make_response(None)
+    resp.json.side_effect = ValueError("html")
+    mock_post.return_value = resp
+    log = MagicMock()
+    assert downloaded_scan_via_arr("http://h", {}, "radarr", "/m/f.mp4", log) is None
+    log.exception.assert_not_called()
+
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
+  def test_rename_command_rejected_returns_none_without_keyerror(self, mock_get, mock_post):
+    mock_get.side_effect = [
+      _make_response({"series": {"id": 10}}),
+      _make_response([{"id": 5, "path": "/m/a.mp4"}]),
+    ]
+    mock_post.return_value = _make_response({"message": "Unauthorized"}, 401)
+    log = MagicMock()
+    assert rename_via_arr("http://h", {}, "sonarr", "/m/a.mp4", log) is None
+    log.exception.assert_not_called()
+
+  @patch("resources.mediamanager._SESSION.get")
+  def test_rename_file_list_404_returns_none(self, mock_get):
+    mock_get.side_effect = [_make_response({"series": {"id": 10}}), _make_response({"message": "x"}, 404)]
+    log = MagicMock()
+    assert rename_via_arr("http://h", {}, "sonarr", "/m/a.mp4", log) is None
+    log.exception.assert_not_called()
+
+  @patch("resources.mediamanager.time.sleep")
+  @patch("resources.mediamanager._SESSION.get")
+  def test_wait_for_command_poll_http_error_is_retried(self, mock_get, mock_sleep):
+    mock_get.side_effect = [_make_response({"message": "x"}, 503), _make_response({"status": "completed"})]
+    assert wait_for_command("http://h", {}, 1, MagicMock()) is True
 
 
 class TestRenameViaArr:
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_success(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"series": {"id": 10, "title": "Show"}, "episodes": [{"episodeNumber": 1}]}),
@@ -231,19 +277,20 @@ class TestRenameViaArr:
     assert result == "/tv/Show/Show - S01E01.mp4"
 
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_no_series_found(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"series": None}),
+      _make_response([]),
     ]
     log = MagicMock()
     result = rename_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Show/S01E01.mp4", log)
     assert result is None
 
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_no_matching_file(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"series": {"id": 10, "title": "Show"}, "episodes": [{"episodeNumber": 1}]}),
@@ -254,8 +301,8 @@ class TestRenameViaArr:
     assert result is None
 
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_command_fails(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"series": {"id": 10, "title": "Show"}, "episodes": [{"episodeNumber": 1}]}),
@@ -268,8 +315,8 @@ class TestRenameViaArr:
     assert result is None
 
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_success(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"movie": {"id": 20, "title": "Film"}}),
@@ -283,8 +330,8 @@ class TestRenameViaArr:
     assert result == "/movies/Film (2020).mp4"
 
   @patch("resources.mediamanager.wait_for_command")
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_moviefile_as_dict(self, mock_get, mock_post, mock_wait):
     mock_get.side_effect = [
       _make_response({"movie": {"id": 20, "title": "Film"}}),
@@ -297,7 +344,7 @@ class TestRenameViaArr:
     result = rename_via_arr("http://localhost:8989", {}, "radarr", "/movies/Film.mp4", log)
     assert result == "/movies/Film (2020).mp4"
 
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_exception_returns_none(self, mock_get):
     mock_get.side_effect = Exception("network error")
     log = MagicMock()
@@ -312,8 +359,8 @@ class TestRenameViaArr:
     ],
   )
   @patch("resources.mediamanager.wait_for_command", return_value=True)
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_requests_per_arr_type(self, mock_get, mock_post, mock_wait, arr_type, parse_body, files_endpoint, id_field, media_id):
     mock_get.side_effect = [
       _make_response(parse_body),
@@ -329,8 +376,8 @@ class TestRenameViaArr:
     assert mock_post.call_args.kwargs["json"] == {"name": "RenameFiles", id_field: media_id, "files": [5]}
 
   @patch("resources.mediamanager.wait_for_command", return_value=True)
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_episodefile_as_dict(self, mock_get, mock_post, mock_wait):
     """Behaviour change (SMANG-32): a single-record dict is accepted for Sonarr too, as it was for Radarr."""
     mock_get.side_effect = [
@@ -344,9 +391,50 @@ class TestRenameViaArr:
     log.exception.assert_not_called()
 
 
+class TestRenameViaArrNumericTitle:
+  """rename_via_arr must use the full id fallback chain, not the title parser alone (SMANG-98)."""
+
+  @patch("resources.mediamanager.wait_for_command", return_value=True)
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
+  def test_numeric_title_resolved_by_library_path(self, mock_get, mock_post, mock_wait):
+    ep = "/tv/Blade Runner 2099 (2026)/Season 01/Blade Runner 2099 (2026) - S01E01.mp4"
+    new = "/tv/Blade Runner 2099 (2026)/Season 01/Blade Runner 2099 - S01E01 - Hades.mp4"
+    routes = {
+      "/api/v3/parse": {"series": None, "episodes": []},
+      "/api/v3/series": [{"id": 1, "path": "/tv/Blade Runner"}, {"id": 2116, "path": "/tv/Blade Runner 2099 (2026)"}],
+      "/api/v3/episodefile/55": {"id": 55, "path": new},
+      "/api/v3/episodefile": [{"id": 55, "path": ep}],
+    }
+
+    def _get(url, headers=None, params=None, timeout=None):
+      for key, data in routes.items():
+        if url.endswith(key):
+          return _make_response(data)
+      raise AssertionError(url)
+
+    mock_get.side_effect = _get
+    mock_post.return_value = _make_response({"id": 9})
+    assert rename_via_arr("http://h", {}, "sonarr", ep, MagicMock()) == new
+    assert mock_post.call_args.kwargs["json"] == {"name": "RenameFiles", "seriesId": 2116, "files": [55]}
+
+  @patch("resources.mediamanager.wait_for_command", return_value=True)
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
+  def test_external_id_passed_through(self, mock_get, mock_post, mock_wait):
+    mock_get.side_effect = [
+      _make_response([{"id": 2116}]),
+      _make_response([{"id": 55, "path": "/tv/S/e.mp4"}]),
+      _make_response({"id": 55, "path": "/tv/S/new.mp4"}),
+    ]
+    mock_post.return_value = _make_response({"id": 9})
+    assert rename_via_arr("http://h", {}, "sonarr", "/tv/S/e.mp4", MagicMock(), tvdbid="424855") == "/tv/S/new.mp4"
+    assert mock_get.call_args_list[0].kwargs["params"] == {"tvdbId": "424855"}
+
+
 class TestRescanViaArr:
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_issues_rescan_series(self, mock_get, mock_post):
     mock_get.return_value = _make_response({"series": {"id": 10, "title": "Show"}})
     mock_post.return_value = _make_response({"id": 99, "status": "queued"})
@@ -357,8 +445,8 @@ class TestRescanViaArr:
     assert body["name"] == "RescanSeries"
     assert body["seriesId"] == 10
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_issues_rescan_movie(self, mock_get, mock_post):
     mock_get.return_value = _make_response({"movie": {"id": 42, "title": "Film"}})
     mock_post.return_value = _make_response({"id": 17, "status": "queued"})
@@ -369,15 +457,15 @@ class TestRescanViaArr:
     assert body["name"] == "RescanMovie"
     assert body["movieIds"] == [42]
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_unmatched_series_returns_none(self, mock_get, mock_post):
     mock_get.return_value = _make_response({"series": None})
     log = MagicMock()
     assert rescan_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Unknown.mkv", log) is None
     mock_post.assert_not_called()
 
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.get")
   def test_exception_returns_none(self, mock_get):
     mock_get.side_effect = Exception("network error")
     log = MagicMock()
@@ -385,7 +473,7 @@ class TestRescanViaArr:
 
 
 class TestDownloadedScanViaArr:
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_sonarr_issues_downloaded_episodes_scan(self, mock_post):
     mock_post.return_value = _make_response({"id": 123, "status": "queued"})
     log = MagicMock()
@@ -396,7 +484,7 @@ class TestDownloadedScanViaArr:
     assert body["path"] == "/tv/Show/S01E01.mp4"
     assert body["importMode"] == "Move"
 
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_radarr_issues_downloaded_movies_scan(self, mock_post):
     mock_post.return_value = _make_response({"id": 456, "status": "queued"})
     log = MagicMock()
@@ -407,7 +495,7 @@ class TestDownloadedScanViaArr:
     assert body["path"] == "/movies/Film/Film.mp4"
     assert body["importMode"] == "Move"
 
-  @patch("resources.mediamanager.requests.post")
+  @patch("resources.mediamanager._SESSION.post")
   def test_exception_returns_none(self, mock_post):
     mock_post.side_effect = Exception("network error")
     log = MagicMock()
@@ -497,8 +585,8 @@ class TestRescanViaArrLookup:
 
     return _get
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_resolves_series_by_tvdbid_before_parse(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url({"/api/v3/series": [{"id": 2116, "tvdbId": 424855, "path": "/tv/Blade Runner 2099 (2026)"}]})
     mock_post.return_value = _make_response({"id": 5, "status": "queued"})
@@ -511,8 +599,8 @@ class TestRescanViaArrLookup:
     assert series_call.kwargs["params"] == {"tvdbId": "424855"}
     assert not any(c.args[0].endswith("/api/v3/parse") for c in mock_get.call_args_list)
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_falls_back_to_series_path_when_parse_fails(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url(
       {
@@ -529,8 +617,8 @@ class TestRescanViaArrLookup:
     assert cmd_id == 6
     assert mock_post.call_args[1]["json"] == {"name": "RescanSeries", "seriesId": 2116}
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_unknown_tvdbid_falls_back_to_parse(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url({"/api/v3/series": [], "/api/v3/parse": {"series": {"id": 10}}})
     mock_post.return_value = _make_response({"id": 7, "status": "queued"})
@@ -538,8 +626,8 @@ class TestRescanViaArrLookup:
     assert rescan_via_arr("http://localhost:8989", {}, "sonarr", "/tv/Show/S01E01.mp4", log, tvdbid="1") == 7
     assert mock_post.call_args[1]["json"]["seriesId"] == 10
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_sonarr_no_match_anywhere_returns_none(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url({"/api/v3/parse": {"series": None}, "/api/v3/series": [{"id": 1, "path": "/tv/Other"}]})
     log = MagicMock()
@@ -547,8 +635,8 @@ class TestRescanViaArrLookup:
     mock_post.assert_not_called()
     assert "could not resolve series" in log.warning.call_args[0][0]
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_resolves_movie_by_tmdbid_before_parse(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url({"/api/v3/movie": [{"id": 42, "tmdbId": 335984, "path": "/movies/Film (2017)"}]})
     mock_post.return_value = _make_response({"id": 8, "status": "queued"})
@@ -559,8 +647,8 @@ class TestRescanViaArrLookup:
     assert mock_get.call_args_list[0].kwargs["params"] == {"tmdbId": 335984}
     assert not any(c.args[0].endswith("/api/v3/parse") for c in mock_get.call_args_list)
 
-  @patch("resources.mediamanager.requests.post")
-  @patch("resources.mediamanager.requests.get")
+  @patch("resources.mediamanager._SESSION.post")
+  @patch("resources.mediamanager._SESSION.get")
   def test_radarr_falls_back_to_movie_path_when_parse_fails(self, mock_get, mock_post):
     mock_get.side_effect = self._get_by_url({"/api/v3/parse": {"movie": None}, "/api/v3/movie": [{"id": 42, "path": "/movies/Film (2017)"}]})
     mock_post.return_value = _make_response({"id": 9, "status": "queued"})

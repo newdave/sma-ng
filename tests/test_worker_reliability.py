@@ -90,11 +90,68 @@ class TestWatchdogTimeout:
     media.write_bytes(b"")
     worker = _make_worker()
     worker.job_timeout_seconds = 0
-    worker.script_path = _write_script(tmp_path, "print('SMA_FINAL_OUTPUT: /out.mp4')\n")
+    worker.script_path = _write_script(tmp_path, 'print(\'SMA_EVENT {"path":"/out.mp4","type":"sma.final_output"}\')\n')
     success, final_output, _ = worker._run_conversion_inner(13, str(media), "/cfg.ini", [])
     assert success is True
     assert final_output == "/out.mp4"
     assert worker._abort_reason is None
+
+
+# A child that sends every event type through the real emitter, interleaved
+# with ordinary log output, the way manual.py does under --job-id.
+_EVENT_CHILD = """
+import sys
+sys.path.insert(0, %(root)r)
+from resources import child_events as ce
+child_events_on = "--job-id" in sys.argv
+ce.enable(child_events_on)
+print("SMA_LEVEL=INFO [t job:14] starting", flush=True)
+ce.emit(ce.JOB_SUMMARY, {"event": "sma.job.summary", "duration_seconds": 600.0, "source": {"video_codec": "hevc", "video_width": 3840}})
+ce.emit(ce.PROGRESS, ce.progress_payload("frame=  100 fps= 25 q=28.0 size=  5000kB time=00:01:00.50 bitrate= 900.0kbits/s speed=1.50x"))
+ce.emit(ce.FFMPEG_ATTEMPTS, {"event": "ffmpeg.attempts", "result": "ok", "encoder_name": "libx265", "encoder_backend": "software",
+        "attempts": [{"tier": "hw", "failure_class": "device_open_failed", "duration_ms": 5}, {"tier": "sw", "failure_class": None, "duration_ms": 9}],
+        "note": "x" * 3000})
+ce.emit(ce.OUTPUT_VERIFY, {"event": "output.verify", "failure_class": "output_verify_failed", "reason": "video streams 0 vs 1"})
+ce.emit(ce.FINAL_OUTPUT, {"path": "/library/Movie (2024) \\u00e9.mp4"})
+print("SMA_LEVEL=INFO [t job:14] done", flush=True)
+"""
+
+
+class TestChildEventChannelEndToEnd:
+  def test_every_event_type_reaches_the_worker_from_a_real_child(self, tmp_path):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    calls = []
+    worker = _make_worker()
+    worker.job_timeout_seconds = 0
+    worker.progress_log_interval = 0
+    worker._fallback_counter_callback = lambda *a: calls.append(a)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    worker.script_path = _write_script(tmp_path, _EVENT_CHILD % {"root": root})
+    progress_seen = []
+    real_build = worker._build_progress_payload
+
+    def spy(*a, **k):
+      progress_seen.append(real_build(*a, **k))
+      return progress_seen[-1]
+
+    worker._build_progress_payload = spy
+    with mock.patch.object(worker.config_log_manager.get_logger.return_value, "log") as log_line:
+      success, final_output, duration = worker._run_conversion_inner(14, str(media), "/cfg.ini", [])
+    assert success is True
+    assert final_output == "/library/Movie (2024) é.mp4"
+    assert duration == 600.0
+    assert worker._job_telemetry == {"source_video_codec": "hevc", "source_video_width": 3840, "source_duration_seconds": 600.0}
+    # The >1024-char attempts frame is not truncated: both tiers and the encoder arrive.
+    assert calls == [("hw", "sw", "device_open_failed")]
+    assert (worker._last_encoder_name, worker._last_encoder_backend) == ("libx265", "software")
+    assert worker._last_attempt_failure_class == "output_verify_failed"
+    assert worker._last_verify_reason == "video streams 0 vs 1"
+    assert progress_seen[0]["timecode"] == "00:01:00"
+    assert progress_seen[0]["percent"] == 10.0
+    assert progress_seen[0]["bitrate"] == "900.0k"
+    # Only the two human log lines are re-logged; frames never are.
+    assert [c.args[1] for c in log_line.call_args_list] == ["[t job:14] starting", "[t job:14] done"]
 
 
 @posix_only
@@ -406,7 +463,7 @@ class TestOutputLoopFailure:
     media.write_bytes(b"")
     worker = _make_worker()
     worker.job_timeout_seconds = 0
-    body = "import sys\nsys.stdout.buffer.write(b'name \\xff\\xfe bad\\n')\nprint('SMA_FINAL_OUTPUT: /out.mp4', flush=True)\n"
+    body = 'import sys\nsys.stdout.buffer.write(b\'name \\xff\\xfe bad\\n\')\nprint(\'SMA_EVENT {"path":"/out.mp4","type":"sma.final_output"}\', flush=True)\n'
     worker.script_path = _write_script(tmp_path, body)
     success, final_output, _ = worker._run_conversion_inner(21, str(media), "/cfg.ini", [])
     assert success is True
@@ -417,7 +474,7 @@ class TestOutputLoopFailure:
     media.write_bytes(b"")
     worker = _make_worker()
     worker.job_timeout_seconds = 0
-    worker.script_path = _write_script(tmp_path, "import time\nprint('sma.job.summary {}', flush=True)\ntime.sleep(120)\n")
+    worker.script_path = _write_script(tmp_path, 'import time\nprint(\'SMA_EVENT {"type":"sma.job.summary"}\', flush=True)\ntime.sleep(120)\n')
     real_popen = worker_mod.subprocess.Popen
     spawned = []
 
@@ -429,7 +486,7 @@ class TestOutputLoopFailure:
     started = time.monotonic()
     with (
       mock.patch.object(worker_mod.subprocess, "Popen", side_effect=_popen),
-      mock.patch.object(worker, "_record_job_summary", side_effect=RuntimeError("boom")),
+      mock.patch.object(worker, "_record_child_event", side_effect=RuntimeError("boom")),
     ):
       success, _, _ = worker._run_conversion_inner(22, str(media), "/cfg.ini", [])
     assert success is False

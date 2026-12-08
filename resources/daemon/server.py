@@ -149,6 +149,23 @@ class DaemonServer(ThreadingHTTPServer):
     # key: (from_tier, to_tier, reason) -> count
     self.fallback_counters: dict[tuple[str, str, str], int] = {}
 
+    # Optional start-up removal of leftover SMA temp files (*.sma, *.smatmp,
+    # zero-byte *.mp4) from the output directory. Opt-in (default off), never
+    # touches other files, and runs before the worker pool so no job of this
+    # node can be writing there yet. Skipped under --smoke-test.
+    clear_dir = path_config_manager.output_directory
+    if clear_dir and path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
+      try:
+        freed = storage.clear_output_directory(clear_dir, path_config_manager.temp_extension)
+        logger.info(
+          json.dumps(
+            {"event": "storage.clear_on_start", "output_dir": clear_dir, "freed_bytes": freed},
+            sort_keys=True,
+          )
+        )
+      except Exception:
+        logger.exception("storage.clear_on_start failed for %s" % clear_dir)
+
     # Start worker threads via WorkerPool — each worker gets its own Event
     # so workers never race to clear a shared flag.
     self.worker_pool = WorkerPool(
@@ -187,20 +204,6 @@ class DaemonServer(ThreadingHTTPServer):
         self.node_id,
         lambda: storage.output_dir_usage(path_config_manager.output_directory),
       )
-      # Optional fresh-start wipe of the output-directory so leftover
-      # partials from a prior daemon don't waste disk (SMA-NG can't
-      # resume transcodes across restarts). Skipped under --smoke-test.
-      if path_config_manager.storage_clear_on_start and not path_config_manager.smoke_test:
-        try:
-          freed = storage.clear_output_directory(output_dir)
-          logger.info(
-            json.dumps(
-              {"event": "storage.clear_on_start", "output_dir": output_dir, "freed_bytes": freed},
-              sort_keys=True,
-            )
-          )
-        except Exception:
-          logger.exception("storage.clear_on_start failed for %s" % output_dir)
 
     # Start heartbeat thread (only does real work with PostgreSQL backend)
     self.heartbeat_thread = HeartbeatThread(
@@ -408,11 +411,27 @@ class DaemonServer(ThreadingHTTPServer):
     Returns True if the job was cancelled (either by killing a running process
     or by marking a pending job as cancelled in the database).
     """
-    process = self._job_processes.get(job_id)
     # Mark the row first so the worker's guarded complete/fail is discarded.
     cancelled = self.job_db.cancel_job(job_id)
+    return self._stop_job_process(job_id) or cancelled
+
+  def cancel_jobs(self, job_ids):
+    """Cancel many jobs with one set-based DB update, then stop the processes of those that were running.
+
+    Returns the ids cancelled (rows updated, or running processes stopped).
+    """
+    ids = list(job_ids)
+    cancelled = set(self.job_db.cancel_jobs(ids))
+    for job_id in ids:
+      if self._stop_job_process(job_id):
+        cancelled.add(job_id)
+    return [j for j in ids if j in cancelled]
+
+  def _stop_job_process(self, job_id):
+    """Kill the process tree of a running job. Returns True when a process was found."""
+    process = self._job_processes.get(job_id)
     if process is None:
-      return cancelled
+      return False
     # Hand the kill to the owning worker's watchdog (kills manual.py and its
     # ffmpeg child); fall back to a background tree-kill if no worker owns it.
     pool = getattr(self, "worker_pool", None)
