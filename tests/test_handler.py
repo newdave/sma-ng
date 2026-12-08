@@ -1749,19 +1749,22 @@ class TestBulkJobsAction:
 
   def test_requeue_succeeds_and_notifies(self):
     h = self._make({"action": "requeue", "ids": [1, 2]})
-    h.server.job_db.get_job.side_effect = lambda jid: {"id": jid, "status": "failed"}
-    h.server.job_db.requeue_job.return_value = True
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "failed"}}
+    h.server.job_db.requeue_jobs.return_value = [1, 2]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["action"] == "requeue"
     assert body["succeeded"] == [1, 2]
     assert body["skipped"] == []
+    h.server.job_db.get_job_statuses.assert_called_once_with([1, 2])
+    h.server.job_db.requeue_jobs.assert_called_once_with([1, 2])
+    h.server.job_db.get_job.assert_not_called()
     h.server.notify_workers.assert_called_once()
 
   def test_requeue_skips_non_failed_jobs(self):
     h = self._make({"action": "requeue", "ids": [1, 2]})
-    h.server.job_db.get_job.side_effect = lambda jid: {"id": jid, "status": "completed" if jid == 2 else "failed"}
-    h.server.job_db.requeue_job.side_effect = lambda jid: jid == 1
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "completed"}}
+    h.server.job_db.requeue_jobs.return_value = [1]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == [1]
@@ -1769,31 +1772,34 @@ class TestBulkJobsAction:
 
   def test_requeue_not_found_marked(self):
     h = self._make({"action": "requeue", "ids": [99]})
-    h.server.job_db.get_job.return_value = None
+    h.server.job_db.get_job_statuses.return_value = {}
+    h.server.job_db.requeue_jobs.return_value = []
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == []
     assert body["not_found"] == [99]
+    h.server.notify_workers.assert_not_called()
 
   def test_cancel_succeeds(self):
     h = self._make({"action": "cancel", "ids": [5]})
-    h.server.job_db.get_job.return_value = {"id": 5, "status": "running"}
-    h.server.cancel_job.return_value = True
+    h.server.job_db.get_job_statuses.return_value = {5: {"id": 5, "status": "running"}}
+    h.server.cancel_jobs.return_value = [5]
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["succeeded"] == [5]
+    h.server.cancel_jobs.assert_called_once_with([5])
 
   def test_cancel_skips_completed(self):
     h = self._make({"action": "cancel", "ids": [5]})
-    h.server.job_db.get_job.return_value = {"id": 5, "status": "completed"}
-    h.server.cancel_job.return_value = False
+    h.server.job_db.get_job_statuses.return_value = {5: {"id": 5, "status": "completed"}}
+    h.server.cancel_jobs.return_value = []
     h._post_jobs_bulk()
     body = _get_response_body(h)
     assert body["skipped"] == [{"id": 5, "reason": "not_cancellable", "status": "completed"}]
 
   def test_delete_calls_db_and_returns_deleted_ids(self):
     h = self._make({"action": "delete", "ids": [1, 2, 3]})
-    h.server.job_db.get_job.return_value = {"id": 1, "status": "completed"}
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "completed"}}
     h.server.job_db.delete_jobs.return_value = [1, 3]
     h._post_jobs_bulk()
     body = _get_response_body(h)
@@ -1805,7 +1811,7 @@ class TestBulkJobsAction:
     """Running subprocesses must be cancelled before their rows disappear
     so we don't orphan the ffmpeg child process."""
     h = self._make({"action": "delete", "ids": [7]})
-    h.server.job_db.get_job_status.return_value = {"id": 7, "status": "running"}
+    h.server.job_db.get_job_statuses.return_value = {7: {"id": 7, "status": "running"}}
     h.server.job_db.delete_jobs.return_value = [7]
     h._post_jobs_bulk()
     h.server.cancel_job.assert_called_with(7)
@@ -2776,12 +2782,8 @@ class TestBulkJobActions:
   def test_requeue_partitions_results(self):
     body = json.dumps({"action": "requeue", "ids": [1, 2, 3]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job.side_effect = [
-      {"id": 1, "status": "failed"},
-      {"id": 2, "status": "completed"},
-      None,
-    ]
-    h.server.job_db.requeue_job.side_effect = [True, False]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "failed"}, 2: {"id": 2, "status": "completed"}}
+    h.server.job_db.requeue_jobs.return_value = [1]
     h._post_jobs_bulk()
     assert h._response_code == 200
     body = _get_response_body(h)
@@ -2792,11 +2794,8 @@ class TestBulkJobActions:
   def test_cancel_partitions_results(self):
     body = json.dumps({"action": "cancel", "ids": [1, 2]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job.side_effect = [
-      {"id": 1, "status": "running"},
-      {"id": 2, "status": "completed"},
-    ]
-    h.server.cancel_job.side_effect = [True, False]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "running"}, 2: {"id": 2, "status": "completed"}}
+    h.server.cancel_jobs.return_value = [1]
     h._post_jobs_bulk()
     assert h._response_code == 200
     body = _get_response_body(h)
@@ -2806,10 +2805,7 @@ class TestBulkJobActions:
   def test_delete_cancels_running_first(self):
     body = json.dumps({"action": "delete", "ids": [1, 2]}).encode()
     h = _make_handler(method="POST", body=body, headers={"Content-Length": str(len(body))})
-    h.server.job_db.get_job_status.side_effect = [
-      {"id": 1, "status": "running"},
-      {"id": 2, "status": "failed"},
-    ]
+    h.server.job_db.get_job_statuses.return_value = {1: {"id": 1, "status": "running"}, 2: {"id": 2, "status": "failed"}}
     h.server.job_db.delete_jobs.return_value = [1, 2]
     h._post_jobs_bulk()
     assert h._response_code == 200

@@ -219,8 +219,8 @@ The node actions are described under [Node Management](#node-management). The `d
 caller from the optional `X-Actor` request header (default `admin-ui` or `api`).
 
 **`GET /jobs` parameters:** `status` is one of `pending`, `running`, `completed`, `failed` or `cancelled`. `search`
-matches part of the path; it ignores `offset` and returns at least 200 rows. `profile` (alias `library`) matches the
-routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
+matches part of the path, case-insensitively and literally (`%` and `_` are not wildcards); it ignores `offset` and returns at least 200 rows. `profile` (alias
+`library`) matches the routing profile that queued the job. `sort` is `created` (default, newest first), `created_asc`, `priority`, `profile`
 or `status`; an unknown value falls back to `created`. Rows use an explicit column list that omits `ffmpeg_stderr` and
 the captured `output` (up to 1 MiB each per job). Read them with `GET /jobs/<id>/ffmpeg-stderr` and
 `GET /jobs/<id>/output`. `limit` defaults to `100`, and values above `500` are clamped to `500`.

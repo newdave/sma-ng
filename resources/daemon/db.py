@@ -209,6 +209,19 @@ def _output_from_chunks(legacy, chunks, dropped):
   return _append_output_tail("".join([legacy or "", *chunks]), "", dropped)
 
 
+def _escape_like(text):
+  """Escape LIKE wildcards so a search term matches literally (use with ESCAPE '\\')."""
+  return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_ID_BATCH = 500
+
+
+def _id_batches(ids):
+  """Split *ids* into batches that stay far below SQLite's bound-variable limit."""
+  return [ids[i : i + _ID_BATCH] for i in range(0, len(ids), _ID_BATCH)]
+
+
 def _plan_output_read(dropped, legacy_len, chunk_sizes, offset):
   """Plan an incremental read of a job's output stream from byte *offset*.
 
@@ -1190,8 +1203,8 @@ class SQLiteJobDatabase:
       query += " AND config = ?"
       params.append(config)
     if path:
-      query += " AND LOWER(path) LIKE LOWER(?)"
-      params.append("%" + path + "%")
+      query += " AND LOWER(path) LIKE LOWER(?) ESCAPE '\\'"
+      params.append("%" + _escape_like(path) + "%")
     if profile:
       query += " AND request_profile = ?"
       params.append(profile)
@@ -1404,6 +1417,59 @@ class SQLiteJobDatabase:
       cancelled = cur.rowcount > 0
     if cancelled:
       self.log.info("Cancelled job %d" % job_id)
+    return cancelled
+
+  def get_job_statuses(self, job_ids):
+    """Return ``{id: polling-columns dict}`` for the ids that exist, in one query per 500 ids."""
+    ids = [int(j) for j in (job_ids or [])]
+    found = {}
+    with self._conn() as conn:
+      for part in _id_batches(ids):
+        marks = ", ".join("?" for _ in part)
+        for row in conn.execute("SELECT " + _JOB_STATUS_SELECT + " FROM jobs WHERE id IN (" + marks + ")", part):
+          found[row["id"]] = dict(row)
+    return found
+
+  def requeue_jobs(self, job_ids):
+    """Requeue the failed jobs among *job_ids* with set-based SQL. Returns the ids requeued."""
+    ids = [int(j) for j in (job_ids or [])]
+    requeued = []
+    with self._conn() as conn:
+      for part in _id_batches(ids):
+        marks = ", ".join("?" for _ in part)
+        failed = [r["id"] for r in conn.execute("SELECT id FROM jobs WHERE status = ? AND id IN (" + marks + ")", [STATUS_FAILED, *part]).fetchall()]
+        if not failed:
+          continue
+        fmarks = ", ".join("?" for _ in failed)
+        conn.execute(
+          "UPDATE jobs SET status = ?, worker_id = NULL, node_id = NULL, error = NULL, started_at = NULL, completed_at = NULL WHERE status = ? AND id IN (" + fmarks + ")",
+          [STATUS_PENDING, STATUS_FAILED, *failed],
+        )
+        requeued.extend(failed)
+      if requeued:
+        _backfill_request_profile(conn, is_sqlite=True)
+    if requeued:
+      self.log.info("Requeued %d failed jobs by id" % len(requeued))
+    return requeued
+
+  def cancel_jobs(self, job_ids):
+    """Cancel the pending or running jobs among *job_ids* with set-based SQL. Returns the ids cancelled."""
+    ids = [int(j) for j in (job_ids or [])]
+    cancelled = []
+    with self._conn() as conn:
+      for part in _id_batches(ids):
+        marks = ", ".join("?" for _ in part)
+        live = [r["id"] for r in conn.execute("SELECT id FROM jobs WHERE status IN (?, ?) AND id IN (" + marks + ")", [STATUS_PENDING, STATUS_RUNNING, *part]).fetchall()]
+        if not live:
+          continue
+        lmarks = ", ".join("?" for _ in live)
+        conn.execute(
+          "UPDATE jobs SET status = 'cancelled', error = 'Cancelled by user', completed_at = ? WHERE status IN (?, ?) AND id IN (" + lmarks + ")",
+          [_utc_now(), STATUS_PENDING, STATUS_RUNNING, *live],
+        )
+        cancelled.extend(live)
+    if cancelled:
+      self.log.info("Cancelled %d jobs by id" % len(cancelled))
     return cancelled
 
   def set_job_priority(self, job_id, priority):
@@ -2289,8 +2355,8 @@ class PostgreSQLJobDatabase:
       query += " AND config = %s"
       params.append(config)
     if path:
-      query += " AND path ILIKE %s"
-      params.append("%" + path + "%")
+      query += " AND path ILIKE %s ESCAPE '\\'"
+      params.append("%" + _escape_like(path) + "%")
     if profile:
       query += " AND request_profile = %s"
       params.append(profile)
@@ -3044,6 +3110,62 @@ class PostgreSQLJobDatabase:
         cancelled = cur.fetchone() is not None
     if cancelled:
       self.log.info("Cancelled job %d" % job_id)
+    return cancelled
+
+  def get_job_statuses(self, job_ids):
+    """Return ``{id: polling-columns dict}`` for the ids that exist, in one query."""
+    ids = [int(j) for j in (job_ids or [])]
+    if not ids:
+      return {}
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("SELECT " + _JOB_STATUS_SELECT + " FROM jobs WHERE id = ANY(%s)", (ids,))
+        return {row["id"]: dict(row) for row in cur.fetchall()}
+
+  def requeue_jobs(self, job_ids):
+    """Requeue the failed jobs among *job_ids* in one UPDATE. Returns the ids requeued."""
+    ids = [int(j) for j in (job_ids or [])]
+    if not ids:
+      return []
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(
+          """
+                    UPDATE jobs
+                    SET status = %s, worker_id = NULL, node_id = NULL,
+                        error = NULL, started_at = NULL, completed_at = NULL
+                    WHERE status = %s AND id = ANY(%s)
+                    RETURNING id
+                """,
+          (STATUS_PENDING, STATUS_FAILED, ids),
+        )
+        requeued = [row["id"] for row in cur.fetchall()]
+      if requeued:
+        _backfill_request_profile(conn, is_sqlite=False)
+    if requeued:
+      self.log.info("Requeued %d failed jobs by id" % len(requeued))
+    return requeued
+
+  def cancel_jobs(self, job_ids):
+    """Cancel the pending or running jobs among *job_ids* in one UPDATE. Returns the ids cancelled."""
+    ids = [int(j) for j in (job_ids or [])]
+    if not ids:
+      return []
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(
+          """
+                    UPDATE jobs
+                    SET status = 'cancelled', error = 'Cancelled by user',
+                        completed_at = NOW()
+                    WHERE id = ANY(%s) AND status IN (%s, %s)
+                    RETURNING id
+                """,
+          (ids, STATUS_PENDING, STATUS_RUNNING),
+        )
+        cancelled = [row["id"] for row in cur.fetchall()]
+    if cancelled:
+      self.log.info("Cancelled %d jobs by id" % len(cancelled))
     return cancelled
 
   def set_job_priority(self, job_id, priority):

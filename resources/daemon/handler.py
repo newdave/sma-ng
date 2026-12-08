@@ -1323,11 +1323,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(400, {"error": "ids must be integers"})
       return
 
+    # One query for every id instead of a read per id.
+    statuses = self.server.job_db.get_job_statuses(ids)
+
     if action == "delete":
       # Cancel any running subprocesses first so we don't orphan ffmpeg
       # children when their job rows disappear.
       for jid in ids:
-        current = self.server.job_db.get_job_status(jid)
+        current = statuses.get(jid)
         if current and current.get("status") == "running":
           try:
             self.server.cancel_job(jid)
@@ -1339,22 +1342,16 @@ class WebhookHandler(BaseHTTPRequestHandler):
       self.send_json_response(200, {"action": action, "succeeded": deleted, "skipped": [], "not_found": not_found})
       return
 
-    succeeded, skipped, not_found = [], [], []
-    for jid in ids:
-      job = self.server.job_db.get_job(jid)
-      if job is None:
-        not_found.append(jid)
-        continue
-      if action == "requeue":
-        if self.server.job_db.requeue_job(jid):
-          succeeded.append(jid)
-        else:
-          skipped.append({"id": jid, "reason": "not_failed", "status": job.get("status")})
-      else:  # cancel
-        if self.server.cancel_job(jid):
-          succeeded.append(jid)
-        else:
-          skipped.append({"id": jid, "reason": "not_cancellable", "status": job.get("status")})
+    found = [j for j in dict.fromkeys(ids) if j in statuses]
+    not_found = [j for j in ids if j not in statuses]
+    if action == "requeue":
+      done = set(self.server.job_db.requeue_jobs(found))
+      reason = "not_failed"
+    else:  # cancel
+      done = set(self.server.cancel_jobs(found))
+      reason = "not_cancellable"
+    succeeded = [j for j in found if j in done]
+    skipped = [{"id": j, "reason": reason, "status": statuses[j].get("status")} for j in found if j not in done]
 
     if action == "requeue" and succeeded:
       self.server.notify_workers()

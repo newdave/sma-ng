@@ -616,7 +616,7 @@ paths:
             type: string
         - name: search
           in: query
-          description: Match part of the job path. A search ignores offset and returns at least 200 rows.
+          description: Match part of the job path, case-insensitively; `%` and `_` match literally. A search ignores offset and returns at least 200 rows.
           schema:
             type: string
         - name: profile

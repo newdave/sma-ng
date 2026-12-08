@@ -161,6 +161,26 @@ class TestOutputTail:
     got, start, _ = db.get_job_output_since(job, len("chunk0\nchunk1\nchunk2\nchunk3\n"))
     assert (got, start) == ("chunk4\n", 28)
 
+  def test_bulk_requeue_cancel_statuses_are_set_based(self, tmp_path, monkeypatch):
+    monkeypatch.setattr(dbmod, "_ID_BATCH", 2)
+    db = _db(tmp_path)
+    jobs = [db.add_job("/m/%d.mkv" % n, "/c.yml") for n in range(5)]
+    for jid in jobs[:3]:
+      with db._conn() as conn:
+        conn.execute("UPDATE jobs SET status = 'failed' WHERE id = ?", (jid,))
+    with db._conn() as conn:
+      conn.execute("UPDATE jobs SET status = 'completed' WHERE id = ?", (jobs[3],))
+    statuses = db.get_job_statuses(jobs + [9999])
+    assert set(statuses) == set(jobs)
+    assert statuses[jobs[3]]["status"] == "completed"
+    assert db.requeue_jobs(jobs + [9999]) == jobs[:3]
+    assert db.requeue_jobs([]) == []
+    assert db.get_job_statuses(jobs[:3])[jobs[0]]["status"] == STATUS_PENDING
+    assert sorted(db.cancel_jobs(jobs + [9999])) == sorted([*jobs[:3], jobs[4]])
+    assert db.get_job_statuses([jobs[0]])[jobs[0]]["status"] == "cancelled"
+    assert db.get_job_statuses([jobs[3]])[jobs[3]]["status"] == "completed"
+    assert db.cancel_jobs([]) == []
+
   def test_get_job_status_narrow(self, tmp_path):
     db = _db(tmp_path)
     job = db.add_job("/m/a.mkv", "/c.yml", kind="repair")
@@ -348,6 +368,20 @@ class TestPostgreSQL:
     cur.fetchone.return_value = None
     assert db.get_job_output_since(4, 0) is None
 
+  def test_bulk_statements_use_any_and_returning(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.fetchall.return_value = [{"id": 1}, {"id": 2}]
+    with patch.object(dbmod, "_backfill_request_profile"):
+      assert db.requeue_jobs([1, 2, 3]) == [1, 2]
+    assert db.cancel_jobs([1, 2, 3]) == [1, 2]
+    sqls = [c.args[0] for c in cur.execute.call_args_list]
+    assert any("id = ANY(%s)" in q and "RETURNING id" in q and "status = %s" in q for q in sqls)
+    assert any("'cancelled'" in q and "id = ANY(%s)" in q for q in sqls)
+    cur.fetchall.return_value = [{"id": 1, "status": "failed"}]
+    assert db.get_job_statuses([1]) == {1: {"id": 1, "status": "failed"}}
+    assert db.get_job_statuses([]) == {} and db.requeue_jobs([]) == [] and db.cancel_jobs([]) == []
+
   def test_get_job_status_selects_narrow_columns(self):
     cur, modules = _pg()
     db = _pg_db(cur, modules)
@@ -378,3 +412,24 @@ def test_kind_default_for_old_callers(tmp_path, status):
   db = _db(tmp_path)
   job = db.add_job("/m/a.mkv", "/c.yml")
   assert db.get_job(job)["kind"] == "convert" and db.get_job(job)["status"] == status
+
+
+class TestSearchEscaping:
+  def test_like_wildcards_match_literally(self, tmp_path):
+    db = _db(tmp_path)
+    for name in ("/m/100%_done.mkv", "/m/1000x_done.mkv", "/m/a\\b.mkv", "/m/plain.mkv"):
+      db.add_job(name, "/c.yml")
+    assert [j["path"] for j in db.get_jobs(path="100%")] == ["/m/100%_done.mkv"]
+    assert [j["path"] for j in db.get_jobs(path="0%_d")] == ["/m/100%_done.mkv"]
+    assert [j["path"] for j in db.get_jobs(path="a\\b")] == ["/m/a\\b.mkv"]
+    assert db.get_jobs(path="%") == [j for j in db.get_jobs(path="%") if "%" in j["path"]]
+    assert len(db.get_jobs(path="PLAIN")) == 1
+
+  def test_postgres_search_escapes(self):
+    cur, modules = _pg()
+    db = _pg_db(cur, modules)
+    cur.fetchall.return_value = []
+    db.get_jobs(path="50%_x")
+    call = cur.execute.call_args_list[-1]
+    assert "ILIKE %s ESCAPE" in call.args[0]
+    assert "%50\\%\\_x%" in call.args[1]

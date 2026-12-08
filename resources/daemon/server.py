@@ -404,11 +404,27 @@ class DaemonServer(ThreadingHTTPServer):
     Returns True if the job was cancelled (either by killing a running process
     or by marking a pending job as cancelled in the database).
     """
-    process = self._job_processes.get(job_id)
     # Mark the row first so the worker's guarded complete/fail is discarded.
     cancelled = self.job_db.cancel_job(job_id)
+    return self._stop_job_process(job_id) or cancelled
+
+  def cancel_jobs(self, job_ids):
+    """Cancel many jobs with one set-based DB update, then stop the processes of those that were running.
+
+    Returns the ids cancelled (rows updated, or running processes stopped).
+    """
+    ids = list(job_ids)
+    cancelled = set(self.job_db.cancel_jobs(ids))
+    for job_id in ids:
+      if self._stop_job_process(job_id):
+        cancelled.add(job_id)
+    return [j for j in ids if j in cancelled]
+
+  def _stop_job_process(self, job_id):
+    """Kill the process tree of a running job. Returns True when a process was found."""
+    process = self._job_processes.get(job_id)
     if process is None:
-      return cancelled
+      return False
     # Hand the kill to the owning worker's watchdog (kills manual.py and its
     # ffmpeg child); fall back to a background tree-kill if no worker owns it.
     pool = getattr(self, "worker_pool", None)

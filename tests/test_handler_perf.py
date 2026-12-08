@@ -40,3 +40,18 @@ def test_arr_tag_labels_failure_cached_briefly():
     assert handler_mod._arr_tag_labels("http://s", "k") is None
     assert handler_mod._arr_tag_labels("http://s", "k") is None
   assert get.call_count == 1
+
+
+def test_server_cancel_jobs_is_one_db_call_and_stops_running_processes():
+  from resources.daemon.server import DaemonServer
+
+  server = DaemonServer.__new__(DaemonServer)
+  server.job_db = MagicMock()
+  server.job_db.cancel_jobs.return_value = [1, 2]
+  server._job_processes = {2: object(), 3: object()}
+  stopped = []
+  server._stop_job_process = lambda jid: stopped.append(jid) or jid in server._job_processes
+  assert server.cancel_jobs([1, 2, 3, 4]) == [1, 2, 3]
+  server.job_db.cancel_jobs.assert_called_once_with([1, 2, 3, 4])
+  server.job_db.cancel_job.assert_not_called()
+  assert stopped == [1, 2, 3, 4]
