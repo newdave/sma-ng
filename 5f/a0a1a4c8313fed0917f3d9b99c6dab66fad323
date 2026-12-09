@@ -1,0 +1,21 @@
+resources/daemon/db.py
+  s_63e285b2d0c829::t_4b6505dd607330 1619-1621
+tests/test_pg_pool.py
+  s_63e285b2d0c829::t_4b6505dd607330 131-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5fa0a1a4c8313fed0917f3d9b99c6dab66fad323",
+  "prompts": {},
+  "sessions": {
+    "s_63e285b2d0c829": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "734e8df7-0c66-48f2-9a18-a38e6d5e46d5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
