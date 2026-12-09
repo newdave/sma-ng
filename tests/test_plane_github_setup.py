@@ -63,8 +63,8 @@ class PlaneGithubSetupTests(unittest.TestCase):
       self.assertIn(want, calls)
     self.assertIn("acme/widgets", calls)
     self.assertNotIn("PLANE_DONE_STATE_ID", calls)
-    self.assertNotIn("PLANE_TOOLCHAIN_REF", calls)
-    self.assertNotIn("PLANE_MCP_URL", calls)
+    self.assertIn("PLANE_TOOLCHAIN_REF\n--body\n4322884ae8ab186d98b1836a03a7678e62c9bdbe", calls)
+    self.assertIn("PLANE_MCP_URL\n--body\nhttps://mcp.plane.so/http/api-key/mcp", calls)
     self.assertEqual((self.bin / "gh.stdin").read_text().strip(), SECRET)
     self.assertNotIn(SECRET, calls)
     self.assertNotIn(SECRET, r.stdout + r.stderr)
@@ -107,6 +107,17 @@ class PlaneGithubSetupTests(unittest.TestCase):
     self.assertIn("PLANE_WORKSPACE\n--body\nother", self.calls())
     self.assertNotIn("--body\nws\n", self.calls())
     self.assertIn("PLANE_DONE_STATE_ID\n--body\ndone-1", self.calls())
+
+  def test_toolchain_ref_can_be_overridden_but_must_be_a_full_sha(self):
+    new = "a" * 40
+    r = self.run_script(env={"PLANE_BOT_API_KEY": SECRET, "PLANE_TOOLCHAIN_REF": new})
+    self.assertEqual(r.returncode, 0, r.stderr)
+    self.assertIn(f"PLANE_TOOLCHAIN_REF\n--body\n{new}", self.calls())
+    self.setUp()
+    r = self.run_script(env={"PLANE_BOT_API_KEY": SECRET, "PLANE_TOOLCHAIN_REF": "v0.11.0"})
+    self.assertNotEqual(r.returncode, 0)
+    self.assertIn("PLANE_TOOLCHAIN_REF", r.stderr)
+    self.assertEqual(self.calls(), "")
 
   def test_missing_workspace_is_required(self):
     (self.proj / "config/local.env").write_text("PLANE_PROJECT=p\n")

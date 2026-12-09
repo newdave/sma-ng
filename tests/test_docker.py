@@ -809,7 +809,6 @@ NON_IMAGE_FILES = [
   ".mise/tasks/test/cov",
   "renovate.json",
   "scripts/plane.py",
-  "scripts/plane_event.py",
   "scripts/wiki_sync.py",
   "scripts/sync_agent_mirrors.py",
   "scripts/_lib.py",
