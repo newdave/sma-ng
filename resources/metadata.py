@@ -175,9 +175,14 @@ class Metadata:
       self.date = self.moviedata["release_date"]
       self.imdbid = self.externalids.get("imdb_id") or imdbid
     elif self.mediatype == MediaType.TV:
-      # Normalize episode to a list for multi-episode support
+      # Normalize episode to a list for multi-episode support. Sonarr hands
+      # episodes over in grab/import order, not numeric order (a season-pack
+      # import is a single arbitrary-order list); sort and dedupe here so
+      # every consumer of self.episode/self.episodes/self.episodedata_list
+      # (primary episode, joined multi-episode title, air date) agrees on
+      # episode 1 being first, instead of each needing to re-sort defensively.
       if isinstance(episode, list):
-        self.episodes = [int(e) for e in episode if e is not None]
+        self.episodes = sorted({int(e) for e in episode if e is not None})
       else:
         if episode is None:
           raise ValueError("episode is required for TV mediatype")
