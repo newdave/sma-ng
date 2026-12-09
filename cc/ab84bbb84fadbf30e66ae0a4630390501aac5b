@@ -1,0 +1,21 @@
+resources/metadata.py
+  s_96680baba0d6fc::t_a96ea390eabefc 178-183,185
+tests/test_metadata.py
+  s_96680baba0d6fc::t_f0de4cb6163cfd 147-184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ccab84bbb84fadbf30e66ae0a4630390501aac5b",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
