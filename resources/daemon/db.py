@@ -1616,7 +1616,9 @@ class PostgreSQLJobDatabase:
     if not self._pool_slots.acquire(timeout=timeout):
       raise PoolTimeoutError("PostgreSQL connection pool exhausted: no connection free after %gs (pool size %d)" % (timeout, self._pool_size))
     try:
-      return self._pool.getconn(timeout=timeout)
+      # A held slot guarantees a free or openable connection, so this wait is only
+      # connection setup: psycopg_pool fails at timeout=0 unless one is already idle.
+      return self._pool.getconn(timeout=self._pool_timeout)
     except Exception:
       self._pool_slots.release()
       raise

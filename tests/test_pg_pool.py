@@ -128,6 +128,14 @@ class TestPoolWaits:
     finally:
       db._putconn(held)
 
+  def test_zero_slot_timeout_still_lets_the_pool_open_a_connection(self):
+    """psycopg_pool fails at timeout=0 unless a connection is idle; give it the pool timeout once a slot is held."""
+    db = _make_db(max_connections=1, pool_timeout=30)
+    db._pool.getconn = MagicMock(return_value=MagicMock())
+    conn = db._getconn(timeout=0)
+    db._pool.getconn.assert_called_once_with(timeout=30)
+    db._putconn(conn)
+
   def test_getconn_failure_frees_the_slot(self):
     db = _make_db(max_connections=1, pool_timeout=0.05)
     db._pool.getconn = MagicMock(side_effect=RuntimeError("server gone"))
