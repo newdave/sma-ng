@@ -144,6 +144,44 @@ class TestMultiEpisodeMetadata:
   @patch("resources.metadata.tmdb.TV_Seasons")
   @patch("resources.metadata.tmdb.TV")
   @patch("resources.metadata.Metadata.resolveTmdbID", return_value=1396)
+  def test_multi_episode_list_out_of_order_is_sorted(self, mock_resolve, mock_tv, mock_seasons, mock_episodes):
+    """Sonarr hands episodes over in grab/import order, not numeric order (e.g. a season-pack
+    import); Metadata must sort them so the primary episode, title join, and air date all
+    line up with episode 1, not whichever episode happened to come first."""
+    mock_tv.return_value.info.return_value = {"name": "Breaking Bad", "genres": [], "networks": [], "original_language": "en"}
+    mock_tv.return_value.external_ids.return_value = {}
+    mock_tv.return_value.content_ratings.return_value = {"results": []}
+    mock_seasons.return_value.info.return_value = {"episodes": []}
+
+    ep1_data = {"name": "Pilot", "overview": "A teacher...", "air_date": "2008-01-20", "episode_number": 1}
+    ep2_data = {"name": "Cat's in the Bag...", "overview": "Walt and Jesse...", "air_date": "2008-01-27", "episode_number": 2}
+    by_episode = {1: ep1_data, 2: ep2_data}
+
+    mock_ep_instance = MagicMock()
+    mock_ep_instance.info.side_effect = lambda language=None: None
+    mock_ep_instance.credits.return_value = {"cast": [], "crew": []}
+
+    def tv_episodes(_tmdbid, _season, ep):
+      instance = MagicMock()
+      instance.info.side_effect = lambda language=None: by_episode[ep]
+      instance.credits.return_value = {"cast": [], "crew": []}
+      return instance
+
+    mock_episodes.side_effect = tv_episodes
+
+    # Sonarr delivered episode 2 before episode 1.
+    m = Metadata(MediaType.TV, tmdbid=1396, season=1, episode=[2, 1])
+    assert m.episodes == [1, 2]
+    assert m.episode == 1
+    assert m.date == "2008-01-20"
+    # Titles join in episode-number order, not arrival order.
+    assert m.title == "Pilot / Cat's in the Bag..."
+    assert m.description == "A teacher... | Walt and Jesse..."
+
+  @patch("resources.metadata.tmdb.TV_Episodes")
+  @patch("resources.metadata.tmdb.TV_Seasons")
+  @patch("resources.metadata.tmdb.TV")
+  @patch("resources.metadata.Metadata.resolveTmdbID", return_value=1396)
   def test_multi_episode_string_list(self, mock_resolve, mock_tv, mock_seasons, mock_episodes):
     """Test that string episode numbers are converted to int."""
     mock_tv.return_value.info.return_value = {"name": "Show", "genres": [], "networks": [], "original_language": "en"}

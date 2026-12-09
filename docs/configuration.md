@@ -174,24 +174,28 @@ Unquoted YAML numbers in `preopts` and `postopts` (`postopts: [-vsync, 0]`) are 
 
 SMA-NG never overwrites an existing file that is not the input it is replacing:
 
-- If a file already exists at the final output name (for example `movie.mp4` next to a `movie.mkv` source),
-  the new output is numbered `movie.2.mp4` and a `[output-collision]` warning is logged. This applies with
-  or without `temp-extension` and regardless of `delete-original`. A leftover `temp-extension` file from an
-  interrupted run is still removed when `delete-original` is on.
+- If a file already exists at the final output name (for example `movie.mp4` next to a `movie.mkv` source) and it
+  is not provably an earlier SMA-NG output of the same episode or movie (see below), the new output is numbered
+  `movie.2.mp4` and a `[output-collision]` warning is logged. This applies with or without `temp-extension`. A
+  leftover `temp-extension` file from an interrupted run is still removed when `delete-original` is on.
+- With `delete-original: true` and an existing file at the final output name that is provably an earlier SMA-NG
+  output of the same episode or movie, that file is replaced instead of numbered (`[output-replace-stale]` info
+  line): an MP4 whose encoder tag (`©too`) starts with `SMA-NG:` and whose TMDB (or TVDB/IMDB) id atom matches the
+  new output, plus season and episode for TV. The source file name does not matter, so a re-grab with a different
+  release name still replaces the earlier output instead of growing a `name.N.mp4` trail. The old file is copied
+  to `recycle-bin` first (if set); when that copy fails it is kept and the new output is numbered instead.
+  Otherwise the new output is numbered and an INFO line `[output-collision-reason]` says why (`no SMA marker`,
+  `identity not comparable`, `different episode`).
 - With `output-directory` set and no `move-to`, the output is moved back next to the source. When the
   source has the same name (`movie.mp4` to `movie.mp4`) it is replaced only when `delete-original` is
-  `true` (after copying it to `recycle-bin`, if set). With `delete-original: false` the original is kept
-  and the output is restored as `movie.2.mp4`.
-- With `output-directory` set, `delete-original: true` and an existing file at the restore name that is not the
-  source, that file is replaced only when it is provably an earlier SMA-NG output of the same episode or movie:
-  an MP4 whose encoder tag (`©too`) starts with `SMA-NG:` and whose TMDB (or TVDB/IMDB) id atom matches the new
-  output, plus season and episode for TV. The source file name does not matter, so a re-grab with a different
-  release name replaces the earlier output. The old file is copied to `recycle-bin` first (if set); when that
-  copy fails it is kept and the new output is numbered. Otherwise the new output is numbered and an INFO line
-  `[output-collision-reason]` says why (`no SMA marker`, `identity not comparable`, `different episode`).
+  `true`, and only after a `recycle-bin` copy of the source succeeds (a no-op when `recycle-bin` is not
+  set). A failed recycle copy keeps the source and restores the output as `movie.2.mp4` instead, with the
+  INFO line `Not replacing input ...: recycle bin copy failed.`. With `delete-original: false` the
+  original is kept and the output is restored as `movie.2.mp4`. An existing file at the restore name that
+  is not the source follows the same earlier-SMA-NG-output replacement rule described above.
 - Replacement needs tagging on (`tagfile`) and metadata found for the new output; without them the identity
-  cannot be compared and outputs are numbered. Numbering done by `move-to` and by output-name generation
-  (`getOutputFile`) is not covered by this replacement.
+  cannot be compared and outputs are numbered. Numbering done by `move-to` and by the bypass-copy-into-
+  `output-directory` path is not covered by this replacement.
 
 ### Full-software fallback
 

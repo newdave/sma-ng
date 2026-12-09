@@ -385,7 +385,7 @@ def _profile_from_args(args_payload):
 
 
 def _row_get(row, key):
-  """Tolerant accessor that works for sqlite3.Row, psycopg2 DictRow, and plain dicts."""
+  """Tolerant accessor that works for sqlite3.Row and plain dicts (psycopg's dict_row rows)."""
   try:
     return row[key]
   except (KeyError, IndexError):
@@ -903,7 +903,6 @@ class SQLiteJobDatabase:
     self,
     worker_id,
     node_id,
-    exclude_configs=None,
     profile_caps=None,
     profile_costs=None,
     profile_weights=None,
@@ -922,10 +921,6 @@ class SQLiteJobDatabase:
         SELECT id FROM jobs
         WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
       """
-      if exclude_configs:
-        placeholders = ", ".join("?" for _ in exclude_configs)
-        sql += " AND config NOT IN (%s)" % placeholders
-        params.extend(list(exclude_configs))
       if skip_profiles:
         placeholders = ", ".join("?" for _ in skip_profiles)
         sql += " AND (request_profile IS NULL OR request_profile NOT IN (%s))" % placeholders
@@ -1580,7 +1575,7 @@ class PostgreSQLJobDatabase:
   """PostgreSQL-backed job queue for distributed multi-node operation.
 
   Uses SELECT FOR UPDATE SKIP LOCKED to atomically claim jobs, ensuring
-  no two nodes ever process the same file. Requires psycopg2-binary.
+  no two nodes ever process the same file. Requires psycopg[binary,pool].
 
   Usage:
       db = PostgreSQLJobDatabase("postgresql://user:pass@host/sma")
@@ -1591,11 +1586,10 @@ class PostgreSQLJobDatabase:
 
   def __init__(self, db_url, logger=None, max_connections=None, workers=4, pool_timeout=POOL_WAIT_SECONDS):
     try:
-      import psycopg2
-      import psycopg2.extras
-      import psycopg2.pool
+      import psycopg_pool
+      from psycopg.rows import dict_row
     except ImportError:
-      raise ImportError("psycopg2 is required for PostgreSQL support. Install with: pip install psycopg2-binary")
+      raise ImportError("psycopg is required for PostgreSQL support. Install with: pip install 'psycopg[binary,pool]'")
     self.db_url = db_url
     self.log = logger or log
     self._node_id = resolve_node_id()
@@ -1603,14 +1597,15 @@ class PostgreSQLJobDatabase:
       max_connections = pool_size_for_workers(workers)
     self._pool_size = max_connections
     self._pool_timeout = pool_timeout
-    # ThreadedConnectionPool raises PoolError as soon as every connection is
-    # checked out; the semaphore makes callers queue for a free slot instead.
+    # ConnectionPool queues getconn() callers itself, but the semaphore keeps
+    # the two pool_timeout waits (ours, the pool's) from stacking on exhaustion.
     self._pool_slots = threading.BoundedSemaphore(max_connections)
-    self._pool = psycopg2.pool.ThreadedConnectionPool(
-      minconn=1,
-      maxconn=max_connections,
-      dsn=db_url,
-      cursor_factory=psycopg2.extras.RealDictCursor,
+    self._pool = psycopg_pool.ConnectionPool(
+      conninfo=db_url,
+      min_size=1,
+      max_size=max_connections,
+      kwargs={"row_factory": dict_row},
+      open=True,
     )
     self._init_db()
 
@@ -1621,18 +1616,22 @@ class PostgreSQLJobDatabase:
     if not self._pool_slots.acquire(timeout=timeout):
       raise PoolTimeoutError("PostgreSQL connection pool exhausted: no connection free after %gs (pool size %d)" % (timeout, self._pool_size))
     try:
-      return self._pool.getconn()
+      # A held slot guarantees a free or openable connection, so this wait is only
+      # connection setup: psycopg_pool fails at timeout=0 unless one is already idle.
+      return self._pool.getconn(timeout=self._pool_timeout)
     except Exception:
       self._pool_slots.release()
       raise
 
   def _putconn(self, conn, close=False):
-    """Return *conn* to the pool (closing it when broken) and free its slot."""
+    """Return *conn* to the pool (closing it when broken, so the pool discards and replaces it instead of reusing it) and free its slot."""
     try:
       if close:
-        self._pool.putconn(conn, close=True)
-      else:
-        self._pool.putconn(conn)
+        try:
+          conn.close()
+        except Exception:
+          pass
+      self._pool.putconn(conn)
     finally:
       self._pool_slots.release()
 
@@ -1658,7 +1657,7 @@ class PostgreSQLJobDatabase:
 
   def close(self):
     """Close all connections in the pool."""
-    self._pool.closeall()
+    self._pool.close()
 
   def _init_db(self):
     """Create schema if it does not exist, then recover this node's interrupted jobs."""
@@ -1976,7 +1975,6 @@ class PostgreSQLJobDatabase:
     self,
     worker_id,
     node_id,
-    exclude_configs=None,
     profile_caps=None,
     profile_costs=None,
     profile_weights=None,
@@ -1984,10 +1982,6 @@ class PostgreSQLJobDatabase:
     kinds=None,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
-
-    exclude_configs: set of config paths already held by a running job —
-    jobs for those configs are skipped so a free worker can pick up work
-    for a different config rather than blocking on a locked one.
 
     profile_caps: optional ``{profile_name: max_concurrent}`` map. Pending
     jobs whose ``request_profile`` already has cap-many running peers
@@ -2050,9 +2044,6 @@ class PostgreSQLJobDatabase:
         priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=False)
         clauses = ["status = %s", "(next_attempt_at IS NULL OR next_attempt_at <= NOW())"]
         params: list = [STATUS_PENDING]
-        if exclude_configs:
-          clauses.append("config != ALL(%s)")
-          params.append(list(exclude_configs))
         if skip_profiles:
           clauses.append("(request_profile IS NULL OR request_profile != ALL(%s))")
           params.append(list(skip_profiles))

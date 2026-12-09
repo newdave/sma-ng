@@ -105,7 +105,9 @@ Key behaviors:
 - **Verification.** After FFmpeg exits, the output is probed again. A truncated or stream-less file is renamed to
   `<name>.failed` and the job fails instead of shipping a damaged file.
 - **No overwrites.** An existing output is never overwritten; the new file is numbered instead (for example
-  `name.2.mp4`).
+  `name.2.mp4`) — unless `delete-original` is on and the existing file is provably an earlier SMA-NG output of
+  the same episode or movie, in which case it is recycled and replaced so a re-grab leaves one file. See
+  [Configuration](configuration.md#output-naming-and-overwrite-safety).
 - **Bounded stderr.** `converter/ffmpeg.py` keeps only a bounded head and tail of FFmpeg's stderr in memory, so a
   noisy or looping encode cannot exhaust memory. The full text is written to a sidecar file when a conversion fails.
 
@@ -214,9 +216,10 @@ See [Library Audit](library-audit.md).
 
 ### resources/media_repair.py
 
-`RepairProcessor` backs `repair.py`. `diagnose()` builds a plan listing the data, unknown and artwork streams to drop
-and any corrective aspect ratio. `build_opts()` produces the `-c copy` options, and `verify()` re-probes the copy
-before it atomically replaces the original.
+`RepairProcessor` backs `repair.py`. `diagnose()` builds a plan listing the data, unknown and artwork streams to drop,
+any corrective aspect ratio, and whether an HEVC source's empty hvcC needs `hevc_mp4toannexb` to rebuild it.
+`build_opts()` produces the `-c copy` options, and `verify()` re-probes the copy before it atomically replaces the
+original.
 
 ### Configuration
 

@@ -276,6 +276,7 @@ What it fixes:
 | Unknown | Streams FFprobe cannot classify or identify a codec for (`unknown`/`none`) | Dropped |
 | Artwork | Attached pictures, cover art demoted to a real `mp4v` video track, image attachments in MKV | Dropped; font attachments are kept |
 | Aspect ratio | Stretched hybrid dims (see above) with square pixels | Corrective display ratio (container and bitstream) |
+| Empty hvcC | An HEVC `.mp4`/`.m4v`/`.mov` source whose hvcC holds no parameter sets (in-band only) | `hevc_mp4toannexb` rebuilds the hvcC so the repaired copy probes |
 
 The MP4 chapter text track (`bin_data` tagged `text`, written whenever a file has chapters) is not damage and is
 kept. The
@@ -386,11 +387,12 @@ SMA-NG never overwrites an existing file. When the output name is taken, the new
   `movie.2.mkv`, so the tracked path changes; remove the stale file and re-run to keep the plain name.
 - With `delete-original: true`, an earlier SMA-NG output of the same episode or movie (encoder tag `SMA-NG:`
   and matching TMDB/TVDB/IMDB id, plus season and episode for TV) at that name is recycled and replaced instead
-  of numbered, even when the source file name differs. When it is numbered anyway, the INFO line
-  `[output-collision-reason]` gives the cause: `no SMA marker`, `identity not comparable` or `different episode`.
+  of numbered, even when the source file name differs. This covers both the plain conversion path and the
+  `output-directory`-restore path. When it is numbered anyway, the INFO line `[output-collision-reason]` gives
+  the cause: `no SMA marker`, `identity not comparable` or `different episode`.
 - Replacement requires tagging on (`tagfile`) and metadata found; otherwise outputs are numbered. Numbering from
-  `move-to` and `getOutputFile` is not covered. Existing `name.2.mp4` duplicates from before this behavior are
-  not cleaned up automatically; remove them by hand.
+  `move-to` and the bypass-copy-into-`output-directory` path above is not covered. Existing `name.2.mp4`
+  duplicates from before this behavior are not cleaned up automatically; remove them by hand.
 
 ### Webhook or API submit rejected with 403 "Path is outside configured media roots"
 
@@ -403,6 +405,19 @@ nothing is queued. A path that does not exist fails with `400` (`Path does not e
   sends container paths (for example `/tv`) that differ from the daemon's paths.
 - Check for a symlink that leads outside the root: the check uses the target of the link.
 - A daemon with no routing, scan paths or rewrites at all accepts any path.
+
+### Sonarr webhook rejected with 400 "this looks like a Sonarr match error"
+
+A Sonarr `Download` webhook's `episodes` array is supposed to list only the episode(s) in the file
+that was just imported. If Sonarr's own release-name matching mismatches a single normal episode
+file against a whole season (or another implausibly large block), SMA-NG does not rename or tag that
+one file as if it genuinely spanned every episode: a webhook listing more than 4 episodes for one
+file is rejected with `400`, nothing is queued, and the file is left untouched.
+
+- Fix the match in Sonarr first (Series → season → episode history, or a manual import), then let
+  Sonarr re-fire the webhook, or re-run `triggers/cli/scan.sh` once the file is correctly matched.
+- A genuine multi-episode file (a double-length episode, an anime OVA bundle) stays under the cap and
+  is unaffected.
 
 ### Original kept: "Failed to copy original to recycle bin ... keeping original"
 

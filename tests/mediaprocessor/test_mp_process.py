@@ -1440,7 +1440,7 @@ class TestOutputLargerThanInputMarkers:
 
     mp._run_ffmpeg = MagicMock(side_effect=copy_run)
     mp.converter.probe = MagicMock(return_value=TestOutputLargerThanInput._probe(duration=info.format.duration))
-    out, _, _ = mp._fallback_to_copy_if_larger(str(big), str(src), [], info, options, preopts, postopts, [], None, False)
+    out, _, _, _ = mp._fallback_to_copy_if_larger(str(big), str(src), [], info, options, preopts, postopts, [], None, False)
     assert out == str(big)
     assert mp._run_ffmpeg.call_count == (1 if falls_back else 0)
     assert big.read_bytes() == (b"z" * 80 if falls_back else b"y" * 120)
@@ -1466,4 +1466,6 @@ def test_durationless_raw_stream_passes_verification_with_seeded_probe(tmp_path)
   assert not info.format.duration
   mp = _make_mp()
   mp.converter = conv
-  assert mp._verify_output(info, str(out)) is None
+  problem, out_info = mp._verify_output(info, str(out))
+  assert problem is None
+  assert out_info is not None

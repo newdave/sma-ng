@@ -740,3 +740,39 @@ class TestResolveRestoreCollisionNumbering:
     target.write_bytes(b"same")
     assert mp._resolve_restore_collision(str(tmp_path / "in.mkv"), str(out), str(target)) is None
     mp.removeFile.assert_called_once_with(str(out))
+
+  def test_input_replaced_without_recycle_bin_configured(self, tmp_path):
+    """No recycle bin configured: _recycle_to_bin is a no-op, input is replaced by design."""
+    mp = self._mp()
+    mp.settings.delete = True
+    mp.settings.recycle_bin = None
+    out = tmp_path / "movie.mp4"
+    out.write_bytes(b"new")
+    target = tmp_path / "in.mp4"
+    target.write_bytes(b"original")
+    assert mp._resolve_restore_collision(str(target), str(out), str(target)) == str(target)
+
+  def test_input_replaced_after_successful_recycle(self, tmp_path):
+    mp = self._mp()
+    mp.settings.delete = True
+    mp.settings.recycle_bin = str(tmp_path / "bin")
+    mp._recycle_to_bin = MagicMock(return_value=True)
+    out = tmp_path / "movie.mp4"
+    out.write_bytes(b"new")
+    target = tmp_path / "in.mp4"
+    target.write_bytes(b"original")
+    assert mp._resolve_restore_collision(str(target), str(out), str(target)) == str(target)
+    mp._recycle_to_bin.assert_called_once_with(str(target))
+
+  def test_input_kept_and_numbered_when_recycle_fails(self, tmp_path):
+    """A failed recycle-bin backup must never cost the original: keep it and number instead."""
+    mp = self._mp()
+    mp.settings.delete = True
+    mp.settings.recycle_bin = str(tmp_path / "bin")
+    mp._recycle_to_bin = MagicMock(return_value=False)
+    out = tmp_path / "movie.mp4"
+    out.write_bytes(b"new")
+    target = tmp_path / "in.mp4"
+    target.write_bytes(b"original")
+    assert mp._resolve_restore_collision(str(target), str(out), str(target)) == str(tmp_path / "in.2.mp4")
+    assert target.read_bytes() == b"original"

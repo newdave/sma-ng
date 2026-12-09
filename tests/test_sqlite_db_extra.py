@@ -49,18 +49,14 @@ class TestSQLiteHelpers:
     assert db.find_active_job("/m/missing.mkv") is None
     db.close()
 
-  def test_claim_with_exclude_configs_and_none_when_empty(self, tmp_path):
+  def test_claim_returns_pending_job_and_none_when_empty(self, tmp_path):
     db = _db(tmp_path)
     db.add_job("/m/a.mkv", "/c1.yml")
-    db.add_job("/m/b.mkv", "/c2.yml")
-    # Excluding c1 only leaves c2
-    job = db.claim_next_job(worker_id=1, node_id="n", exclude_configs=["/c1.yml"])
+    job = db.claim_next_job(worker_id=1, node_id="n")
     assert job is not None
-    assert job["config"] == "/c2.yml"
-    # Exclude both -> no claimable job
-    db.add_job("/m/c.mkv", "/c1.yml")
-    job2 = db.claim_next_job(worker_id=1, node_id="n", exclude_configs=["/c1.yml", "/c2.yml"])
-    assert job2 is None
+    assert job["config"] == "/c1.yml"
+    # Only job already claimed -> no claimable job
+    assert db.claim_next_job(worker_id=1, node_id="n") is None
     # And empty queue -> None
     db2 = _db(tmp_path, "empty.db")
     assert db2.claim_next_job(worker_id=1, node_id="n") is None

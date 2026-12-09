@@ -11,8 +11,8 @@ from resources import media_repair as mr
 from resources.media_repair import RepairError, RepairPlan, RepairProcessor, build_opts, diagnose, iter_targets, summarize, verify
 
 
-def _video(index, codec="h264", width=1920, height=1080, sar="1:1", attached_pic=0, tag="avc1"):
-  return {
+def _video(index, codec="h264", width=1920, height=1080, sar="1:1", attached_pic=0, tag="avc1", extradata_size=None):
+  s = {
     "index": index,
     "codec_type": "video",
     "codec_name": codec,
@@ -22,6 +22,9 @@ def _video(index, codec="h264", width=1920, height=1080, sar="1:1", attached_pic
     "sample_aspect_ratio": sar if sar is not None else "N/A",
     "DISPOSITION:attached_pic": attached_pic,
   }
+  if extradata_size is not None:
+    s["extradata_size"] = extradata_size
+  return s
 
 
 def _audio(index, codec="aac", channels=2):
@@ -142,6 +145,28 @@ class TestDiagnose:
   def test_no_video_stream(self):
     assert not diagnose(_info([_audio(0)])).needs_repair
 
+  @pytest.mark.parametrize("size", [23, 22, 1])
+  def test_empty_hvcc_in_mp4_needs_repair(self, size):
+    plan = diagnose(_info([_video(0, "hevc", tag="hvc1", extradata_size=size), _audio(1)]))
+    assert plan.needs_repair
+    assert plan.hevc_mp4toannexb is True
+    assert plan.describe() == "empty hvcC"
+
+  @pytest.mark.parametrize("size", [2429, 24, 0, None])
+  def test_hvcc_with_parameter_sets_or_no_hvcc_left_alone(self, size):
+    # 0 / None: no hvcC at all; such a Matroska stream does not probe and the bsf does not repair it.
+    plan = diagnose(_info([_video(0, "hevc", tag="hvc1", extradata_size=size), _audio(1)]))
+    assert plan.hevc_mp4toannexb is False
+    assert not plan.needs_repair
+
+  def test_empty_hvcc_in_mkv_is_left_alone(self):
+    plan = diagnose(_info([_video(0, "hevc", tag="hvc1", extradata_size=23), _audio(1)], path="/m/a.mkv"))
+    assert plan.hevc_mp4toannexb is False
+
+  def test_empty_hvcc_non_hevc_codec_is_left_alone(self):
+    plan = diagnose(_info([_video(0, "h264", extradata_size=23), _audio(1)]))
+    assert plan.hevc_mp4toannexb is False
+
 
 class TestMuxerNeeds:
   @pytest.mark.parametrize(
@@ -227,6 +252,17 @@ class TestBuildOpts:
   def test_mkv_opts_skip_mp4_muxer_flags(self):
     plan = RepairPlan(path="/m/a.mkv", keep=[0, 1], drop_artwork=[2])
     assert build_opts(plan, "/m/a.mkv") == ["-i", "/m/a.mkv", "-map", "0:0", "-map", "0:1", "-c", "copy", "-f", "matroska"]
+
+  def test_empty_hvcc_adds_annexb_bsf(self):
+    plan = RepairPlan(path="/m/a.mp4", keep=[0, 1], hevc_mp4toannexb=True)
+    opts = build_opts(plan, "/m/a.mp4")
+    assert opts[opts.index("-bsf:v:0") + 1] == "hevc_mp4toannexb"
+    assert "-aspect:v:0" not in opts
+
+  def test_empty_hvcc_and_aspect_fix_chain_on_one_bsf(self):
+    plan = RepairPlan(path="/m/a.mp4", keep=[0, 1], dar="3840:2160", video_out=0, aspect_bsf="hevc_metadata=sample_aspect_ratio=136/135", hevc_mp4toannexb=True)
+    opts = build_opts(plan, "/m/a.mp4")
+    assert opts[opts.index("-bsf:v:0") + 1] == "hevc_mp4toannexb,hevc_metadata=sample_aspect_ratio=136/135"
 
 
 # ---------------------------------------------------------------------------
@@ -350,22 +386,19 @@ class FakeFFMpeg:
     self.source = source
     self.output = output
     self.convert_error = convert_error
-    self.chapters = chapters  # (source, output) chapter counts; an Exception fails the count
+    self.chapters = chapters  # (source, output) chapter counts, folded into probe()
     self.calls = []
 
-  def _get_stdout(self, cmds):
-    if isinstance(self.chapters, Exception):
-      raise self.chapters
-    assert cmds[:4] == [self.ffprobe_path, "-v", "error", "-show_chapters"]
-    count = self.chapters[1] if cmds[-1].endswith(".sma") else self.chapters[0]
-    return "[CHAPTER]\nid=0\n[/CHAPTER]\n" * count
-
-  def probe(self, path, posters_as_video=True, framedata=True):
-    assert posters_as_video is False and framedata is False
+  def probe(self, path, posters_as_video=True, framedata=True, chapters=False):
+    assert posters_as_video is False and framedata is False and chapters is True
     streams = self.output if path.endswith(".sma") else self.source
     if isinstance(streams, Exception):
       raise streams
-    return _info(streams, path=path) if streams is not None else None
+    if streams is None:
+      return None
+    info = _info(streams, path=path)
+    info.chapters = self.chapters[1] if path.endswith(".sma") else self.chapters[0]
+    return info
 
   def convert(self, outfile, opts, timeout=None):
     self.calls.append((outfile, list(opts), timeout))
@@ -558,10 +591,6 @@ class TestRepairProcessor:
     assert result.detail.startswith("repaired file has 0 chapters, source has 8")
     assert media.read_bytes() == b"original"
     assert not (tmp_path / "a.sma").exists()
-
-  def test_chapter_count_error_skips_the_comparison(self, media):
-    result = _processor(FakeFFMpeg(DAMAGED, REPAIRED, chapters=RuntimeError("ffprobe died"))).repair_file(str(media))
-    assert result.status == mr.STATUS_REPAIRED
 
   def test_hardlinked_original_is_rewritten_in_place(self, media, tmp_path):
     link = tmp_path / "seed.mp4"
