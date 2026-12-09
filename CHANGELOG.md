@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.83](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.82...sma-ng-v3.2.83) (2026-12-09)
+
+
+### Features
+
+* **deploy:** close Plane tasks named in deployed commits after health check ([#371](https://github.com/newdave/sma-ng/issues/371)) ([f3d3a12](https://github.com/newdave/sma-ng/commit/f3d3a12b8e78d14e452d37e20a1929c6246b803b))
+
 ## [3.2.82](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.81...sma-ng-v3.2.82) (2026-12-08)
 
 
