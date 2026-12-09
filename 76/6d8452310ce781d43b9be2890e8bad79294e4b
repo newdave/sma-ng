@@ -1,0 +1,25 @@
+docs/integrations.md
+  s_96680baba0d6fc::t_6d04ebc3afc2b5 20-24
+docs/troubleshooting.md
+  s_96680baba0d6fc::t_eab4356c40af2e 409-421
+resources/daemon/webhook_parsing.py
+  s_96680baba0d6fc::t_153b426b8b41b5 12-17,183-190
+tests/test_handler.py
+  s_96680baba0d6fc::t_d2c0493264b146 1476-1503
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "766d8452310ce781d43b9be2890e8bad79294e4b",
+  "prompts": {},
+  "sessions": {
+    "s_96680baba0d6fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ebce78cb-25c5-414e-83d6-b7142f64b711",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
