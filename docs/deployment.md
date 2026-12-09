@@ -84,7 +84,7 @@ extra arguments to a task after `--`, for example `mise run test -- tests/test_d
 | `mise run deploy:setup` | Prepare remote Docker hosts: SSH key, `~/.ssh/config` and `ssh-copy-id`, Docker install, and the install directory seeded with `config/`, `logs/` and `data/` |
 | `mise run deploy:config` | Build `sma-ng.yml` locally per host (schema-driven plus `setup/local.yml` overrides) and push it to each host's config directory |
 | `mise run deploy:docker` | Push `docker/docker-compose.yml` to each host, pull the latest image, then `docker compose down` and `up -d --force-recreate` |
-| `mise run deploy:remote` | Build `sma-ng.yml` locally and redeploy Docker on every selected host: `deploy:config` then `deploy:docker` |
+| `mise run deploy:remote` | Build `sma-ng.yml` locally and redeploy Docker on every selected host: `deploy:config` then `deploy:docker`, then close Plane tasks named in the deployed commits |
 | `mise run cluster -- <verb>` | Cluster operations: `start`, `stop`, `restart`, `status`, `reload`, `drain`, `pause`, `resume` or `upgrade` (`HOST` or `HOSTS` to scope) |
 
 ### Docs, wiki and release
@@ -346,6 +346,31 @@ Select hosts with `HOST` for one node or `HOSTS` for several. Both work for `dep
 ```bash
 HOST=sma-master mise run deploy:remote
 HOSTS="sma-master sma-worker-1" mise run deploy:remote
+```
+
+### Closing Plane tasks after a deploy
+
+When every host deployed and answered `/status` afterwards, `deploy:remote` closes the Plane work items named by
+`Plane: SMANG-N` trailers in the commits that deploy shipped (`scripts/plane_close_deployed.py`). Trailers decide
+which tasks close, so a trailer on a commit is the claim that the task is finished once that commit is live.
+`deploy:docker` only warns when a host misses its health timeout; the closing step runs its own check and closes
+nothing if any host does not answer.
+
+- Range: each host's running commit is read from `/status` before the deploy; the range is the oldest of those to
+  the commit every host reports afterwards. If no previous commit is usable (host unreachable, commit not in the
+  local checkout), it falls back to the release-please range: the latest `sma-ng-v*` tag before the deployed
+  commit up to it. If the deployed commit is unknown locally (`git fetch` first), differs between hosts or is
+  unchanged, nothing closes.
+- Per task: already Done or Cancelled tasks and tasks labelled `awaiting-decision` or `needs-infrastructure` are
+  skipped and reported. Others get a comment `Deployed in <version> (<sha>) to <hosts>; health check passed.
+  Closed by deploy:remote.`, then `task finish --done`, then a re-read to verify.
+- Failures never fail the deploy: Plane errors print one `deploy:plane WARNING:` line and are retried up to three
+  times, re-reading the task before each retry. A disabled Plane switch (`.plane/plane.sh status`) skips silently.
+- `SKIP_PLANE_CLOSE=1` opts out; `PLANE_CLOSE_DRY_RUN=1` reads Plane and reports what would close without writing.
+
+```sh
+PLANE_CLOSE_DRY_RUN=1 mise run deploy:remote
+SKIP_PLANE_CLOSE=1 mise run deploy:remote
 ```
 
 #### What `deploy:docker` does
