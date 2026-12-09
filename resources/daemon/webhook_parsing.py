@@ -9,6 +9,12 @@ _ARR_TMDB_RE = _re.compile(r"\{tmdb-(\d+)\}", _re.IGNORECASE)
 _ARR_PROFILE_TAG_PREFIX = "sma-profile-"
 # Webhook max_retries is clamped to 0..MAX_WEBHOOK_RETRIES so a failing job cannot retry forever.
 MAX_WEBHOOK_RETRIES = 10
+# A legitimate multi-episode file (a double/triple-length episode, an anime OVA bundle) is
+# rarely more than a handful of episodes. Sonarr's own release-name matching occasionally
+# mismatches a single normal episode file against an entire season; past this count it is
+# treated as a Sonarr-side match error rather than trusted, so SMA-NG never renames or tags
+# one file as if it were the whole season.
+MAX_PLAUSIBLE_EPISODES_PER_FILE = 4
 
 
 def _extract_arr_tags(tags):
@@ -174,6 +180,14 @@ def parse_sonarr_body(body_text, send_json_response, forward_event=None):
   series = _dict(data.get("series"))
   episodes = data.get("episodes")
   episodes = [e for e in episodes if isinstance(e, dict)] if isinstance(episodes, list) else []
+  if len(episodes) > MAX_PLAUSIBLE_EPISODES_PER_FILE:
+    send_json_response(
+      400,
+      {
+        "error": "episodeFile lists %d episodes for one file (cap %d); this looks like a Sonarr match error, not a real multi-episode file: %s" % (len(episodes), MAX_PLAUSIBLE_EPISODES_PER_FILE, path)
+      },
+    )
+    return None, [], None, []
   tag_ids, tag_labels = _extract_arr_tags(series.get("tags") or [])
   profile_override = _extract_profile_from_tag_labels(tag_labels)
   args = ["--tv"]

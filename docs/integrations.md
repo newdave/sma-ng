@@ -17,7 +17,11 @@ Two integration methods are available:
 SMA-NG reads `episodeFile.path`, `series.tvdbId` and the season and episode numbers from the Sonarr payload and
 queues the job. When `tvdbId` is missing, it falls back to a `{tvdb-12345}` token in the file path, and then to
 `series.imdbId`. Test events (the **Test** button) return `200 OK` without queuing anything. A path outside every
-configured media root is rejected with `403`, and a path that does not exist with `400`.
+configured media root is rejected with `403`, and a path that does not exist with `400`. The `episodes` array is
+trusted as the episode(s) contained in the imported file, but capped at 4: a Sonarr release-name match error can
+list a whole season's worth of episodes against one normal file, and past that cap SMA-NG rejects the webhook with
+`400` rather than rename or tag the file as if it spanned that many episodes (see
+[Troubleshooting](troubleshooting.md#sonarr-webhook-rejected-with-400-this-looks-like-a-sonarr-match-error)).
 Enable any other notification types (On Rename, On Episode File Delete, On Series Delete, ...) to have SMA-NG
 forward them to Autoscan. See [Forwarding other Sonarr/Radarr events](#forwarding-other-sonarrradarr-events).
 

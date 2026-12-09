@@ -1473,6 +1473,34 @@ class TestParseSonarrBody:
     assert path is None
     assert h._response_code == 400
 
+  def test_too_many_episodes_for_one_file_returns_400(self):
+    """Sonarr occasionally mismatches a single normal episode file against a whole season
+    (a release-name parsing error on Sonarr's side); SMA-NG must reject rather than rename
+    or tag the file as if it genuinely spanned that many episodes."""
+    payload = {
+      "eventType": "Download",
+      "episodeFile": {"path": "/tv/Show/Season 01/ep.mkv"},
+      "series": {"tvdbId": 73871},
+      "episodes": [{"seasonNumber": 1, "episodeNumber": n} for n in range(1, 11)],
+    }
+    h = self._sonarr_body(payload)
+    path, args, profile, tag_ids = h._parse_sonarr_body()
+    assert path is None
+    assert h._response_code == 400
+
+  def test_plausible_multi_episode_file_is_accepted(self):
+    """A real double-length episode (2-4 episodes) must still go through normally."""
+    payload = {
+      "eventType": "Download",
+      "episodeFile": {"path": "/tv/Show/ep.mkv"},
+      "series": {"tvdbId": 73871},
+      "episodes": [{"seasonNumber": 1, "episodeNumber": 1}, {"seasonNumber": 1, "episodeNumber": 2}],
+    }
+    h = self._sonarr_body(payload)
+    path, args, profile, tag_ids = h._parse_sonarr_body()
+    assert path == "/tv/Show/ep.mkv"
+    assert args.count("-e") == 2
+
   def test_uses_imdb_when_no_tvdb(self):
     payload = {
       "eventType": "Download",

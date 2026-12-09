@@ -406,6 +406,19 @@ nothing is queued. A path that does not exist fails with `400` (`Path does not e
 - Check for a symlink that leads outside the root: the check uses the target of the link.
 - A daemon with no routing, scan paths or rewrites at all accepts any path.
 
+### Sonarr webhook rejected with 400 "this looks like a Sonarr match error"
+
+A Sonarr `Download` webhook's `episodes` array is supposed to list only the episode(s) in the file
+that was just imported. If Sonarr's own release-name matching mismatches a single normal episode
+file against a whole season (or another implausibly large block), SMA-NG does not rename or tag that
+one file as if it genuinely spanned every episode: a webhook listing more than 4 episodes for one
+file is rejected with `400`, nothing is queued, and the file is left untouched.
+
+- Fix the match in Sonarr first (Series → season → episode history, or a manual import), then let
+  Sonarr re-fire the webhook, or re-run `triggers/cli/scan.sh` once the file is correctly matched.
+- A genuine multi-episode file (a double-length episode, an anime OVA bundle) stays under the cap and
+  is unaffected.
+
 ### Original kept: "Failed to copy original to recycle bin ... keeping original"
 
 When `delete-original` is on and `base.converter.recycle-bin` is set, SMA-NG copies the original to the recycle bin
