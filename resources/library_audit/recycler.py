@@ -2,7 +2,7 @@
 
 Mirrors :py:meth:`resources.mediaprocessor.MediaProcessor._recycle_to_bin` so
 sidecars/leftovers are moved rather than ``os.unlink``ed outright: a rename on
-the same filesystem, an atomic copy + unlink across filesystems. The auditor never holds a ``MediaProcessor`` instance, so the logic
+the same filesystem, a plain copy + unlink across filesystems. The auditor never holds a ``MediaProcessor`` instance, so the logic
 is duplicated here in standalone form.
 """
 
@@ -27,10 +27,11 @@ def move_to_recycle_bin(path: str, recycle_bin: str | None) -> str | None:
   """Move *path* into *recycle_bin* and return the destination path.
 
   On the same filesystem the file is renamed (no data copied, however large).
-  Only when the bin is on another filesystem (``EXDEV``) is it atomically
-  copied to a ``.smatmp`` file, renamed into place, and the source unlinked.
-  Name collisions in the bin are numbered (``.2``, ``.3``, ...), never
-  overwritten.
+  Only when the bin is on another filesystem (``EXDEV`` — e.g. the bin is an
+  NFS share and the source is on a unionfs/mergerfs pool) is it copied
+  directly to *dst* (no temp-file rename — not every filesystem/mount
+  reliably supports that pattern) and the source unlinked. Name collisions
+  in the bin are numbered (``.2``, ``.3``, ...), never overwritten.
 
   Returns ``None`` when no recycle-bin is configured (caller should treat
   that as dry-run) or when *path* does not exist.
@@ -50,17 +51,7 @@ def move_to_recycle_bin(path: str, recycle_bin: str | None) -> str | None:
   except OSError as exc:
     if exc.errno != errno.EXDEV:
       raise
-  dst_tmp = dst + ".smatmp"
-  try:
-    shutil.copy2(path, dst_tmp)
-    os.replace(dst_tmp, dst)
-  except Exception:
-    try:
-      if os.path.exists(dst_tmp):
-        os.remove(dst_tmp)
-    except Exception:
-      pass
-    raise
+  shutil.copy2(path, dst)
   os.remove(path)
   return dst
 

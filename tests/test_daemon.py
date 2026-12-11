@@ -3329,6 +3329,56 @@ class TestPathConfigManagerExtendedYaml:
     assert pcm.is_recycle_bin_path(str(old_bin / "a.mkv")) is False
     assert pcm.is_recycle_bin_path(str(new_bin / "a.mkv")) is True
 
+  def test_get_recycle_bins_includes_global_and_route_overrides(self, tmp_path):
+    cfg = str(tmp_path / "sma-ng.yml")
+    y = _YAML()
+    global_bin = tmp_path / "global-trash"
+    movies_bin = tmp_path / "movies" / ".recycle"
+    tv_bin = tmp_path / "tv" / ".recycle"
+    with open(cfg, "w") as f:
+      y.dump(
+        {
+          "base": {"converter": {"recycle-bin": str(global_bin)}},
+          "profiles": {"rq": {}},
+          "services": {},
+          "daemon": {
+            "routing": [
+              {"match": str(tmp_path / "movies"), "profile": "rq", "recycle-bin": str(movies_bin)},
+              {"match": str(tmp_path / "tv"), "profile": "rq", "recycle-bin": str(tv_bin)},
+            ],
+          },
+        },
+        f,
+      )
+    pcm = PathConfigManager(cfg)
+    bins = pcm.get_recycle_bins(pcm.default_config)
+    assert set(bins) == {os.path.abspath(str(global_bin)), os.path.abspath(str(movies_bin)), os.path.abspath(str(tv_bin))}
+
+  def test_is_recycle_bin_path_matches_route_override(self, tmp_path):
+    cfg = str(tmp_path / "sma-ng.yml")
+    y = _YAML()
+    movies_bin = tmp_path / "movies" / ".recycle"
+    tv_bin = tmp_path / "tv" / ".recycle"
+    with open(cfg, "w") as f:
+      y.dump(
+        {
+          "base": {"converter": {}},
+          "profiles": {"rq": {}},
+          "services": {},
+          "daemon": {
+            "routing": [
+              {"match": str(tmp_path / "movies"), "profile": "rq", "recycle-bin": str(movies_bin)},
+              {"match": str(tmp_path / "tv"), "profile": "rq", "recycle-bin": str(tv_bin)},
+            ],
+          },
+        },
+        f,
+      )
+    pcm = PathConfigManager(cfg)
+    assert pcm.is_recycle_bin_path(str(movies_bin / "movie.mkv")) is True
+    assert pcm.is_recycle_bin_path(str(tv_bin / "show.mkv")) is True
+    assert pcm.is_recycle_bin_path(str(tmp_path / "movies" / "movie.mkv")) is False
+
   def test_get_args_for_path_returns_default(self, tmp_path):
     cfg = self._yaml(tmp_path, {"default_args": ["--audit", "--debug"]})
     pcm = PathConfigManager(cfg)

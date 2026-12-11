@@ -320,6 +320,45 @@ class TestResolveRouting:
     assert res.profile == "rq"
     assert ("sonarr", "main") in res.services
 
+  def test_per_rule_recycle_bin_overrides_global(self, loader, write_yaml):
+    p = write_yaml(
+      "base:\n"
+      "  converter:\n"
+      "    recycle-bin: /mnt/nfs/.recycle\n"
+      "profiles:\n"
+      "  rq: {}\n"
+      "services: {}\n"
+      "daemon:\n"
+      "  routing:\n"
+      "    - match: /mnt/unionfs/Media/Movies\n"
+      "      profile: rq\n"
+      "      recycle-bin: /mnt/nfs/Media/Movies/.recycle\n"
+      "    - match: /mnt/unionfs/Media/TV\n"
+      "      profile: rq\n"
+      "      recycle-bin: /mnt/nfs/Media/TV/.recycle\n"
+    )
+    cfg = loader.load(p)
+    movies = loader.resolve_routing(cfg, "/mnt/unionfs/Media/Movies/foo.mkv")
+    tv = loader.resolve_routing(cfg, "/mnt/unionfs/Media/TV/show.mkv")
+    assert movies.base.converter.recycle_bin == "/mnt/nfs/Media/Movies/.recycle"
+    assert tv.base.converter.recycle_bin == "/mnt/nfs/Media/TV/.recycle"
+    # Same profile, different rule — other converter settings still shared from base/profile.
+    assert movies.profile == tv.profile == "rq"
+
+  def test_rule_without_recycle_bin_keeps_global(self, loader, write_yaml):
+    p = write_yaml("base:\n  converter:\n    recycle-bin: /mnt/nfs/.recycle\nprofiles:\n  rq: {}\nservices: {}\ndaemon:\n  routing:\n    - match: /media/tv\n      profile: rq\n")
+    cfg = loader.load(p)
+    res = loader.resolve_routing(cfg, "/media/tv/show.mkv")
+    assert res.base.converter.recycle_bin == "/mnt/nfs/.recycle"
+
+  def test_rule_match_exposed_for_caching(self, loader, write_yaml):
+    p = write_yaml(self._yaml_with_two_rules())
+    cfg = loader.load(p)
+    res = loader.resolve_routing(cfg, "/media/tv/kids/show.mkv")
+    assert res.rule_match == "/media/tv/kids"
+    no_match = loader.resolve_routing(cfg, "/media/movies/foo.mkv")
+    assert no_match.rule_match is None
+
 
 class TestLoadReturnsPlainTypes:
   """Regression: yamlconfig.load must return plain dict/list, not ruamel
