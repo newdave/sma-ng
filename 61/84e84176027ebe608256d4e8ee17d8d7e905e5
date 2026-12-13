@@ -1,0 +1,28 @@
+resources/log.py
+  s_e5cb020e21e6c8::t_cf795b9c673923 9
+  s_e5cb020e21e6c8::t_6eebb7c810a116 584-592,620-628
+.mise/tasks/build/smoke
+  s_e5cb020e21e6c8::t_321ae7a968c48f 13-14
+docker/Dockerfile
+  s_e5cb020e21e6c8::t_fb0fc2adf3e4b0 409-412
+tests/test_docker.py
+  s_e5cb020e21e6c8::t_49f2f997e741eb 444-454
+tests/test_log.py
+  s_e5cb020e21e6c8::t_674d17cf6a001f 155-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6184e84176027ebe608256d4e8ee17d8d7e905e5",
+  "prompts": {},
+  "sessions": {
+    "s_e5cb020e21e6c8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c0ca4128-bcb4-40f7-b865-bf4f9481c072",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
