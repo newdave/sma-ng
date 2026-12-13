@@ -6,6 +6,8 @@ import logging
 import logging.handlers
 import os
 import re
+import stat
+import tempfile
 from configparser import RawConfigParser
 from logging.config import fileConfig
 
@@ -580,6 +582,29 @@ def checkLoggingConfig(configfile, logs_dir=None):
     fp.close()
 
 
+def _prepare_logging_config(configpath, logs_dir):
+  """Create the config dir and ensure logging.ini exists; return its path. Raises OSError if unwritable."""
+  if not os.path.isdir(configpath):
+    os.makedirs(configpath)
+  configfile = os.path.abspath(os.path.join(configpath, CONFIG_DEFAULT)).replace("\\", "\\\\")
+  checkLoggingConfig(configfile, logs_dir=logs_dir)
+  return configfile
+
+
+def _private_fallback_dir():
+  """Return a 0700 directory owned by the current user under the temp dir (raises OSError)."""
+  uid = os.getuid() if hasattr(os, "getuid") else None
+  path = os.path.join(tempfile.gettempdir(), "sma-ng-%s" % (uid if uid is not None else "user"))
+  try:
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode) and (uid is None or st.st_uid == uid) and not st.st_mode & 0o022:
+      return path
+  except OSError:
+    pass
+  return tempfile.mkdtemp(prefix="sma-ng-")
+
+
 def getLogger(name=None, custompath=None):
   """Return a configured logger, initialising logging if needed.
 
@@ -606,14 +631,22 @@ def getLogger(name=None, custompath=None):
     rootpath = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), RELATIVE_TO_ROOT))
     configpath = os.path.normpath(os.path.join(rootpath, CONFIG_DIRECTORY))
 
-  if not os.path.isdir(configpath):
-    os.makedirs(configpath)
-
   logs_dir = os.path.normpath(os.path.join(rootpath, "logs"))
-  configfile = os.path.abspath(os.path.join(configpath, CONFIG_DEFAULT)).replace("\\", "\\\\")
-  checkLoggingConfig(configfile, logs_dir=logs_dir)
+  try:
+    fileConfig(_prepare_logging_config(configpath, logs_dir), disable_existing_loggers=False)
+  except OSError:
+    # Root not writable for this user (e.g. root-owned /app in the image): use a private per-user temp dir.
+    try:
+      fallback = _private_fallback_dir()
+      fileConfig(
+        _prepare_logging_config(os.path.join(fallback, "config"), os.path.join(fallback, "logs")),
+        disable_existing_loggers=False,
+      )
+    except OSError:
+      if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO)
+      return logging.getLogger(name)
 
-  fileConfig(configfile, disable_existing_loggers=False)
   _apply_single_line_formatter()
   _apply_color_formatters()
   _apply_job_context_filter()

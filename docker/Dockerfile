@@ -406,6 +406,10 @@ RUN sed "s|@SMA_GIT_SHA@|${SMA_GIT_SHA}|" /usr/local/bin/sma-host > /tmp/sma-hos
 RUN mkdir -p /config /logs /data /mnt /transcode \
     && chown -R ubuntu:ubuntu /config /logs /data
 
+# /app stays root-owned; resources.log creates these two at import time as the runtime user.
+RUN mkdir -p /app/config /app/logs \
+    && chown ubuntu:ubuntu /app/config /app/logs
+
 VOLUME ["/config", "/logs", "/data", "/mnt", "/transcode"]
 
 EXPOSE 8585
