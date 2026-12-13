@@ -10,6 +10,8 @@ docker run --rm --entrypoint python3 "$TAG" \
     scripts/docker_smoke_imports.py
 echo "--- sma client ---"
 docker run --rm --entrypoint python -w /app "$TAG" -m resources.cli version
+echo "--- daemon import as runtime user ---"
+docker run --rm --user ubuntu --entrypoint /venv/bin/python3 -w /app "$TAG" -c "import resources.daemon"
 echo "--- ffmpeg version ---"
 docker run --rm --entrypoint ffmpeg "$TAG" -version | head -2
 echo "--- ffprobe version ---"

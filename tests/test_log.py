@@ -152,6 +152,42 @@ class TestGetLogger:
     assert logger is not None
 
 
+class TestGetLoggerUnwritableRoot:
+  def _deny_root(self, monkeypatch, root):
+    real = os.makedirs
+
+    def fake(path, *a, **k):
+      if os.path.abspath(str(path)).startswith(os.path.realpath(str(root))) or str(path).startswith(str(root)):
+        raise PermissionError(13, "Permission denied", str(path))
+      return real(path, *a, **k)
+
+    monkeypatch.setattr(os, "makedirs", fake)
+
+  def test_falls_back_to_tmp_when_root_unwritable(self, tmp_path, monkeypatch):
+    from resources.log import getLogger
+
+    root = tmp_path / "ro"
+    root.mkdir()
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp))
+    self._deny_root(monkeypatch, root)
+    logger = getLogger("ro-test", custompath=str(root))
+    logger.info("usable")
+    assert list(root.iterdir()) == []
+    assert list(tmp.glob("sma-ng-*/config/logging.ini"))
+
+  def test_never_raises_when_fallback_also_fails(self, tmp_path, monkeypatch):
+    from resources.log import getLogger
+
+    def boom(*a, **k):
+      raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(os, "makedirs", boom)
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path / "nope"))
+    assert getLogger("ro-test2", custompath=str(tmp_path / "x")).name == "ro-test2"
+
+
 class TestJobContextFilter:
   def test_default_job_id_is_dash(self):
     filt = JobContextFilter()

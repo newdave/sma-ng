@@ -6,6 +6,7 @@ import logging
 import logging.handlers
 import os
 import re
+import tempfile
 from configparser import RawConfigParser
 from logging.config import fileConfig
 
@@ -580,6 +581,15 @@ def checkLoggingConfig(configfile, logs_dir=None):
     fp.close()
 
 
+def _prepare_logging_config(configpath, logs_dir):
+  """Create the config dir and ensure logging.ini exists; return its path. Raises OSError if unwritable."""
+  if not os.path.isdir(configpath):
+    os.makedirs(configpath)
+  configfile = os.path.abspath(os.path.join(configpath, CONFIG_DEFAULT)).replace("\\", "\\\\")
+  checkLoggingConfig(configfile, logs_dir=logs_dir)
+  return configfile
+
+
 def getLogger(name=None, custompath=None):
   """Return a configured logger, initialising logging if needed.
 
@@ -606,12 +616,16 @@ def getLogger(name=None, custompath=None):
     rootpath = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), RELATIVE_TO_ROOT))
     configpath = os.path.normpath(os.path.join(rootpath, CONFIG_DIRECTORY))
 
-  if not os.path.isdir(configpath):
-    os.makedirs(configpath)
-
   logs_dir = os.path.normpath(os.path.join(rootpath, "logs"))
-  configfile = os.path.abspath(os.path.join(configpath, CONFIG_DEFAULT)).replace("\\", "\\\\")
-  checkLoggingConfig(configfile, logs_dir=logs_dir)
+  try:
+    configfile = _prepare_logging_config(configpath, logs_dir)
+  except OSError:
+    # Root not writable for this user (e.g. root-owned /app in the image): use a per-user temp dir.
+    fallback = os.path.join(tempfile.gettempdir(), "sma-ng-%s" % (os.getuid() if hasattr(os, "getuid") else "user"))
+    try:
+      configfile = _prepare_logging_config(os.path.join(fallback, "config"), os.path.join(fallback, "logs"))
+    except OSError:
+      return logging.getLogger(name)
 
   fileConfig(configfile, disable_existing_loggers=False)
   _apply_single_line_formatter()

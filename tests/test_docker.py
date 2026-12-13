@@ -441,6 +441,17 @@ class TestDockerfileAppOwnership:
       if instr == "RUN" and "chown -R" in rest:
         assert "/app" not in rest.split("chown -R", 1)[1]
 
+  def test_app_config_and_logs_writable_by_ubuntu(self, dockerfile):
+    # resources.log creates /app/config and /app/logs at import; /app itself stays root-owned.
+    run = next(rest for i, rest in dockerfile if i == "RUN" and "mkdir -p" in rest and "/app/config" in rest)
+    assert "/app/logs" in run
+    assert "chown ubuntu:ubuntu /app/config /app/logs" in run
+
+  def test_smoke_task_imports_daemon_as_runtime_user(self):
+    smoke = _read(".mise/tasks/build/smoke")
+    assert "--user ubuntu" in smoke
+    assert "import resources.daemon" in smoke
+
   def test_pip_install_build_artifacts_removed(self, dockerfile):
     run = next(rest for i, rest in dockerfile if i == "RUN" and "pip install" in rest and "/app" in rest and "--no-deps" in rest)
     assert "rm -rf /app/build /app/*.egg-info" in run
