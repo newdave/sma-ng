@@ -1,0 +1,29 @@
+.mise/shared/deploy/lib.sh
+  s_63e285b2d0c829::t_fde8a6ccad4d81 353-371
+.mise/tasks/deploy/remote
+  s_63e285b2d0c829::t_d30d1560aadc45 2,6-8,17-41,51-71
+docs/deployment.md
+  s_63e285b2d0c829::t_1562df00fc09af 87,351-375
+scripts/plane_close_deployed.py
+  s_63e285b2d0c829::t_1195124998d942 1-223
+tests/test_deploy_tasks.py
+  s_63e285b2d0c829::t_ec48cfd4d392cd 352-357
+tests/test_plane_close_deployed.py
+  s_63e285b2d0c829::t_eb1238b8fda293 1-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "69d7cd19baf250f54b37ff374208401ea28a595d",
+  "prompts": {},
+  "sessions": {
+    "s_63e285b2d0c829": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "734e8df7-0c66-48f2-9a18-a38e6d5e46d5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
