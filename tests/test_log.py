@@ -188,6 +188,102 @@ class TestGetLoggerUnwritableRoot:
     assert getLogger("ro-test2", custompath=str(tmp_path / "x")).name == "ro-test2"
 
 
+class TestGetLoggerFallbackHardening:
+  def _setup(self, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp))
+    return root, tmp
+
+  def test_fileconfig_oserror_falls_back(self, tmp_path, monkeypatch):
+    import resources.log as rl
+
+    root, tmp = self._setup(tmp_path, monkeypatch)
+    rl.getLogger("pre", custompath=str(root))  # existing, current ini
+    real = rl.fileConfig
+    calls = []
+
+    def fake(path, *a, **k):
+      calls.append(path)
+      if len(calls) == 1:
+        raise PermissionError(13, "denied", path)
+      return real(path, *a, **k)
+
+    monkeypatch.setattr(rl, "fileConfig", fake)
+    logger = rl.getLogger("fc", custompath=str(root))
+    assert logger.name == "fc"
+    assert len(calls) == 2 and str(tmp) in calls[1]
+
+  def test_unwritable_existing_ini_falls_back(self, tmp_path, monkeypatch):
+    import builtins
+
+    import resources.log as rl
+
+    root, tmp = self._setup(tmp_path, monkeypatch)
+    cfg = root / "config"
+    cfg.mkdir()
+    (cfg / "logging.ini").write_text("[loggers]\nkeys=root\n")
+    real = builtins.open
+
+    def fake(path, mode="r", *a, **k):
+      if "w" in mode and str(path).startswith(str(root)):
+        raise PermissionError(13, "denied", str(path))
+      return real(path, mode, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", fake)
+    assert rl.getLogger("uw", custompath=str(root)).name == "uw"
+    assert list(tmp.glob("sma-ng-*/config/logging.ini"))
+
+  def test_foreign_fallback_dir_uses_mkdtemp(self, tmp_path, monkeypatch):
+    import resources.log as rl
+
+    root, tmp = self._setup(tmp_path, monkeypatch)
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    (tmp / ("sma-ng-%s" % os.getuid())).symlink_to(evil)
+    monkeypatch.setattr(os, "makedirs", self._deny(os.makedirs, root))
+    assert rl.getLogger("fd", custompath=str(root)).name == "fd"
+    assert list(evil.iterdir()) == []
+    assert list(tmp.glob("sma-ng-*/config/logging.ini"))
+
+  def _deny(self, real, root):
+    def fake(path, *a, **k):
+      if str(path).startswith(str(root)):
+        raise PermissionError(13, "denied", str(path))
+      return real(path, *a, **k)
+
+    return fake
+
+  def test_fallback_dir_is_private(self, tmp_path, monkeypatch):
+    import resources.log as rl
+
+    root, tmp = self._setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(os, "makedirs", self._deny(os.makedirs, root))
+    rl.getLogger("pd", custompath=str(root))
+    d = next(tmp.glob("sma-ng-*"))
+    assert (d.stat().st_mode & 0o022) == 0
+
+  def test_last_resort_has_handler(self, tmp_path, monkeypatch):
+    import resources.log as rl
+
+    monkeypatch.setattr(os, "makedirs", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "d")))
+    monkeypatch.setattr("tempfile.mkdtemp", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "d")))
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path / "nope"))
+    root_logger = logging.getLogger()
+    saved = root_logger.handlers[:]
+    root_logger.handlers = []
+    try:
+      logger = rl.getLogger("lr", custompath=str(tmp_path / "x"))
+      assert logger.hasHandlers()
+    finally:
+      for h in root_logger.handlers:
+        if h not in saved:
+          root_logger.removeHandler(h)
+      root_logger.handlers = saved
+
+
 class TestJobContextFilter:
   def test_default_job_id_is_dash(self):
     filt = JobContextFilter()

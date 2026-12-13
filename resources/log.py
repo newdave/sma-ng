@@ -6,6 +6,7 @@ import logging
 import logging.handlers
 import os
 import re
+import stat
 import tempfile
 from configparser import RawConfigParser
 from logging.config import fileConfig
@@ -590,6 +591,20 @@ def _prepare_logging_config(configpath, logs_dir):
   return configfile
 
 
+def _private_fallback_dir():
+  """Return a 0700 directory owned by the current user under the temp dir (raises OSError)."""
+  uid = os.getuid() if hasattr(os, "getuid") else None
+  path = os.path.join(tempfile.gettempdir(), "sma-ng-%s" % (uid if uid is not None else "user"))
+  try:
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode) and (uid is None or st.st_uid == uid) and not st.st_mode & 0o022:
+      return path
+  except OSError:
+    pass
+  return tempfile.mkdtemp(prefix="sma-ng-")
+
+
 def getLogger(name=None, custompath=None):
   """Return a configured logger, initialising logging if needed.
 
@@ -618,16 +633,20 @@ def getLogger(name=None, custompath=None):
 
   logs_dir = os.path.normpath(os.path.join(rootpath, "logs"))
   try:
-    configfile = _prepare_logging_config(configpath, logs_dir)
+    fileConfig(_prepare_logging_config(configpath, logs_dir), disable_existing_loggers=False)
   except OSError:
-    # Root not writable for this user (e.g. root-owned /app in the image): use a per-user temp dir.
-    fallback = os.path.join(tempfile.gettempdir(), "sma-ng-%s" % (os.getuid() if hasattr(os, "getuid") else "user"))
+    # Root not writable for this user (e.g. root-owned /app in the image): use a private per-user temp dir.
     try:
-      configfile = _prepare_logging_config(os.path.join(fallback, "config"), os.path.join(fallback, "logs"))
+      fallback = _private_fallback_dir()
+      fileConfig(
+        _prepare_logging_config(os.path.join(fallback, "config"), os.path.join(fallback, "logs")),
+        disable_existing_loggers=False,
+      )
     except OSError:
+      if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO)
       return logging.getLogger(name)
 
-  fileConfig(configfile, disable_existing_loggers=False)
   _apply_single_line_formatter()
   _apply_color_formatters()
   _apply_job_context_filter()
