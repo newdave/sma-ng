@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.84](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.83...sma-ng-v3.2.84) (2026-12-13)
+
+
+### Bug Fixes
+
+* **docker:** start the daemon when /app is not writable by the runtime user ([#377](https://github.com/newdave/sma-ng/issues/377)) ([e82cbb0](https://github.com/newdave/sma-ng/commit/e82cbb06f61df8ee5bc569ac00fab283e7f026ca))
+
 ## [3.2.83](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.82...sma-ng-v3.2.83) (2026-12-09)
 
 
