@@ -1,0 +1,21 @@
+resources/log.py
+  s_e5cb020e21e6c8::t_0bbff160b8b5b3 9,594-607,636,638,640-644,646-647
+tests/test_log.py
+  s_e5cb020e21e6c8::t_3fa97bf7b0a1d4 191-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f39d12b2410bb01946107daa7227488e29fecb23",
+  "prompts": {},
+  "sessions": {
+    "s_e5cb020e21e6c8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c0ca4128-bcb4-40f7-b865-bf4f9481c072",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
