@@ -162,10 +162,14 @@ def _illustrative_services() -> dict:
 
 
 def _illustrative_routing() -> list[dict]:
+  # recycle-bin overrides the global base.converter.recycle-bin for files
+  # under `match`, so Movies and TV can each keep their own recycle-bin
+  # directory even though they share the `rq` profile. Here the bin lives
+  # on a separate NFS share rather than inside the unionfs/mergerfs pool.
   return [
-    {"match": "/mnt/unionfs/Media/TV", "profile": "rq", "services": ["sonarr.main"]},
-    {"match": "/mnt/unionfs/Media/TV/Kids", "profile": "lq", "services": ["sonarr.kids"]},
-    {"match": "/mnt/unionfs/Media/Movies", "profile": "rq", "services": ["radarr.main"]},
+    {"match": "/mnt/unionfs/Media/TV", "profile": "rq", "services": ["sonarr.main"], "recycle-bin": "/mnt/nfs/Media/TV/.recycle"},
+    {"match": "/mnt/unionfs/Media/TV/Kids", "profile": "lq", "services": ["sonarr.kids"], "recycle-bin": "/mnt/nfs/Media/TV/.recycle"},
+    {"match": "/mnt/unionfs/Media/Movies", "profile": "rq", "services": ["radarr.main"], "recycle-bin": "/mnt/nfs/Media/Movies/.recycle"},
   ]
 
 

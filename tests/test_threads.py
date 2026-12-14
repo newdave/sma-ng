@@ -873,7 +873,7 @@ class TestRecycleBinCleanerRun:
   def test_run_cleans_configured_directories(self, tmp_path):
     pcm = mock.MagicMock()
     pcm.get_all_configs.return_value = ["/cfg.ini"]
-    pcm.get_recycle_bin.return_value = str(tmp_path)
+    pcm.get_recycle_bins.return_value = [str(tmp_path)]
     cleaner = _make_cleaner(path_config_manager=pcm, max_age_days=30, min_free_gb=0)
 
     call_count = [0]
@@ -891,7 +891,7 @@ class TestRecycleBinCleanerRun:
   def test_run_catches_exception_in_clean_directory(self, tmp_path):
     pcm = mock.MagicMock()
     pcm.get_all_configs.return_value = ["/cfg.ini"]
-    pcm.get_recycle_bin.return_value = str(tmp_path)
+    pcm.get_recycle_bins.return_value = [str(tmp_path)]
     cleaner = _make_cleaner(path_config_manager=pcm, max_age_days=30, min_free_gb=0)
 
     call_count = [0]
@@ -909,7 +909,7 @@ class TestRecycleBinCleanerRun:
   def test_run_skips_none_recycle_bins(self):
     pcm = mock.MagicMock()
     pcm.get_all_configs.return_value = ["/cfg.ini"]
-    pcm.get_recycle_bin.return_value = None
+    pcm.get_recycle_bins.return_value = []
     cleaner = _make_cleaner(path_config_manager=pcm, max_age_days=30, min_free_gb=0)
     cleaner.running = False
     cleaner._stop_event.wait = mock.MagicMock()
@@ -926,7 +926,7 @@ class TestRecycleBinCleanerRun:
   def test_run_deduplicates_recycle_bins(self, tmp_path):
     pcm = mock.MagicMock()
     pcm.get_all_configs.return_value = ["/cfg1.ini", "/cfg2.ini"]
-    pcm.get_recycle_bin.return_value = str(tmp_path)  # same bin for both
+    pcm.get_recycle_bins.return_value = [str(tmp_path)]  # same bin for both
     cleaner = _make_cleaner(path_config_manager=pcm, max_age_days=30, min_free_gb=0)
 
     clean_calls = [0]

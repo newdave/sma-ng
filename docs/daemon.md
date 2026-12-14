@@ -935,7 +935,12 @@ replace an older pending job; only the same normalised path is deduplicated.
 
 ## Recycle Bin Cleanup
 
-The daemon automatically purges old media files from every `recycle-bin` directory configured in any `sma-ng.yml`. Two independent eviction triggers run every `recycle-bin-interval-seconds` (default 5 minutes):
+The daemon automatically purges old media files from every `recycle-bin` directory configured in any `sma-ng.yml`,
+including the global `base.converter.recycle-bin` and any per-rule `daemon.routing[].recycle-bin` override (see
+[Configuration Reference](configuration.md#four-bucket-layout)) — for example letting the `/mnt/unionfs/Media/Movies`
+and `/mnt/unionfs/Media/TV` library roots each recycle into their own bin (e.g. on a separate NFS share) instead of
+sharing one. Two independent eviction triggers run every
+`recycle-bin-interval-seconds` (default 5 minutes):
 
 | Trigger | Key | Default | Behaviour |
 | -------------- | -------------------------- | ------- | ------------------------------------------------------------------------------- |

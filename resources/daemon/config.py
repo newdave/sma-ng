@@ -343,6 +343,13 @@ class PathConfigManager:
     self._storage_clear_on_start = bool(d.storage_clear_on_start)
     recycle_bin = (cfg.base.converter.recycle_bin or "").strip()
     self._recycle_bin = os.path.normpath(os.path.abspath(recycle_bin)) if recycle_bin else None
+    # Per-rule overrides (``daemon.routing[].recycle-bin``) let separate
+    # library roots — e.g. Movies vs TV — keep their own recycle-bin
+    # directory even when they share a profile. Collected once at (re)load
+    # so is_recycle_bin_path/get_recycle_bins never re-parse sma-ng.yml.
+    self._route_recycle_bins = sorted(
+      {os.path.normpath(os.path.abspath(r.recycle_bin.strip())) for r in d.routing if (r.recycle_bin or "").strip()},
+    )
     if self.path_rewrites:
       self.log.debug("Path rewrites (%d):" % len(self.path_rewrites))
       for rewrite in self.path_rewrites:
@@ -506,31 +513,28 @@ class PathConfigManager:
     return ext == target_ext
 
   def _converter_for_path(self, file_path: str):
-    """Resolve the merged ``base.converter`` for *file_path*'s profile.
+    """Resolve the merged ``base.converter`` for *file_path*'s routing rule.
 
-    Caches per-profile-name to avoid re-running the overlay merge for
-    every file in a large directory submission.
+    Caches per matched rule (not just per profile-name) to avoid re-running
+    the overlay merge for every file in a large directory submission — two
+    rules can share a profile yet resolve to a different ``converter`` (e.g.
+    a per-rule ``recycle-bin`` override).
     """
     if self._cfg is None:
       return None
-    profile_name = None
-    try:
-      res = self._loader.resolve_routing(self._cfg, file_path)
-      profile_name = res.profile
-    except Exception:
-      profile_name = None
     cache = getattr(self, "_converter_cache", None)
     if cache is None:
       cache = {}
       self._converter_cache = cache
-    if profile_name in cache:
-      return cache[profile_name]
     try:
-      merged = self._loader.apply_profile(self._cfg, profile_name)
-      cache[profile_name] = merged.converter
+      res = self._loader.resolve_routing(self._cfg, file_path)
     except Exception:
-      cache[profile_name] = self._cfg.base.converter
-    return cache[profile_name]
+      return self._cfg.base.converter
+    cache_key = res.rule_match
+    if cache_key in cache:
+      return cache[cache_key]
+    cache[cache_key] = res.base.converter
+    return cache[cache_key]
 
   def profile_concurrency_caps(self) -> dict[str, int]:
     """Return ``{profile_name: max_concurrent}`` for every profile with a
@@ -715,14 +719,51 @@ class PathConfigManager:
     except Exception:
       return None
 
-  def is_recycle_bin_path(self, path):
-    """Return True if path is inside the configured recycle-bin directory.
+  def get_recycle_bins(self, config_path):
+    """Return every configured recycle-bin directory for *config_path*.
 
-    Uses the path cached by the last (re)load: this runs per file in scans
+    Includes the global ``base.converter.recycle-bin`` plus any per-rule
+    ``daemon.routing[].recycle-bin`` override (e.g. separate bins for
+    ``/mnt/unionfs/Media/Movies`` and ``/mnt/unionfs/Media/TV``). Duplicates
+    are removed.
+    """
+    if self._cfg is not None and config_path == self.default_config:
+      bins = ([self._recycle_bin] if self._recycle_bin else []) + list(getattr(self, "_route_recycle_bins", None) or [])
+    else:
+      global_bin = self.get_recycle_bin(config_path)
+      bins = [global_bin] if global_bin else []
+      try:
+        if config_path.endswith((".yaml", ".yml")):
+          from resources.yamlconfig import load as _yaml_load
+
+          data = _yaml_load(config_path) or {}
+          daemon = data.get("daemon") or {}
+          routing = daemon.get("routing") if isinstance(daemon, dict) else None
+          if isinstance(routing, list):
+            for rule in routing:
+              if not isinstance(rule, dict):
+                continue
+              val = str(rule.get("recycle-bin", "") or "").strip()
+              if val:
+                bins.append(os.path.abspath(val))
+      except Exception:
+        pass
+    seen = set()
+    out = []
+    for recycle_bin in bins:
+      if recycle_bin not in seen:
+        seen.add(recycle_bin)
+        out.append(recycle_bin)
+    return out
+
+  def is_recycle_bin_path(self, path):
+    """Return True if path is inside any configured recycle-bin directory.
+
+    Uses the paths cached by the last (re)load: this runs per file in scans
     and directory webhooks, so it must not parse sma-ng.yml.
     """
-    recycle_bin = self._recycle_bin
-    if not recycle_bin:
+    bins = ([self._recycle_bin] if self._recycle_bin else []) + list(getattr(self, "_route_recycle_bins", None) or [])
+    if not bins:
       return False
     path = os.path.normpath(os.path.abspath(path))
-    return path == recycle_bin or path.startswith(recycle_bin + os.sep)
+    return any(path == recycle_bin or path.startswith(recycle_bin + os.sep) for recycle_bin in bins)

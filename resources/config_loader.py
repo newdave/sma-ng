@@ -93,12 +93,18 @@ class RoutingResolution:
           input path. False means every caller is silently running on
           bare base — distinct from ``profile is None`` (a rule may
           match but omit a profile).
+      rule_match: the matched rule's ``match`` prefix, or ``None`` when no
+          rule matched. Two paths can share a profile yet resolve to
+          different ``base`` (e.g. a per-rule ``recycle-bin`` override), so
+          callers that cache a resolved ``base``/``converter`` per path
+          should key on this rather than on ``profile``.
   """
 
   profile: str | None
   services: list[tuple[str, str]]
   base: BaseConfig
   matched: bool = True
+  rule_match: str | None = None
 
 
 class ConfigLoader:
@@ -307,7 +313,8 @@ class ConfigLoader:
     2. Walk ``daemon.routing`` rules sorted by match-length descending;
        first prefix match wins.
     3. On match: return the matched rule's profile name (overlaid onto
-       base) and parsed service references.
+       base), its ``recycle-bin`` override (if any, applied on top of the
+       profile), and parsed service references.
     4. On no match: return bare base and no services.
     """
 
@@ -315,13 +322,17 @@ class ConfigLoader:
     rules = sorted(cfg.daemon.routing, key=lambda r: len(r.match), reverse=True)
     for rule in rules:
       if self._rule_matches(normalised, rule):
+        base = self.apply_profile(cfg, rule.profile)
+        if rule.recycle_bin is not None:
+          base = base.model_copy(update={"converter": base.converter.model_copy(update={"recycle_bin": rule.recycle_bin})})
         return RoutingResolution(
           profile=rule.profile,
           services=[self._parse_service_ref(s) for s in rule.services],
-          base=self.apply_profile(cfg, rule.profile),
+          base=base,
           matched=True,
+          rule_match=rule.match,
         )
-    return RoutingResolution(profile=None, services=[], base=cfg.base, matched=False)
+    return RoutingResolution(profile=None, services=[], base=cfg.base, matched=False, rule_match=None)
 
   def _normalise(self, file_path: str, cfg: SmaConfig) -> str:
     """Apply longest-prefix path_rewrite, then ``os.path.normpath``."""

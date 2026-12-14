@@ -41,14 +41,17 @@ daemon:
       profile: rq
       services:
         - sonarr.main
+      recycle-bin: /mnt/nfs/Media/TV/.recycle
     - match: /mnt/unionfs/Media/TV/Kids
       profile: lq
       services:
         - sonarr.kids
+      recycle-bin: /mnt/nfs/Media/TV/.recycle
     - match: /mnt/unionfs/Media/Movies
       profile: rq
       services:
         - radarr.main
+      recycle-bin: /mnt/nfs/Media/Movies/.recycle
   strict-routing: false
   media-extensions:
     - .mkv

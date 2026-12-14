@@ -51,6 +51,21 @@ class FileOpsMixin:
         pass
       raise
 
+  # Copy src to dst directly, without a temp-file rename
+  def _plain_copy(self, src, dst):
+    """
+    Copy src to dst directly with shutil.copy2, then apply permissions.
+
+    Unlike _atomic_copy, this writes straight to dst instead of a temp file
+    renamed into place. Use it only where no reader can observe a partial
+    dst (e.g. a recycle-bin backup copy taken before the original is
+    deleted) — the destination is often a different mount than the source
+    (e.g. an NFS share), and not every filesystem/mount reliably supports
+    the temp-file-then-rename pattern.
+    """
+    shutil.copy2(src, dst)
+    self.setPermissions(dst)
+
   # Move src to dst atomically: rename if same filesystem, else atomic copy + delete
   def _atomic_move(self, src, dst):
     """
