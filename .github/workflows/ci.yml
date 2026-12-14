@@ -92,7 +92,7 @@ jobs:
     # Throwaway PostgreSQL for the integration tests that skip without TEST_DB_URL.
     services:
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
