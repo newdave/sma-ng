@@ -651,22 +651,21 @@ compiles everything.
 ### Releases
 
 [release-please](https://github.com/googleapis/release-please) drives releases. Do not create `v*` tags by hand,
-because that produces duplicate releases. The repository pins release-please to the `always-bump-patch` strategy, so
-every release is a point release and patch numbers are not capped (`1.2.12323` is valid). Conventional commit types
-still control changelog grouping and breaking-change notes, but `fix:`, `feat:` and `feat!:` all produce a patch
-bump unless a one-off `Release-As:` override is used.
+because that produces duplicate releases. Versions follow [semver](https://semver.org/) from conventional commit types
+(release-please's `default` versioning strategy): `fix:` produces a patch bump, `feat:` a minor bump, and a breaking
+change (`feat!:`, `fix!:` or a `BREAKING CHANGE:` footer) a major bump. The highest bump among the unreleased commits
+wins.
 
 Every push to `main` that contains a releasable commit (`fix:` or `feat:`) creates or updates a release PR. The
 release workflow classifies the PR by the version in its title:
 
 | Version shape | Class | Action |
 | --- | --- | --- |
-| `x.y.Z` (Z above 0) | patch | Auto-merged (the default under `always-bump-patch`) |
+| `x.y.Z` (Z above 0) | patch | Auto-merged |
 | `x.Y.0` (Y above 0) | minor | Labelled `type: minor-release`; needs manual approval before merge |
 | `X.0.0` | major | No automatic action; merge manually |
 
-Minor and major versions occur only through an explicit `release-as` override, such as a `Release-As: 4.0.0` commit
-footer. Auto-merge uses `gh pr merge --auto` when branch protection with required checks is on, and falls back to a
+A `Release-As: X.Y.Z` commit footer still forces a specific version when needed. Auto-merge uses `gh pr merge --auto` when branch protection with required checks is on, and falls back to a
 direct squash merge otherwise.
 
 Merging the release PR creates the GitHub release and the `sma-ng-vX.Y.Z` tag. The release workflow then attaches the
