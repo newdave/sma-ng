@@ -59,9 +59,10 @@ jobs:
       # with jq: fromJSON() in env: is evaluated even when the step is
       # skipped, and aborts the whole job on the run that creates a release
       # (no PR open then).
-      #   patch: x.y.Z with Z > 0 (the default under always-bump-patch)
-      #   minor: x.Y.0 with Y > 0 (explicit release-as override)
-      #   major: X.0.0            (explicit release-as override)
+      # release-please uses semver from conventional commits:
+      #   patch: x.y.Z with Z > 0 (fix:, perf: and other releasable non-feat commits)
+      #   minor: x.Y.0 with Y > 0 (feat:)
+      #   major: X.0.0            (feat!: / fix!: or a BREAKING CHANGE: footer)
       - name: Detect release type from PR title
         id: detect
         if: steps.rp.outputs.pr != ''
