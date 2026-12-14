@@ -1165,6 +1165,19 @@ class TestValidateHwaccelExtra:
     messages = [call.args[0] for call in logger.warning.call_args_list]
     assert any("failed" in message for message in messages)
 
+  def test_validates_vulkan_encoder_with_device_upload(self, tmp_path):
+    cfg = tmp_path / "sma-ng.yml"
+    cfg.write_text("[Video]\nvideo-codec = h265vulkan\n")
+    pcm = _make_pcm([str(cfg)])
+    logger = MagicMock()
+    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
+      _validate_hwaccel(pcm, None, logger)
+    called_args = mock_run.call_args[0][0]
+    assert "h264_vulkan" in called_args
+    assert called_args[called_args.index("-init_hw_device") + 1] == "vulkan=vk0:0"
+    assert called_args[called_args.index("-vf") + 1] == "format=nv12,hwupload"
+    assert called_args.index("-vf") < called_args.index("-c:v")
+
   def test_validates_vaapi_encoder(self, tmp_path):
     cfg = tmp_path / "sma-ng.yml"
     cfg.write_text("[Video]\nvideo-codec = h264, vaapi\n")

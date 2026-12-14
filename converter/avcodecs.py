@@ -1471,7 +1471,7 @@ class HWAccelVideoCodec:
     """
     if "pix_fmt" in safe:
       value = safe["pix_fmt"]
-      if self.hw_prefix in ("qsv", "vaapi"):
+      if self.hw_prefix in ("qsv", "vaapi", "vulkan"):
         value = self._QSV_SURFACE_FMT_MAP.get(value, value)
       elif self.hw_prefix == "nvenc":
         value = NVENC_SURFACE_FMT_MAP.get(value, value)
@@ -2609,6 +2609,165 @@ class AV1VAAPICodec(VAAPIVideoCodec, AV1Codec):
     return optlist
 
 
+_DEFAULT_VULKAN_DEVICE = "0"
+
+
+class VulkanVideoCodec(HWAccelVideoCodec):
+  """Vulkan Video mixin (h264_vulkan / hevc_vulkan / av1_vulkan, FFmpeg 9.1).
+
+  The encoders accept only Vulkan frames (nv12 / p010 underneath), so
+  software-decoded input is uploaded with ``format=<sw>|vulkan,hwupload``;
+  hwupload passes frames that are already Vulkan surfaces (``-hwaccel
+  vulkan -hwaccel_output_format vulkan``) through unchanged.
+
+  Rate control is left on the encoder's ``rc_mode auto``: an explicit
+  ``-qp`` selects CQP and a bitrate target selects VBR, CBR or the driver
+  mode, whichever the device supports. Forcing ``-rc_mode vbr`` would fail
+  init on drivers without VBR.
+
+  The encoders have no ``-preset``; ``-tune`` takes Vulkan tuning modes
+  (hq, ll, ull, lossless), not x264/x265 tunes; and ``-level`` takes the
+  named constants ("4", "4.1"), not "4.0".
+  """
+
+  hw_prefix = "vulkan"
+  hw_quality_default = 23
+  hw_quality_range = (0, 51)
+  default_fmt = "nv12"
+  scale_filter = "scale_vulkan"
+  codec_params = None
+  hw_tunes = ("default", "hq", "ll", "ull", "lossless")
+  # Vulkan shares -qp, -rc_mode and -async_depth names with VAAPI; only
+  # QSV-only flags and VAAPI's -compression_level are foreign here.
+  hw_forbidden_flags = _QSV_ONLY_HW_FLAGS | frozenset({"-compression_level", "-low_power"})
+  hw_params_dedup_flags = frozenset({"-qp"})
+  software_geometry_ok = False
+
+  def _codec_specific_parse_options(self, safe, stream=0):
+    safe.pop("preset", None)
+    if "tune" in safe and safe["tune"] not in self.hw_tunes:
+      del safe["tune"]
+    self._hw_parse_profile(safe)
+    self._hw_parse_scale(safe)
+    self._hw_parse_quality(safe)
+    self._hw_parse_pix_fmt(safe)
+    return safe
+
+  def _vulkan_level(self, level):
+    """Clamp *level* to the encoder's level list and format it as the
+    named constant the Vulkan encoders expect ("4", "4.1")."""
+    levels = getattr(self, "levels", None)
+    if not levels:
+      return None
+    if level not in levels:
+      lower = [x for x in levels if x < level]
+      if not lower:
+        return None
+      level = lower[-1]
+    return "%g" % level
+
+  def _hw_device_opts(self, safe, hwdownload_filter="hwdownload"):
+    optlist = []
+    if "device" in safe:
+      optlist.extend(["-filter_hw_device", safe["device"]])
+      if "decode_device" in safe and safe["decode_device"] != safe["device"]:
+        optlist.extend(["-vf", hwdownload_filter])
+    else:
+      optlist.extend(["-init_hw_device", "vulkan=vk0:%s" % _DEFAULT_VULKAN_DEVICE, "-filter_hw_device", "vk0"])
+      if "decode_device" in safe:
+        optlist.extend(["-vf", hwdownload_filter])
+    return optlist
+
+  def _hw_vulkan_scale_opts(self, safe):
+    """Upload to Vulkan, then scale / pin the surface format with scale_vulkan."""
+    p = self.hw_prefix
+    wkey, hkey = p + "_wscale", p + "_hscale"
+    fmt = safe.get(p + "_pix_fmt", self.default_fmt)
+    fmtstr = ":format=%s" % safe[p + "_pix_fmt"] if p + "_pix_fmt" in safe else ""
+    upload = "format=%s|vulkan,hwupload" % fmt
+    if wkey in safe and hkey in safe:
+      return ["-vf", "%s,%s=w=%s:h=%s%s" % (upload, self.scale_filter, safe[wkey], safe[hkey], fmtstr)]
+    if wkey in safe:
+      return ["-vf", "%s,%s=w=%s:h=trunc(ow/a/2)*2%s" % (upload, self.scale_filter, safe[wkey], fmtstr)]
+    if hkey in safe:
+      return ["-vf", "%s,%s=w=trunc((oh*a)/2)*2:h=%s%s" % (upload, self.scale_filter, safe[hkey], fmtstr)]
+    if fmtstr:
+      return ["-vf", "%s,%s=%s" % (upload, self.scale_filter, fmtstr[1:])]
+    return ["-vf", upload]
+
+  def _codec_specific_produce_ffmpeg_list(self, safe, stream=0):
+    level = safe.pop("level", None)
+    optlist = super()._codec_specific_produce_ffmpeg_list(safe, stream)
+    if level is not None:
+      name = self._vulkan_level(level)
+      if name:
+        optlist.extend(["-level", name])
+    optlist.extend(self._hw_quality_opts(safe))
+    optlist.extend(self._hw_device_opts(safe))
+    optlist.extend(self._hw_vulkan_scale_opts(safe))
+    optlist.extend(self._emit_filtered_params(safe))
+    return optlist
+
+
+class H264VulkanCodec(VulkanVideoCodec, H264Codec):
+  """H.264/AVC Vulkan Video encoder (h264_vulkan)."""
+
+  codec_name = "h264vulkan"
+  ffmpeg_codec_name = "h264_vulkan"
+  max_depth = 8
+  hw_profiles = ("constrained_baseline", "main", "high", "high444p")
+  encoder_options = H264Codec.encoder_options.copy()
+  encoder_options.update({"decode_device": str, "device": str})
+
+
+class H264VulkanCodecAlt(H264VulkanCodec):
+  """``h264_vulkan`` alias for H264VulkanCodec."""
+
+  codec_name = "h264_vulkan"
+
+
+class H265VulkanCodec(VulkanVideoCodec, H265Codec):
+  """H.265/HEVC Vulkan Video encoder (hevc_vulkan)."""
+
+  codec_name = "h265vulkan"
+  ffmpeg_codec_name = "hevc_vulkan"
+  hw_profiles = ("main", "main10", "rext")
+  encoder_options = H265Codec.encoder_options.copy()
+  encoder_options.update({"decode_device": str, "device": str})
+
+
+class H265VulkanCodecAlt(H265VulkanCodec):
+  """``hevc_vulkan`` alias for H265VulkanCodec."""
+
+  codec_name = "hevc_vulkan"
+
+
+class AV1VulkanCodec(VulkanVideoCodec, AV1Codec):
+  """AV1 Vulkan Video encoder (av1_vulkan).
+
+  ``-qp`` is on the AV1 0-255 qindex scale; 110 is about CRF 25-30, matching
+  av1_nvenc and av1_vaapi (23 would be near-lossless).
+  """
+
+  codec_name = "av1vulkan"
+  ffmpeg_codec_name = "av1_vulkan"
+  hw_quality_range = (0, 255)
+  hw_quality_default = 110
+  encoder_options = AV1Codec.encoder_options.copy()
+  encoder_options.update({"decode_device": str, "device": str, "global_quality": int, "preset": str, "tune": str})
+
+  def _codec_specific_parse_options(self, safe, stream=0):
+    if safe.get("global_quality") and safe["global_quality"] > 0:
+      safe["global_quality"] = av1_qindex_from_global_quality(safe["global_quality"])
+    return super()._codec_specific_parse_options(safe, stream)
+
+
+class AV1VulkanCodecAlt(AV1VulkanCodec):
+  """``av1_vulkan`` alias for AV1VulkanCodec."""
+
+  codec_name = "av1_vulkan"
+
+
 class NVEncAV1Codec(HWAccelVideoCodec, AV1Codec):
   """
   NVEnc AV1 Codec
@@ -2907,6 +3066,8 @@ video_codec_list = [
   H264CodecAlt,
   H264QSVCodec,
   H264VAAPICodec,
+  H264VulkanCodec,
+  H264VulkanCodecAlt,
   OMXH264Codec,
   VideotoolboxEncH264,
   NVEncH264Codec,
@@ -2919,6 +3080,8 @@ video_codec_list = [
   H265QSVCodecPatched,
   H265VAAPICodec,
   H265VAAPICodecAlt,
+  H265VulkanCodec,
+  H265VulkanCodecAlt,
   VideotoolboxEncH265,
   NVEncH265Codec,
   NVEncH265CodecAlt,
@@ -2939,6 +3102,8 @@ video_codec_list = [
   RAV1ECodec,
   AV1QSVCodec,
   AV1VAAPICodec,
+  AV1VulkanCodec,
+  AV1VulkanCodecAlt,
   NVEncAV1Codec,
 ]
 

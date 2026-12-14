@@ -5,7 +5,7 @@ Everything else is derived from it, so `gpu: qsv` on its own is enough to enable
 
 | Setting | Block | Purpose |
 | --- | --- | --- |
-| `gpu` | `base.video` | Selects the backend: `qsv`, `vaapi`, `nvenc`, `videotoolbox`, or empty for software |
+| `gpu` | `base.video` | Selects the backend: `qsv`, `vaapi`, `nvenc`, `vulkan`, `videotoolbox`, or empty for software |
 | `codec`, `codec-parameters`, `preset`, `global-quality` | `base.video` | Encoder choice and tuning |
 | `qsv:` and `vaapi:` subblocks | `base.video` and `base.hdr` | Encoder-specific options, used only by the matching encoder |
 | `hwaccels`, `hwaccel-decoders`, `hwdevices`, `hwaccel-output-format` | `base.converter` | Hardware decode and device settings |
@@ -55,6 +55,7 @@ mise run config:gpu                   # show the detection result without writin
 | `qsv` | Intel Quick Sync | `h264qsv`, `h265qsv` (or `hevc_qsv`), `av1qsv`, `vp9qsv` |
 | `vaapi` | Intel or AMD through VAAPI (Linux) | `h264vaapi`, `h265vaapi` (or `hevc_vaapi`), `av1vaapi` |
 | `nvenc` | NVIDIA GPU | `h264_nvenc`, `h265_nvenc` (or `hevc_nvenc`), `av1nvenc` |
+| `vulkan` | Any GPU with Vulkan Video (Linux) | `h264vulkan`, `h265vulkan` (or `hevc_vulkan`), `av1vulkan` |
 | `videotoolbox` | Apple Silicon (macOS) | `h264_videotoolbox`, `h265_videotoolbox` |
 | empty | Software (CPU) | `h264`, `h265`, `av1`, `svtav1`, `vp9`, and others |
 
@@ -72,6 +73,8 @@ All hardware encoders use constant-quality rate control when no bitrate target a
 | VAAPI AV1 | `-rc_mode CQP -global_quality` (0 to 255 scale) | 110 |
 | NVENC H.264 and HEVC | `-qp` | 23 |
 | NVENC AV1 | `-qp` (0 to 255 scale) | 110 |
+| Vulkan H.264 and HEVC | `-qp` (CQP) | 23 |
+| Vulkan AV1 | `-qp` (0 to 255 scale) | 110 |
 | VideoToolbox | `-q:v` (Apple Silicon only) | 65 |
 
 `global-quality` sets the value for the QSV encoders and for VAAPI AV1. For VAAPI AV1, the 1 to 51 value is
@@ -292,6 +295,35 @@ NVENC takes constant quality through `-qp`. It has no `qsv:` or `vaapi:` subbloc
 
 With `gpu: nvenc`, the generic codec name `av1` currently fails, because it maps to an encoder name that SMA-NG
 does not register. Use `av1nvenc` explicitly: `codec: [av1nvenc]`.
+
+---
+
+## Vulkan Video
+
+```yml
+base:
+  video:
+    gpu: vulkan
+    codec: [h265vulkan, h265]
+```
+
+Supported Vulkan encoders: `h264vulkan`, `h265vulkan`, `av1vulkan` (FFmpeg `h264_vulkan`, `hevc_vulkan`,
+`av1_vulkan`). With `gpu: vulkan`, SMA-NG decodes with `-hwaccel vulkan -hwaccel_output_format vulkan`, which
+covers H.264, HEVC, AV1 and VP9 sources. Other source codecs fall back to software decode and are uploaded to the
+GPU. Generic names (`h264`, `h265`, `av1`) map to the Vulkan encoders.
+
+The device in `hwdevices` is a Vulkan physical-device index (default `0`), a device UUID, or a substring of the
+device name, not a `/dev/dri` render node. The Docker image removes Mesa's CPU (lavapipe) driver so that index `0`
+is a real GPU. The Vulkan driver must support video encode (`VK_KHR_video_encode_queue`): Intel ANV and AMD RADV in
+recent Mesa, or the NVIDIA proprietary driver. In Docker, mount `/dev/dri` for Intel and AMD. For NVIDIA, set
+`NVIDIA_DRIVER_CAPABILITIES` to include `graphics` as well as `video`, because the NVIDIA Vulkan driver is
+only injected with the `graphics` capability.
+
+SMA-NG uploads frames with `format=nv12|vulkan,hwupload` and scales with `scale_vulkan`. 10-bit output uses `p010`
+surfaces (`pix-fmt: [yuv420p10le]`); `h264vulkan` is 8-bit only. Rate control uses the encoder's automatic
+mode: `-qp` selects constant quality, and a bitrate target selects VBR, CBR or the driver mode, whichever the
+device supports. The Vulkan encoders have no `-preset`, so `preset` is ignored. `tune` accepts only the Vulkan
+tuning modes `hq`, `ll`, `ull` and `lossless`; other values are dropped. There is no `vulkan:` subblock.
 
 ---
 

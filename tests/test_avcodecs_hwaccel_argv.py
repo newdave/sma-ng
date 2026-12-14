@@ -240,3 +240,60 @@ class TestVAAPIDefaultRenderNode:
     opts = H265VAAPICodec().parse_options({"codec": "h265vaapi", "device": "sma"})
     assert "-init_hw_device" not in opts
     assert opts[opts.index("-filter_hw_device") + 1] == "sma"
+
+
+class TestVulkanEncoders:
+  """h264_vulkan / hevc_vulkan / av1_vulkan argv (FFmpeg 9.1)."""
+
+  def test_h265_10bit_uploads_p010_and_pins_surface(self):
+    opts = avcodecs.H265VulkanCodec().parse_options({"codec": "h265vulkan", "pix_fmt": "yuv420p10le", "profile": "main10"})
+    assert opts[opts.index("-vcodec") + 1] == "hevc_vulkan"
+    assert _vf(opts) == "format=p010le|vulkan,hwupload,scale_vulkan=format=p010le"
+    assert opts[opts.index("-profile:v") + 1] == "main10"
+    assert "-pix_fmt" not in opts
+
+  def test_default_device_and_cqp(self):
+    opts = avcodecs.H265VulkanCodec().parse_options({"codec": "h265vulkan"})
+    assert opts[opts.index("-init_hw_device") + 1] == "vulkan=vk0:0"
+    assert opts[opts.index("-filter_hw_device") + 1] == "vk0"
+    assert opts[opts.index("-qp") + 1] == "23"
+    assert _vf(opts) == "format=nv12|vulkan,hwupload"
+    # rc_mode auto picks CQP from -qp and VBR/CBR from a bitrate; never forced.
+    assert "-rc_mode" not in opts
+
+  def test_bitrate_target_drops_qp_and_uses_named_device(self):
+    opts = avcodecs.H265VulkanCodec().parse_options({"codec": "h265vulkan", "bitrate": 4000, "width": 1280, "device": "sma"})
+    assert "-qp" not in opts
+    assert "-init_hw_device" not in opts
+    assert opts[opts.index("-filter_hw_device") + 1] == "sma"
+    assert _vf(opts) == "format=nv12|vulkan,hwupload,scale_vulkan=w=1280:h=trunc(ow/a/2)*2"
+
+  def test_x264_preset_and_tune_dropped_vulkan_tune_kept(self):
+    opts = avcodecs.H265VulkanCodec().parse_options({"codec": "h265vulkan", "preset": "slow", "tune": "film"})
+    assert "-preset" not in opts and "-tune" not in opts
+    opts = avcodecs.H265VulkanCodec().parse_options({"codec": "h265vulkan", "tune": "hq"})
+    assert opts[opts.index("-tune") + 1] == "hq"
+
+  @pytest.mark.parametrize(
+    ("cls", "level", "expected"),
+    [(avcodecs.H265VulkanCodec, 4.0, "4"), (avcodecs.H265VulkanCodec, 4.15, "4.1"), (avcodecs.H264VulkanCodec, 4.1, "4.1")],
+  )
+  def test_level_uses_named_constant(self, cls, level, expected):
+    opts = cls().parse_options({"codec": cls.codec_name, "level": level})
+    assert opts.count("-level") == 1
+    assert opts[opts.index("-level") + 1] == expected
+
+  def test_av1_qindex_scale(self):
+    opts = avcodecs.AV1VulkanCodec().parse_options({"codec": "av1vulkan"})
+    assert opts[opts.index("-vcodec") + 1] == "av1_vulkan"
+    assert opts[opts.index("-qp") + 1] == "110"
+    opts = avcodecs.AV1VulkanCodec().parse_options({"codec": "av1vulkan", "global_quality": 22, "preset": 6})
+    assert opts[opts.index("-qp") + 1] == "110"
+    assert "-preset" not in opts
+
+  def test_h264_is_8bit_only(self):
+    assert avcodecs.H264VulkanCodec.max_depth == 8
+
+  @pytest.mark.parametrize("name", ["h264vulkan", "h264_vulkan", "h265vulkan", "hevc_vulkan", "av1vulkan", "av1_vulkan"])
+  def test_registered(self, name):
+    assert name in {c.codec_name for c in avcodecs.video_codec_list}

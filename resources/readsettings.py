@@ -78,6 +78,15 @@ class ReadSettings:
       "hwdevices": {},
       "hwaccel-output-format": {"cuda": "cuda"},
     },
+    "vulkan": {
+      # Vulkan decode is hwaccel-only (FFmpeg has no *_vulkan decoders), so
+      # hwaccel-decoders stays empty. The device is a Vulkan physical-device
+      # index, UUID or name substring, not a render node.
+      "hwaccels": ["vulkan"],
+      "hwaccel-decoders": [],
+      "hwdevices": {"vulkan": "0"},
+      "hwaccel-output-format": {"vulkan": "vulkan"},
+    },
     "videotoolbox": {
       "hwaccels": ["videotoolbox"],
       "hwaccel-decoders": [],
@@ -96,6 +105,7 @@ class ReadSettings:
     "qsv": {"h265": "h265qsv", "h264": "h264qsv", "av1": "av1qsv", "vp9": "vp9qsv"},
     "vaapi": {"h265": "h265vaapi", "h264": "h264vaapi", "av1": "av1vaapi"},
     "nvenc": {"h265": "h265_nvenc", "h264": "h264_nvenc", "av1": "av1_nvenc"},
+    "vulkan": {"h265": "h265vulkan", "h264": "h264vulkan", "av1": "av1vulkan"},
     "videotoolbox": {"h265": "h265_videotoolbox", "h264": "h264_videotoolbox"},
   }
 

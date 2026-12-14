@@ -174,7 +174,7 @@ components:
         encoder_backend:
           type: string
           nullable: true
-          description: "Encoder backend that produced the output: qsv, vaapi, nvenc, videotoolbox, amf, software or copy"
+          description: "Encoder backend that produced the output: qsv, vaapi, nvenc, vulkan, videotoolbox, amf, software or copy"
         encoder_name:
           type: string
           nullable: true

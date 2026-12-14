@@ -134,6 +134,7 @@ _BACKEND_SUFFIXES: tuple[tuple[str, str], ...] = (
   ("_nvenc", "nvenc"),
   ("_cuvid", "nvdec"),
   ("_vaapi", "vaapi"),
+  ("_vulkan", "vulkan"),
   ("_videotoolbox", "videotoolbox"),
   ("_amf", "amf"),
   ("_v4l2m2m", "v4l2"),

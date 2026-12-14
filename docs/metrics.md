@@ -115,7 +115,7 @@ For the `all` window, the counts also include jobs that were deleted by retentio
 
 | Key | Shape | Description |
 | --- | ----- | ----------- |
-| `encoders` | `{backend: {count, bytes_saved, minutes}}` | Completed jobs per encoder backend: `qsv`, `vaapi`, `nvenc`, `videotoolbox`, `amf`, `software`, `copy` or `unknown`. |
+| `encoders` | `{backend: {count, bytes_saved, minutes}}` | Completed jobs per encoder backend: `qsv`, `vaapi`, `nvenc`, `vulkan`, `videotoolbox`, `amf`, `software`, `copy` or `unknown`. |
 | `failures` | `{category: {count}}` | Failed jobs per category: `config`, `source_media`, `hardware`, `disk`, `system` or `unknown`. |
 | `nodes` | list | Completed and failed counts and average duration per node. |
 | `timeseries` | list | Completed and failed counts per bucket, zero-filled so there are no gaps. |

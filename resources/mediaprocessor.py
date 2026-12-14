@@ -223,6 +223,13 @@ _HW_CODEC_TO_SW = {
   "hevc_vaapi": "h265",
   "av1vaapi": "svtav1",
   "av1_vaapi": "svtav1",
+  # Vulkan Video
+  "h264vulkan": "h264",
+  "h264_vulkan": "h264",
+  "h265vulkan": "h265",
+  "hevc_vulkan": "h265",
+  "av1vulkan": "svtav1",
+  "av1_vulkan": "svtav1",
   # NVENC
   "h264_nvenc": "h264",
   "h264_nvenc_cuda": "h264",
@@ -292,7 +299,7 @@ def _first_attempt_tier(preopts, options):
   return "hw"
 
 
-_ENCODER_BACKEND_MARKERS = ("qsv", "vaapi", "nvenc", "videotoolbox", "amf")
+_ENCODER_BACKEND_MARKERS = ("qsv", "vaapi", "nvenc", "vulkan", "videotoolbox", "amf")
 
 
 def _resolve_encoder(options):
