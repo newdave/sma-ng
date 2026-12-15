@@ -32,7 +32,7 @@ jobs:
   # queued is still covered. Unknown base: build.
   changes:
     name: Detect image changes
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 3
     if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
     permissions:
@@ -83,7 +83,7 @@ jobs:
   test:
     name: Test (Python 3.14)
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 10
     # changes is skipped on release-please PRs and may fail: only an explicit
     # tested=true skips the job on main.
@@ -218,7 +218,7 @@ jobs:
   lint:
     name: Lint
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.changes.outputs.tested != 'true' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')) }}
 

@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preconditions:
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 2
     steps:
       - name: Require trusted event, default branch and enablement
@@ -36,7 +36,7 @@ jobs:
           [[ "$REF" == "$DEFAULT_REF" ]] || { echo '::error::Not the default branch'; exit 1; }
   close:
     needs: preconditions
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 10
     steps:
       - name: Validate pinned toolchain revision

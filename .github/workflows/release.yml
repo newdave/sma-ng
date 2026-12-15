@@ -33,7 +33,7 @@ jobs:
   release-please:
     name: Release Please
     if: inputs.tag == ''
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     permissions:
       contents: write
@@ -94,7 +94,7 @@ jobs:
     name: Auto-merge patch release (x.y.Z)
     needs: release-please
     if: needs.release-please.outputs.pr_number != '' && needs.release-please.outputs.patch == 'true'
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     permissions:
       contents: write
@@ -123,7 +123,7 @@ jobs:
     name: Create release after merge
     needs: patch-auto-merge
     if: needs.patch-auto-merge.outputs.merged == 'true'
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     permissions:
       contents: write
@@ -146,7 +146,7 @@ jobs:
     name: Gate minor release (x.Y.0) for approval
     needs: release-please
     if: needs.release-please.outputs.pr_number != '' && needs.release-please.outputs.minor == 'true'
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     permissions:
       pull-requests: write
@@ -179,7 +179,7 @@ jobs:
       (needs.release-please.outputs.release_created == 'true' ||
        needs.release-after-merge.outputs.release_created == 'true' ||
        inputs.tag != '')
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 2
     outputs:
       tag: ${{ steps.info.outputs.tag }}
@@ -202,7 +202,7 @@ jobs:
     name: Build & publish release artifacts
     needs: release-info
     if: always() && needs.release-info.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: newdave-runners
     timeout-minutes: 5
     permissions:
       contents: write
