@@ -1,0 +1,32 @@
+.github/workflows/ci.yml
+  h_0ffae09af89a2b 35,86,221
+.github/workflows/codeql.yml
+  h_0ffae09af89a2b 29
+.github/workflows/docker.yml
+  h_0ffae09af89a2b 56,397
+.github/workflows/plane-check.yml
+  h_0ffae09af89a2b 9
+.github/workflows/plane-close-merged.yml
+  h_0ffae09af89a2b 21,39
+.github/workflows/plane-comment.yml
+  h_0ffae09af89a2b 16,34
+.github/workflows/plane-complete.yml
+  h_0ffae09af89a2b 22,42
+.github/workflows/prune-tree-images.yml
+  h_0ffae09af89a2b 21
+.github/workflows/release.yml
+  h_0ffae09af89a2b 36,97,126,149,182,205
+.github/workflows/renovate-lock.yml
+  h_0ffae09af89a2b 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1ab3ddf2314261cced0b4f70ef9686cc43107564",
+  "prompts": {},
+  "humans": {
+    "h_0ffae09af89a2b": {
+      "author": "David Hill <me@newdave.com>"
+    }
+  }
+}
