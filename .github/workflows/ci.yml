@@ -97,10 +97,6 @@ jobs:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
           POSTGRES_DB: smatest
-        # Container port only: Docker picks a free host port, so concurrent jobs
-        # on one Docker host (the newdave-runners pool) do not collide on 5432.
-        ports:
-          - 5432
         options: >-
           --health-cmd "pg_isready -U test -d smatest"
           --health-interval 5s
@@ -108,9 +104,16 @@ jobs:
           --health-retries 10
 
     steps:
-      # job.services is unavailable in job-level env, so export the URL here.
+      # The runner reaches Docker through a socket and has its own network
+      # namespace on newdave-runners, so published ports are not on localhost
+      # (and fixed ports collide between concurrent jobs). Connect to the
+      # service container's own address instead; job.services is unavailable in
+      # job-level env, so export the URL here.
       - name: Point tests at the PostgreSQL service
-        run: echo "TEST_DB_URL=postgresql://test:test@localhost:${{ job.services.postgres.ports['5432'] }}/smatest" >> "$GITHUB_ENV"
+        run: |
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${{ job.services.postgres.id }}")
+          [ -n "$ip" ] || { echo "no address for the postgres service container" >&2; exit 1; }
+          echo "TEST_DB_URL=postgresql://test:test@$ip:5432/smatest" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
