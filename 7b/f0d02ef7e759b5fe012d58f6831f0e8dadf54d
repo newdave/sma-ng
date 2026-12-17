@@ -1,0 +1,25 @@
+docs/deployment.md
+  s_0d1f1084777e53::t_898c4d92dff29b 456,601-602
+.github/workflows/docker.yml
+  s_0d1f1084777e53::t_2d6692631ddb71 26-27,199
+  s_0d1f1084777e53::t_140918fdb3c6f8 24-25,94-97,178,195-198,200-201
+  s_0d1f1084777e53::t_d54adb872a2e6e 202
+tests/test_docker.py
+  s_0d1f1084777e53::t_898c4d92dff29b 892,895,898-905
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7bf0d02ef7e759b5fe012d58f6831f0e8dadf54d",
+  "prompts": {},
+  "sessions": {
+    "s_0d1f1084777e53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ac3ae6dc-7cea-416a-93f1-e2690ae27f56",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
