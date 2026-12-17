@@ -22,6 +22,24 @@ def _child_event_channel_off():
 
 
 @pytest.fixture
+def enforced_permissions(tmp_path):
+  """Skip when file permissions are not enforced for this process.
+
+  euid != 0 is not enough: a CI runner user with CAP_DAC_OVERRIDE (or an
+  unusual filesystem) can still write to read-only paths, so probe it.
+  """
+  probe = tmp_path / "perm-probe"
+  probe.write_text("x")
+  probe.chmod(0o444)
+  try:
+    writable = os.access(probe, os.W_OK)
+  finally:
+    probe.chmod(0o644)
+  if writable:
+    pytest.skip("file permissions are not enforced for this process")
+
+
+@pytest.fixture
 def make_stream():
   """Factory fixture for creating MediaStreamInfo objects."""
 
