@@ -137,6 +137,15 @@ class TestDockerfileFFmpegBuild:
   def test_enable_libvpl_for_qsv(self, dockerfile_raw):
     assert "--enable-libvpl" in dockerfile_raw
 
+  def test_enable_vulkan(self, dockerfile_raw):
+    assert "--enable-vulkan" in dockerfile_raw
+    for pkg in ("libvulkan-dev", "glslang-tools", "spirv-headers", "libvulkan1", "mesa-vulkan-drivers"):
+      assert pkg in dockerfile_raw
+
+  def test_lavapipe_icd_removed(self, dockerfile_raw):
+    # FFmpeg picks Vulkan device 0 by default; the CPU driver has no video queues.
+    assert "rm -f /usr/share/vulkan/icd.d/lvp_icd*.json" in dockerfile_raw
+
   def test_enable_libdrm(self, dockerfile_raw):
     assert "--enable-libdrm" in dockerfile_raw
 

@@ -743,6 +743,7 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger):
     "nvenc": "h264_nvenc",
     "qsv": "h264_qsv",
     "vaapi": "h264_vaapi",
+    "vulkan": "h264_vulkan",
     "videotoolbox": "h264_videotoolbox",
   }
 
@@ -836,8 +837,10 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger):
         if not detected_keyword:
           detected_keyword = keyword
         try:
+          # Vulkan encoders take only Vulkan frames: create a device and upload.
+          hw_args = ["-init_hw_device", "vulkan=vk0:0", "-filter_hw_device", "vk0", "-vf", "format=nv12,hwupload"] if keyword == "vulkan" else []
           result = subprocess.run(
-            ["ffmpeg", "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", "-c:v", encoder, "-f", "null", "-", "-loglevel", "error"],
+            ["ffmpeg", "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *hw_args, "-c:v", encoder, "-f", "null", "-", "-loglevel", "error"],
             capture_output=True,
             env=env,
             timeout=15,

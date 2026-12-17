@@ -227,7 +227,7 @@ hardware tier to `full_sw`.
 | Option | Type | Default | Description |
 | --------------------------- | ------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `codec` | list | `h265` | Video codecs in priority order. First is used for encoding, rest are copy-eligible |
-| `gpu` | string | | Hardware acceleration backend: `qsv`, `vaapi`, `nvenc`, `videotoolbox`, or empty for software |
+| `gpu` | string | | Hardware acceleration backend: `qsv`, `vaapi`, `nvenc`, `vulkan`, `videotoolbox`, or empty for software |
 | `max-bitrate` | int | `0` | Maximum video bitrate in kbps (0 = unlimited) |
 | `min-bitrate` | int | `0` | Floor in kbps for computed VBR targets on streams being re-encoded. Prevents `bitrate-ratio` scaling from re-starving an already low-bitrate source. `0` disables. No effect on copied streams or on re-encodes using `global-quality` rate control. |
 | `bitrate-ratio` | dict | | Scale source bitrate per codec: `hevc:1.0, h264:0.65` |

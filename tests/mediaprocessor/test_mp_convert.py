@@ -514,6 +514,7 @@ class TestConvert:
     assert _resolve_encoder({"video": {"codec": "h265qsv"}}) == ("h265qsv", "qsv")
     assert _resolve_encoder({"video": {"codec": ["hevc_vaapi", "x"]}}) == ("hevc_vaapi", "vaapi")
     assert _resolve_encoder({"video": {"codec": "h265_nvenc"}}) == ("h265_nvenc", "nvenc")
+    assert _resolve_encoder({"video": {"codec": "h265vulkan"}}) == ("h265vulkan", "vulkan")
     assert _resolve_encoder({"video": {"codec": "h265_videotoolbox"}}) == ("h265_videotoolbox", "videotoolbox")
     assert _resolve_encoder({"video": {"codec": "copy"}}) == ("copy", "copy")
     assert _resolve_encoder({"video": {"codec": "x265"}}) == ("x265", "software")

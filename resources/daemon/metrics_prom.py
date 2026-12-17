@@ -77,7 +77,7 @@ JOBS_ENQUEUED_TOTAL = Counter(
 
 # Savings counters labeled by encoder backend.
 #
-# Bounded label set: `qsv`, `vaapi`, `nvenc`, `videotoolbox`, `software`,
+# Bounded label set: `qsv`, `vaapi`, `nvenc`, `vulkan`, `videotoolbox`, `software`,
 # `copy`, `unknown`. The drift-guard test asserts the label list matches
 # this constant; the worker collapses missing/None backend strings to
 # `"unknown"` so we never emit an empty-string label.
@@ -85,6 +85,7 @@ ENCODER_BACKENDS: tuple[str, ...] = (
   "qsv",
   "vaapi",
   "nvenc",
+  "vulkan",
   "videotoolbox",
   "amf",
   "software",

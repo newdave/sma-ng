@@ -169,6 +169,16 @@ class TestGpuProfile:
     assert settings.hwoutputfmt.get("cuda") == "cuda"
 
   @patch("resources.readsettings.ReadSettings._validate_binaries")
+  def test_vulkan_profile(self, mock_validate, tmp_yaml):
+    settings = ReadSettings(tmp_yaml(gpu="vulkan"))
+    assert settings.gpu == "vulkan"
+    assert settings.hwaccels == ["vulkan"]
+    assert settings.hwaccel_decoders == []
+    assert settings.hwdevices == {"vulkan": "0"}
+    assert settings.hwoutputfmt.get("vulkan") == "vulkan"
+    assert settings.vcodec[0] == "h265vulkan"
+
+  @patch("resources.readsettings.ReadSettings._validate_binaries")
   def test_vaapi_profile(self, mock_validate, tmp_yaml):
     settings = ReadSettings(tmp_yaml(gpu="vaapi"))
     assert settings.gpu == "vaapi"

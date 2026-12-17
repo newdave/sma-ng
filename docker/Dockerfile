@@ -3,8 +3,8 @@
 #
 # Produces a mostly-static FFmpeg binary. Codec libraries (x264, x265, aac,
 # opus, etc.) are linked statically. GPU acceleration APIs (VAAPI, QSV via
-# oneVPL, NVENC via nv-codec-headers) are linked dynamically because they
-# must dlopen GPU-vendor driver backends at runtime on the host machine.
+# oneVPL, NVENC via nv-codec-headers, Vulkan Video) are linked dynamically
+# because they must dlopen GPU-vendor driver backends at runtime on the host.
 #
 # Note: libfdk-aac is intentionally excluded — it is non-free and not
 # available in Ubuntu's main repository. FFmpeg's native AAC encoder is used
@@ -63,6 +63,12 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     # VAAPI / DRM (dynamic — GPU driver loaded at runtime)
     libva-dev \
     libdrm-dev \
+    # Vulkan Video (headers only; libvulkan is dlopened at runtime). FFmpeg
+    # 9.1 needs headers >= 1.4.317 for av1_vulkan and VP9 decode, plus a GLSL
+    # compiler and SPIR-V headers for the *_vulkan filters (scale_vulkan).
+    libvulkan-dev \
+    glslang-tools \
+    spirv-headers \
     # Codec libraries (statically linked into the binary)
     libssl-dev \
     zlib1g-dev \
@@ -146,6 +152,7 @@ RUN --mount=type=cache,id=ffmpeg-ccache-${TARGETARCH},target=/var/cache/ccache,s
     --enable-optimizations \
     --enable-vaapi \
     --enable-libdrm \
+    --enable-vulkan \
     ${VPL_FLAG} \
     --enable-ffnvcodec \
     --enable-cuda-llvm \
@@ -257,6 +264,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   intel-media-va-driver-non-free / i965-va-driver-shaders — Intel VAAPI userspace drivers
 #   vainfo       — VAAPI capability/debug utility
 #   libdrm2       — DRM/KMS                   (--enable-libdrm)
+#   libvulkan1    — Vulkan loader, dlopened   (--enable-vulkan)
+#   mesa-vulkan-drivers — Intel ANV / AMD RADV Vulkan Video drivers. The
+#                   lavapipe CPU ICD is removed: FFmpeg selects Vulkan devices
+#                   by index, and a CPU device has no video queues.
+#   NVIDIA Vulkan: ICD provided by the host driver (NVIDIA_DRIVER_CAPABILITIES
+#                   must include graphics,video)
 #   libvpl2       — Intel oneVPL dispatcher    (--enable-libvpl)
 #   libmfx-gen1*  — Intel oneVPL GPU runtime   (QSV implementation backend)
 #   intel-opencl-icd — Intel OpenCL userspace runtime (compute dependency)
@@ -307,6 +320,8 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     mesa-va-drivers \
     vainfo \
     libdrm2 \
+    libvulkan1 \
+    mesa-vulkan-drivers \
     libx264-165 \
     libx265-215 \
     libvpx12 \
@@ -338,6 +353,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     intel-gpu-tools; \
     fi \
     && apt-get purge -y --auto-remove software-properties-common \
+    && rm -f /usr/share/vulkan/icd.d/lvp_icd*.json \
     && mv /tmp/docker-clean /etc/apt/apt.conf.d/docker-clean
 
 # Copy FFmpeg binaries from builder
