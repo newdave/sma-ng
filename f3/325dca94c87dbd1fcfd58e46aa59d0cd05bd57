@@ -1,0 +1,77 @@
+.agents/skills/plane-tasks/without-facade.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-10
+.plane/lib/toolchain.sh
+  s_15d89157cdbe2f::t_94554f2a795f74 1-36
+.agents/skills/plane-tasks/intake.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-8
+.claude/skills/plane-tasks/config.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-8
+.plane/plane.sh
+  s_15d89157cdbe2f::t_94554f2a795f74 3-7,12-23,27,31,34-42,45-46,50-59,68,73-79,87-90,101-114,144-167,169
+.claude/skills/plane-tasks/intake.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-8
+.claude/skills/plane-tasks/SKILL.md
+  s_15d89157cdbe2f::t_94554f2a795f74 11-15,18-31
+.plane/lib/release.sh
+  s_15d89157cdbe2f::t_94554f2a795f74 1-38
+.agents/skills/plane-tasks/verbs.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-29
+.agents/skills/plane-tasks/removal.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-10
+.agents/skills/plane-tasks/layout.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-11
+.plane/lib/key.sh
+  s_15d89157cdbe2f::t_94554f2a795f74 1-48
+CLAUDE.md
+  s_15d89157cdbe2f::t_a0ca162f2b168e 220,225
+  s_15d89157cdbe2f::t_e07785e9ad6c84 206,208,212
+.claude/skills/plane-tasks/removal.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-10
+.claude/skills/plane-tasks/planning.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-7
+.claude/skills/plane-tasks/maintenance.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-9
+.claude/skills/plane-tasks/layout.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-11
+.agents/skills/plane-tasks/planning.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-7
+AGENTS.md
+  s_15d89157cdbe2f::t_e07785e9ad6c84 149,151,155
+  s_15d89157cdbe2f::t_a0ca162f2b168e 163,168
+.agents/skills/plane-tasks/maintenance.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-9
+.plane/install.json
+  s_15d89157cdbe2f::t_94554f2a795f74 9-10,61-148
+.agents/skills/plane-tasks/config.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-8
+.claude/skills/plane-tasks/without-facade.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-10
+.plane/lib/localenv.sh
+  s_15d89157cdbe2f::t_94554f2a795f74 1-97
+.claude/skills/plane-tasks/lifecycle.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-12
+.agents/skills/plane-tasks/lifecycle.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-12
+.agents/skills/plane-tasks/SKILL.md
+  s_15d89157cdbe2f::t_94554f2a795f74 11-15,18-31
+.claude/skills/plane-tasks/verbs.md
+  s_15d89157cdbe2f::t_94554f2a795f74 1-29
+.pre-commit-config.yaml
+  s_15d89157cdbe2f::t_2c0dbb60e52977 94-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f3325dca94c87dbd1fcfd58e46aa59d0cd05bd57",
+  "prompts": {},
+  "sessions": {
+    "s_15d89157cdbe2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "26228af2-4c81-4f46-853f-81ffa6b8685f",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
