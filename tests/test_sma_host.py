@@ -348,8 +348,7 @@ def test_upgrade_tag_on_registry_with_port(env, tmp_path):
   assert ["pull", "registry:5000/sma:2.0"] in _calls(env)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
-def test_upgrade_unwritable_gives_sudo_hint(env, tmp_path):
+def test_upgrade_unwritable_gives_sudo_hint(env, tmp_path, enforced_permissions):
   ro = tmp_path / "ro"
   ro.mkdir()
   installed = ro / "sma"
