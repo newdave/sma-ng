@@ -1,0 +1,24 @@
+tests/test_entrypoint.py
+  s_0d1f1084777e53::t_7c1e4f498d71aa 298
+tests/conftest.py
+  s_0d1f1084777e53::t_7c1e4f498d71aa 25-41
+  s_0d1f1084777e53::t_3dcd6f05eff2bc 24
+tests/test_sma_host.py
+  s_0d1f1084777e53::t_7c1e4f498d71aa 351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "21e9a450894242da6dffff032568cb077f0a9c2f",
+  "prompts": {},
+  "sessions": {
+    "s_0d1f1084777e53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ac3ae6dc-7cea-416a-93f1-e2690ae27f56",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
