@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "sma-ng"
 version = "3.3.0"
 description = "SMA-NG: Next-generation automated media conversion, tagging, and integration pipeline"
 readme = "docs/README.md"
-license = { file = "license.md" }
+license = "MIT"
+license-files = ["license.md"]
 requires-python = ">=3.12"
 authors = [{ name = "mdhiggins" }]
 keywords = [
@@ -24,7 +25,6 @@ classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Intended Audience :: End Users/Desktop",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
