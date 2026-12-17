@@ -139,28 +139,34 @@ jobs:
           key: apt-ffmpeg-${{ runner.arch }}-${{ steps.image.outputs.id }}
 
       # apt mirrors occasionally stall (one run hung 24 minutes here); bound
-      # each attempt and retry. The apt install runs in the background while the
-      # pip install runs; both happen in one step because the runner reaps
-      # background processes when a step ends.
+      # each network phase (update, download) and retry. Never time out the
+      # install itself: killing apt while dpkg unpacks leaves dpkg interrupted
+      # ("run dpkg --configure -a") and every retry then fails. The install runs
+      # in the background while the pip install runs; both happen in one step
+      # because the runner reaps background processes when a step ends.
       - name: Install ffmpeg and dev deps
-        timeout-minutes: 7
+        timeout-minutes: 10
         run: |
           (
             debs="$HOME/.cache/apt-ffmpeg"
+            sudo dpkg --configure -a || true
             if ls "$debs"/*.deb >/dev/null 2>&1 \
-              && timeout 90 sudo apt-get install -y --no-install-recommends "$debs"/*.deb; then
+              && sudo apt-get install -y --no-install-recommends "$debs"/*.deb; then
               exit 0
             fi
             mkdir -p "$debs/partial"
             for attempt in 1 2 3; do
               if timeout 90 sudo apt-get -o Acquire::Retries=3 update -qq \
-                && timeout 90 sudo apt-get -o Acquire::Retries=3 -o Dir::Cache::Archives="$debs" \
+                && timeout 180 sudo apt-get -o Acquire::Retries=3 -o Dir::Cache::Archives="$debs" \
+                  install -y --download-only --no-install-recommends ffmpeg \
+                && sudo apt-get -o Dir::Cache::Archives="$debs" \
                   install -y --no-install-recommends ffmpeg; then
                 sudo rm -rf "$debs/partial" "$debs/lock"
                 sudo chown -R "$(id -u):$(id -g)" "$debs"
                 exit 0
               fi
               echo "::warning::ffmpeg install attempt $attempt failed; retrying"
+              sudo dpkg --configure -a || true
             done
             exit 1
           ) > /tmp/ffmpeg-install.log 2>&1 &
