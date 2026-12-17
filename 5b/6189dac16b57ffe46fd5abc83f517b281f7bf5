@@ -1,0 +1,19 @@
+.github/workflows/ci.yml
+  s_0d1f1084777e53::t_b367b96ff29662 142-146,148,152,154,160-162,169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b6189dac16b57ffe46fd5abc83f517b281f7bf5",
+  "prompts": {},
+  "sessions": {
+    "s_0d1f1084777e53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ac3ae6dc-7cea-416a-93f1-e2690ae27f56",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
