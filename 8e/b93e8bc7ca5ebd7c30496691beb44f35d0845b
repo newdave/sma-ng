@@ -1,0 +1,19 @@
+tests/conftest.py
+  s_0d1f1084777e53::t_37c98e2b2697d1 5,27,29-32,34-39,41-44,46-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8eb93e8bc7ca5ebd7c30496691beb44f35d0845b",
+  "prompts": {},
+  "sessions": {
+    "s_0d1f1084777e53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ac3ae6dc-7cea-416a-93f1-e2690ae27f56",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
