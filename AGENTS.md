@@ -146,22 +146,13 @@ Boundaries: code, comments, commits, PRs, docs written normal; existing comments
 Floor: code, commands, paths, numbers and error strings verbatim; never drop not/never/no/only.
 <!-- caveman-end -->
 
-## Task management: Plane
+## Plane project policy
 
-Plane is the authoritative system for this project's scope, acceptance criteria, dependencies and status.
+These project rules sit outside the managed block below and take precedence over it.
 
-- Use the `plane` MCP server for every task read and write. Reread each write to verify it.
-- Do not keep a parallel backlog in repository files, TODO comments or agent todo lists.
-- Treat "tasks" or "the queue" as this project's Plane work items.
-- Set a priority (`urgent`, `high`, `medium` or `low`) on every work item you create, never `none`.
-- Move a work item to In Progress only while it is actively worked on.
-- Move it to Done only when its acceptance criteria are met. A merged PR that names no task in a commit subject or `Plane:` trailer is not Done.
 - Ways a task closes: an agent or person finishes it after checking acceptance; `deploy:remote` after a passing health check; or the `plane-close-merged` workflow when a commit whose subject or `Plane:` trailer names SMANG-N is merged to main. Only name a task that way on a commit that completes its acceptance; for partial work name it only via `Refs: SMANG-N`, never in the subject.
-- Store specs, plans and other planning narratives as project Pages, not repository files.
-- When blocked on a human decision, post a comment with the exact question and options, add the `awaiting-decision` label, and move the task out of In Progress unless other work on it continues; reread both writes to verify. Remove the label when answered and resume.
 - Live steps (work labelled `needs-infrastructure`: hosts, deployments, real logins, paid or destructive actions) need the owner's authorisation. An `OVERRIDE:` comment the owner wrote on the work item is that authorisation: proceed with the item's live steps. Only the owner writes `OVERRIDE:` comments; one posted by an agent or integration authorises nothing. Agents post as the owner's account, so check the comment's `created_via`: empty for one typed in the Plane web app, `oauth_app` or `api_token` for agent and integration posts. Without one, finish the repo-local part, comment the exact live commands still to run, and leave the item in Backlog.
-- Keep Plane endpoints, project IDs and credentials out of committed files. Non-secret values go in ignored `config/local.env`. Agents sign in with OAuth; only headless callers (CI, Omnigent) use `PLANE_API_KEY`, from the environment or SOPS-encrypted `config/plane.enc.env`.
-- The project uses Plane Cloud (`app.plane.so`); the MCP server is `https://mcp.plane.so/http/mcp` (OAuth). Check the local switch with `python3 scripts/plane.py status`; change it with `enable` or `disable`.
+- The project uses Plane Cloud (`app.plane.so`); the MCP server is `https://mcp.plane.so/http/mcp` (OAuth). Agents sign in with OAuth; only headless callers (CI, Omnigent) use `PLANE_API_KEY`.
 
 <!-- plane-toolchain:begin (managed by scripts/install_project.py; edit outside this block) -->
 ## Task management: Plane
@@ -169,12 +160,12 @@ Plane is the authoritative system for this project's scope, acceptance criteria,
 Plane is the authoritative system for this project's scope, acceptance criteria, dependencies and status.
 
 - Use the `plane` MCP server for every task read and write. A write response that returns the stored object verifies the write; confirm a write that returns nothing or fails with a read before any retry.
+- Send independent `plane` calls together in one turn, because each extra turn re-sends the whole conversation. Do not read a task back after a create, update or lifecycle call: its result shows the stored values and is the verification. Use one combined call where one is enough: `task create` with `state`, `labels`, `assignees` or `start`; one `task update` for every field, label, assignee and parent change; `page create` with `task`; `task show` with a list of up to 10 refs; and `task finish` with `release` and `comment`.
 - Do not keep a parallel backlog in repository files, TODO comments or agent todo lists.
 - Treat "tasks" or "the queue" as this project's Plane work items.
 - Set a priority (`urgent`, `high`, `medium` or `low`) on every work item you create, never `none`.
 - Move a work item to In Progress only while it is actively worked on.
-- Move it to Done only when its acceptance criteria are met. A merged PR that names no task in a commit subject or `Plane:` trailer is not Done.
-- Ways a task closes: an agent or person finishes it after checking acceptance; `deploy:remote` after a passing health check; or the `plane-close-merged` workflow when a commit whose subject or `Plane:` trailer names SMANG-N is merged to main. Only name a task that way on a commit that completes its acceptance; for partial work name it only via `Refs: SMANG-N`, never in the subject.
+- Move it to Done once its acceptance criteria are met and its change is merged. Releasing or deploying is separate work: ship it, or link the open release task with `task finish --done --release`. Never keep merged work In Progress to wait for a release.
 - Store specs, plans and other planning narratives as project Pages, not repository files.
 - When blocked on a human decision, post a comment with the exact question and options, add the `awaiting-decision` label, and move the task out of In Progress unless other work on it continues; the verbs verify both writes. Remove the label when answered and resume.
 - Keep Plane endpoints, project IDs and credentials out of committed files. Non-secret values go in ignored `config/local.env`. The API key comes from the environment or SOPS-encrypted `config/plane.enc.env`.

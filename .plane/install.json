@@ -6,7 +6,8 @@
     ".agents/skills/plane-tasks",
     ".claude/skills/plane-tasks-selfhosted",
     ".agents/skills/plane-tasks-selfhosted",
-    ".grok"
+    ".grok",
+    ".plane/lib"
   ],
   "entries": {
     ".plane/plane.sh": {
@@ -56,6 +57,94 @@
     },
     ".agents/mcp_config.json": {
       "kind": "mcp-json",
+      "created": true
+    },
+    ".plane/lib/localenv.sh": {
+      "kind": "helper/localenv.sh",
+      "created": true
+    },
+    ".plane/lib/release.sh": {
+      "kind": "helper/release.sh",
+      "created": true
+    },
+    ".plane/lib/toolchain.sh": {
+      "kind": "helper/toolchain.sh",
+      "created": true
+    },
+    ".plane/lib/key.sh": {
+      "kind": "helper/key.sh",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/verbs.md": {
+      "kind": "skill/verbs.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/lifecycle.md": {
+      "kind": "skill/lifecycle.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/layout.md": {
+      "kind": "skill/layout.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/intake.md": {
+      "kind": "skill/intake.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/planning.md": {
+      "kind": "skill/planning.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/removal.md": {
+      "kind": "skill/removal.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/config.md": {
+      "kind": "skill/config.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/maintenance.md": {
+      "kind": "skill/maintenance.md",
+      "created": true
+    },
+    ".claude/skills/plane-tasks/without-facade.md": {
+      "kind": "skill/without-facade.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/verbs.md": {
+      "kind": "skill/verbs.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/lifecycle.md": {
+      "kind": "skill/lifecycle.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/layout.md": {
+      "kind": "skill/layout.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/intake.md": {
+      "kind": "skill/intake.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/planning.md": {
+      "kind": "skill/planning.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/removal.md": {
+      "kind": "skill/removal.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/config.md": {
+      "kind": "skill/config.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/maintenance.md": {
+      "kind": "skill/maintenance.md",
+      "created": true
+    },
+    ".agents/skills/plane-tasks/without-facade.md": {
+      "kind": "skill/without-facade.md",
       "created": true
     }
   }
