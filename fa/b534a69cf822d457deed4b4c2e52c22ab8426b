@@ -1,0 +1,119 @@
+.agents/skills/plane-tasks/SKILL.md
+  s_0553507074b06f::t_1dd1054fcf4a1a 11-15,19-28
+.agents/skills/plane-tasks/intake.md
+  s_0553507074b06f::t_9be3f7cb0655b3 1-7
+.agents/skills/plane-tasks/layout.md
+  s_0553507074b06f::t_99a9afad253b54 1-11
+.agents/skills/plane-tasks/lifecycle.md
+  s_0553507074b06f::t_2e50246809670f 1-9
+.agents/skills/plane-tasks/planning.md
+  s_1e66ee5caf37d3::t_4e61001dd7d86a 1-7
+.agents/skills/plane-tasks/verbs.md
+  s_0553507074b06f::t_5fb59eb38a5f7d 1-37
+.agents/skills/plane-tasks/without-facade.md
+  s_1e66ee5caf37d3::t_ce69168de2dc85 1-10
+.claude/CLAUDE.md
+  s_19238303943780::t_05e7a6638f77f1 1-10
+.claude/rules/agent-tooling.md
+  s_37e416ac60e919::t_75ce34d5c0b3d4 32
+.claude/settings.json
+  s_19238303943780::t_8cc92b4e83976c 16-17,31-38
+.claude/skills/plane-tasks/SKILL.md
+  s_0553507074b06f::t_0b3d4d7106e67d 11-15,19-28
+.claude/skills/plane-tasks/intake.md
+  s_0553507074b06f::t_aef232ac880411 1-7
+.claude/skills/plane-tasks/layout.md
+  s_0553507074b06f::t_3c22420dd7539a 1-11
+.claude/skills/plane-tasks/lifecycle.md
+  s_0553507074b06f::t_aaf04386691c60 1-9
+.claude/skills/plane-tasks/planning.md
+  s_0553507074b06f::t_cdc7d81bfe93bf 1-7
+.claude/skills/plane-tasks/verbs.md
+  s_0553507074b06f::t_1d91b12f0930da 1-37
+.claude/skills/plane-tasks/without-facade.md
+  s_0553507074b06f::t_2af8dd72f9e0b9 1-10
+.codex/config.toml
+  s_19238303943780::t_31073d76d22f6a 31-34
+.codex/hooks.json
+  s_19238303943780::t_096f691fd06736 12-23
+.github/copilot-instructions.md
+  s_37e416ac60e919::t_c16dcca65dc77c 1-4,6-8,10-11,13-14,16-19,21-30
+.grok/config.toml
+  s_19238303943780::t_a766dfeef8b6fd 6-9
+.grok/rules/codegraph.md
+  s_19238303943780::t_9f52a0a2d3d141 1-10
+.mcp.json
+  s_19238303943780::t_a7278ad2e6fd8e 9-17
+.plane/install.json
+  s_1e66ee5caf37d3::t_50ae1480e4877d 60-107
+.plane/plane.sh
+  s_d31135a04bd41a::t_270f910bdb5a46 3,13,17,19-36,49,53,55-58,62-71,75-76,78-79,84-140,152-154,157,166-170,181-187,189-190,194-203,212,217-223,231-234,245-258,288-311,313
+.sops.yaml
+  s_98a439840fd088::t_a93a184662a01b 1-24
+CLAUDE.md
+  s_c6d91a0e1e9871::t_334a3ad5f44df8 17-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fab534a69cf822d457deed4b4c2e52c22ab8426b",
+  "prompts": {},
+  "sessions": {
+    "s_0553507074b06f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "73d2c08f-e97c-48e8-a698-8e4b8ae62d71",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_19238303943780": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "551f29bf-09de-4ce5-a5a8-df8cb45add4f",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_1e66ee5caf37d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e0688a94-e0b5-48ca-a297-59cc754bcca4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_37e416ac60e919": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "af35ebd8-745d-4e9e-944f-6b25d35a3454",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_98a439840fd088": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6df66de2-55e3-47c6-98d7-c31ba9296214",
+        "model": "caveman-auto"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_c6d91a0e1e9871": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e227186f-3658-4558-bd4c-68a2a42c8750",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_d31135a04bd41a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fef8c79-7247-49bf-9a4b-5ec193a470bc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
