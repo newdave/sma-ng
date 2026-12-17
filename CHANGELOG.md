@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.84...sma-ng-v3.3.0) (2026-12-17)
+
+
+### Features
+
+* **recycle-bin:** allow per-library-root recycle-bin override, drop atomic copy ([#375](https://github.com/newdave/sma-ng/issues/375)) ([4fce1b5](https://github.com/newdave/sma-ng/commit/4fce1b53f79e856d4183736438ad9b04822e653e))
+* **video:** add Vulkan Video encode and decode backend (gpu: vulkan) ([#384](https://github.com/newdave/sma-ng/issues/384)) ([8023572](https://github.com/newdave/sma-ng/commit/802357233c3db82005baecf8244a9d8dae78d0e8))
+
 ## [3.2.84](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.83...sma-ng-v3.2.84) (2026-12-13)
 
 
