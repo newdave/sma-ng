@@ -295,8 +295,7 @@ class TestConfigNotRewrittenNeedlessly:
     assert after.st_mode == before.st_mode
     assert "    ffmpeg: /usr/local/bin/ffmpeg" in open(path).read()
 
-  @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
-  def test_unwritable_config_does_not_abort_container(self, populated_config):
+  def test_unwritable_config_does_not_abort_container(self, populated_config, enforced_permissions):
     path = os.path.join(populated_config, "sma-ng.yml")
     with open(path, "w") as fh:
       fh.write("base:\n  converter:\n    ffmpeg: ffmpeg\n    ffprobe: ffprobe\n")
