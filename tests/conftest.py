@@ -2,6 +2,7 @@
 
 import logging
 import os
+import subprocess
 import sys
 
 import pytest
@@ -23,20 +24,27 @@ def _child_event_channel_off():
 
 @pytest.fixture
 def enforced_permissions(tmp_path):
-  """Skip when file permissions are not enforced for this process.
+  """Skip when a shell cannot be denied write access to a read-only path.
 
-  euid != 0 is not enough: a CI runner user with CAP_DAC_OVERRIDE (or an
-  unusual filesystem) can still write to read-only paths, so probe it.
+  The tests exercise sh scripts, so probe with a real write from an sh child
+  instead of trusting euid or os.access: a CI runner user with extra
+  capabilities (or an unusual filesystem) is not root yet still writes to
+  read-only files and directories.
   """
-  probe = tmp_path / "perm-probe"
-  probe.write_text("x")
-  probe.chmod(0o444)
+  ro_file = tmp_path / "ro-file"
+  ro_file.write_text("x")
+  ro_file.chmod(0o444)
+  ro_dir = tmp_path / "ro-dir"
+  ro_dir.mkdir()
+  ro_dir.chmod(0o555)
   try:
-    writable = os.access(probe, os.W_OK)
+    for cmd in (': >> "$1"', ': > "$1/probe"'):
+      target = ro_file if "$1/" not in cmd else ro_dir
+      if subprocess.run(["sh", "-c", cmd, "sh", str(target)], capture_output=True).returncode == 0:
+        pytest.skip("file permissions are not enforced for this process")
   finally:
-    probe.chmod(0o644)
-  if writable:
-    pytest.skip("file permissions are not enforced for this process")
+    ro_file.chmod(0o644)
+    ro_dir.chmod(0o755)
 
 
 @pytest.fixture
