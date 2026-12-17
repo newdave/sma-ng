@@ -21,9 +21,10 @@ name: Docker
 # back to an older commit.
 # workflow_dispatch builds the current ref and pushes when `push` is checked.
 #
-# Every platform builds on a native runner (arm64 under QEMU exceeds the job
-# timeout), is smoke-tested there and pushed by digest; the merge job then
-# publishes one multi-arch manifest under the tags.
+# amd64 builds on a GitHub-hosted runner; arm64 builds on newdave-runners
+# (x64) with docker buildx under QEMU emulation, given a 240 minute timeout.
+# Each platform is smoke-tested in its own job and pushed by digest; the merge
+# job then publishes one multi-arch manifest under the tags.
 on:
   workflow_call:
     inputs:
@@ -90,9 +91,10 @@ jobs:
           # A PR builds its head commit, not the refs/pull/N/merge ref, so the
           # tree tag, the revision label and SMA_GIT_SHA name the PR commit.
           ref="${CALL_REF:-${PR_HEAD:-$GITHUB_SHA}}"
-          amd64='{"arch":"amd64","platform":"linux/amd64","runner":"ubuntu-latest","cache":"main","regcache":"buildcache"}'
-          arm64='{"arch":"arm64","platform":"linux/arm64","runner":"ubuntu-24.04-arm","cache":"main-arm64","regcache":"buildcache-arm64"}'
-          # Only releases build arm64; main, PR and dispatch images are amd64 only.
+          amd64='{"arch":"amd64","platform":"linux/amd64","runner":"ubuntu-latest","timeout":20,"cache":"main","regcache":"buildcache"}'
+          arm64='{"arch":"arm64","platform":"linux/arm64","runner":"newdave-runners","timeout":240,"cache":"main-arm64","regcache":"buildcache-arm64"}'
+          # Only releases build arm64 (QEMU-emulated on newdave-runners, hence the
+          # long timeout); main, PR and dispatch images are amd64 only.
           matrix="{\"include\":[$amd64]}"
           if [ -n "$VERSION" ]; then
             release=true; push=true; channel=release
@@ -173,7 +175,7 @@ jobs:
     # Nothing to build when every wanted platform came from :tree-<hash>.
     if: needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -189,6 +191,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+
+      # newdave-runners is x64: buildx runs the arm64 build and its smoke test
+      # under QEMU user-mode emulation (binfmt_misc handlers installed here).
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: ${{ matrix.platform }}
 
       - name: Set up Docker Buildx
         id: buildx

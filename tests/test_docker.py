@@ -889,15 +889,20 @@ class TestImageChangeDetection:
     bump = '[project]\nname = "sma-ng"\nversion = "1.0.1"\ndependencies = []\n'
     assert self._commits(tmp_path, bump, {"daemon.py": "x = 1\n"}) == 0
 
-  def test_every_platform_builds_on_a_native_runner(self, docker_workflow):
-    # arm64 under QEMU exceeded the 90-minute job timeout; no emulation allowed.
-    assert "setup-qemu-action" not in str(docker_workflow)
+  def test_arm64_builds_on_newdave_runners_under_qemu(self, docker_workflow):
     build = docker_workflow["jobs"]["build"]
     assert build["runs-on"] == "${{ matrix.runner }}"
+    assert build["timeout-minutes"] == "${{ matrix.timeout }}"
     assert build["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.matrix) }}"
     script = next(s for s in docker_workflow["jobs"]["plan"]["steps"] if s.get("id") == "plan")["run"]
-    assert '"platform":"linux/amd64","runner":"ubuntu-latest"' in script
-    assert '"platform":"linux/arm64","runner":"ubuntu-24.04-arm"' in script
+    assert '"platform":"linux/amd64","runner":"ubuntu-latest","timeout":20' in script
+    assert '"platform":"linux/arm64","runner":"newdave-runners","timeout":240' in script
+    steps = build["steps"]
+    qemu = next(i for i, s in enumerate(steps) if "setup-qemu-action" in s.get("uses", ""))
+    buildx = next(i for i, s in enumerate(steps) if "setup-buildx-action" in s.get("uses", ""))
+    assert qemu < buildx
+    assert steps[qemu]["if"] == "matrix.arch == 'arm64'"
+    assert steps[qemu]["with"]["platforms"] == "${{ matrix.platform }}"
 
   def test_uses_buildx(self, docker_workflow):
     for job in ("build", "merge"):

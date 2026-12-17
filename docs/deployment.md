@@ -453,7 +453,7 @@ To use PostgreSQL, set `daemon.db_url` in `config/sma-ng.yml`.
 Tags:
 
 - `main` tracks the newest `main` commit whose CI passed, as a linux/amd64 image only (arm64 builds only for
-  releases, to save runner minutes). `sha-<short>` pins one commit. `tree-<hash>` is the image for one git tree (see [Image reuse by tree](#image-reuse-by-tree)).
+  releases, because emulated arm64 builds are slow). `sha-<short>` pins one commit. `tree-<hash>` is the image for one git tree (see [Image reuse by tree](#image-reuse-by-tree)).
 - Each release adds `X.Y.Z`, `X.Y` and `X` for linux/amd64 and linux/arm64.
 - `latest` tracks the newer of the two: the `main` image or the newest release image. Right after a release it is
   the release image, so `sma upgrade` and `deploy:remote` report the release version. Once a later `main` image
@@ -598,8 +598,8 @@ staged deploy config into `/app`. A new top-level file or directory the image ne
 - **Manual:** dispatch `docker.yml` to rebuild by hand.
 
 Hosts then pick the image up with `mise run deploy:remote`. Trivy findings are report-only and appear in the Security
-tab. Each platform builds and is smoke-tested on a native runner (arm64, for releases only, on `ubuntu-24.04-arm`,
-not emulation) and is pushed by digest; a final job publishes one manifest list under the tags.
+tab. Each platform builds and is smoke-tested in its own job (amd64 on `ubuntu-latest`; arm64, for releases only, on
+the x64 `newdave-runners` pool with `docker buildx` under QEMU emulation and a 240 minute timeout) and is pushed by digest; a final job publishes one manifest list under the tags.
 
 ### Image reuse by tree
 
