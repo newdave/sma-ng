@@ -18,7 +18,9 @@ together.
 
 ### Install
 
-Docker or Podman is the only requirement:
+You need Docker or Podman, and a login to `ghcr.io`, because the image is private. Log in first as the user that will
+run `sma`, with a token that has `read:packages` (see [Log in to the image registry](deployment.md#log-in-to-the-image-registry)), then
+run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh
@@ -327,6 +329,7 @@ and recreates it with the compose file's image tag. Mounts and ports then stay i
 | `plan version ... unsupported; run sma upgrade` (exit `5`) | `sma` and the image are from different releases: `sma upgrade` |
 | A tool cannot find or write a directory | It is not one `sma` mounts; add it with `--mount PATH` or `extra-mounts` |
 | Output files owned by root | Older `sma` versions ran as root: `sudo chown -R "$USER" <path>` once |
+| `unauthorized`, `denied` or `invalid username/password` when pulling | The image is private: log in to `ghcr.io` (see [Install](#install)) |
 | `no matching manifest for linux/arm64` | Install or upgrade with a release tag: `sma upgrade 3.2.23` |
 
 ## Docker Compose

@@ -54,7 +54,8 @@ detected), AC3 audio and `mov_text` subtitles. Change them in `config/sma-ng.yml
 
 ## Docker
 
-Run the tools from any Docker or Podman host with the `sma` command (no other requirement):
+Run the tools from any Docker or Podman host with the `sma` command. The image is private, so
+[log in to `ghcr.io`](docs/deployment.md#log-in-to-the-image-registry) first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh
