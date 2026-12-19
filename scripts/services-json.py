@@ -31,7 +31,8 @@ instead of (or alongside) the singular ``path``/``profile`` pair::
               profile: hq
 
 ``routes`` is preserved structurally as a list of ``{"path": ...,
-"profile": ...}`` string dicts; entries missing either key are dropped.
+"profile": ...}`` string dicts (plus ``recycle-bin`` when set); entries
+missing path or profile are dropped.
 
 Only known service types are emitted (sonarr, radarr, plex, jellyfin, emby).
 Empty instances are dropped so downstream stampers can rely on truthiness
@@ -79,7 +80,11 @@ def _normalise_routes(routes):
     path = _stringify(entry.get("path") or "").strip()
     profile = _stringify(entry.get("profile") or "").strip()
     if path and profile:
-      out.append({"path": path, "profile": profile})
+      route = {"path": path, "profile": profile}
+      recycle_bin = _stringify(entry.get("recycle-bin") or "").strip()
+      if recycle_bin:
+        route["recycle-bin"] = recycle_bin
+      out.append(route)
   return out
 
 

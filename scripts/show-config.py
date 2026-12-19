@@ -142,12 +142,12 @@ def _synthesize_config() -> dict[str, Any]:
   return merged
 
 
-# Routing-only metadata on service instances: `path`, `profile`, and the
-# multi-path `routes` list are consumed by stamp_daemon to build
+# Routing-only metadata on service instances: `path`, `profile`, `recycle-bin`
+# and the multi-path `routes` list are consumed by stamp_daemon to build
 # `daemon.routing` and are not part of any service-instance schema.
 # Leaving them would surface as "Unknown config key" warnings on load.
 # Mirrors stamp_daemon's ROUTING_ONLY_KEYS filter.
-ROUTING_ONLY_KEYS = {"path", "profile", "routes"}
+ROUTING_ONLY_KEYS = {"path", "profile", "routes", "recycle-bin"}
 
 
 def _strip_routing_only_service_keys(merged: dict[str, Any]) -> None:

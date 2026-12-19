@@ -608,6 +608,30 @@ class TestDeployLibHelpers:
     # the service block.
     assert "routes" not in parsed["services"]["sonarr"]["main"]
 
+  def test_recycle_bin_survives_local_yml_to_routing(self, tmp_path):
+    """recycle-bin on a service instance covers all its routes, a route's own
+    value wins, and plain daemon.routing rules keep theirs."""
+    import yaml as _y
+
+    local = tmp_path / "local.yml"
+    local.write_text(
+      "services:\n  radarr:\n    main:\n      url: http://radarr\n      recycle-bin: /bins/movies\n      routes:\n"
+      "        - {path: /media/movies, profile: rq}\n        - {path: /media/movies/4K, profile: hq, recycle-bin: /bins/4k}\n"
+      "  sonarr:\n    main: {url: http://sonarr, path: /media/tv, profile: rq}\n"
+    )
+    emitted = subprocess.run([sys.executable, "scripts/services-json.py", str(local)], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)
+    config_dir = tmp_path / "deploy" / "config"
+    config_dir.mkdir(parents=True)
+    (config_dir / "sma-ng.yml").write_text("daemon: {}\nservices: {}\n")
+    (config_dir / "daemon.env").write_text("# existing\n")
+    overrides = {"routing": [{"match": "/downloads", "profile": "preserve", "recycle-bin": "/bins/other"}]}
+    result = self._run_stamp_daemon(tmp_path / "deploy", json.loads(emitted.stdout), daemon_overrides=overrides)
+    assert result.returncode == 0, result.stderr or result.stdout
+    parsed = _y.safe_load((config_dir / "sma-ng.yml").read_text())
+    bins = {r["match"]: r.get("recycle-bin") for r in parsed["daemon"]["routing"]}
+    assert bins == {"/media/movies": "/bins/movies", "/media/movies/4K": "/bins/4k", "/media/tv": None, "/downloads": "/bins/other"}
+    assert "recycle-bin" not in parsed["services"]["radarr"]["main"]
+
   def test_stamp_daemon_merges_legacy_path_and_routes(self, tmp_path):
     """The singular path/profile pair and a `routes` list compose:
     every pair becomes a rule."""

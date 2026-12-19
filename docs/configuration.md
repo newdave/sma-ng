@@ -49,7 +49,9 @@ notification, unless `daemon.strict-routing` is set, in which case the job is re
 
 A rule's `recycle-bin` overrides `base.converter.recycle-bin` (and any profile's override of it) for files under
 `match`, so two library roots — Movies and TV above — keep separate recycle-bin directories even though they
-share the `rq` profile. A rule that omits `recycle-bin` keeps whatever the resolved profile/base sets.
+share the `rq` profile. A rule that omits `recycle-bin` keeps whatever the resolved profile/base sets. The library
+auditor recycles into the same per-path bin. A rule can share Radarr's or Sonarr's own recycle bin; see
+[Recycle Bin Cleanup](daemon.md#recycle-bin-cleanup).
 
 `daemon.routing` is the only place the daemon reads routes from. Service instances carry no `path` or `profile`
 field in `sma-ng.yml`. If you deploy with `mise run deploy:config`, you instead declare `path` and `profile` (or a
@@ -156,7 +158,7 @@ counts: deleted `completed`, `failed` and `cancelled` rows are added to an archi
 | `copy-to` | path(s) | | Copy output to additional directories |
 | `move-to` | path | | Move output to final destination |
 | `delete-original` | bool | `true` | Delete source file after successful conversion |
-| `recycle-bin` | path | | Copy original here before deleting (only when `delete-original = True`). Often a different mount than the source (e.g. an NFS share, so recycled media doesn't consume space inside a unionfs/mergerfs pool) — the copy is a plain `shutil.copy2`, not a temp-file-then-rename, since nothing reads the destination concurrently and some filesystems/mounts don't reliably support a rename-into-place across them. If the copy fails, the original and its subtitle files are kept and a warning is logged. Overridable per library root via `daemon.routing[].recycle-bin` (see [Four-bucket layout](#four-bucket-layout)) |
+| `recycle-bin` | path | | Copy original here before deleting (only when `delete-original = True`). Often a different mount than the source (e.g. an NFS share, so recycled media doesn't consume space inside a unionfs/mergerfs pool) — the copy is a plain `shutil.copy` dated when it was recycled (bins expire files by modification time), not a temp-file-then-rename, since nothing reads the destination concurrently and some filesystems/mounts don't reliably support a rename-into-place across them. If the copy fails, the original and its subtitle files are kept and a warning is logged. Overridable per library root via `daemon.routing[].recycle-bin` (see [Four-bucket layout](#four-bucket-layout)) |
 | `process-same-extensions` | bool | `false` | Reprocess files already in output format |
 | `bypass-if-copying-all` | bool | `false` | Skip conversion if all streams can be copied |
 | `force-convert` | bool | `false` | Force conversion even if codec matches |
