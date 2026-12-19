@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.4.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.3.0...sma-ng-v3.4.0) (2026-12-19)
+
+
+### Features
+
+* **install:** support Podman as well as Docker ([#393](https://github.com/newdave/sma-ng/issues/393)) ([8f3090c](https://github.com/newdave/sma-ng/commit/8f3090c79df9e44687e8fef69040ff4446af465e))
+
+
+### Documentation
+
+* say the published image is private and needs a ghcr.io login ([#395](https://github.com/newdave/sma-ng/issues/395)) ([9b25078](https://github.com/newdave/sma-ng/commit/9b25078ba986950facae08fe4247ed0d92046af5))
+
 ## [3.3.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.2.84...sma-ng-v3.3.0) (2026-12-17)
 
 
