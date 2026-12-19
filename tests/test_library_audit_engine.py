@@ -265,7 +265,7 @@ def _engine(dry_run=True, auto_fix=None):
   job_db = mock.MagicMock()
   pcm = mock.MagicMock()
   pcm.default_config = "/tmp/sma.yml"
-  pcm.get_recycle_bin.return_value = None
+  pcm.get_recycle_bin_for_path.return_value = None
   pcm.get_config_for_path.return_value = "/tmp/sma.yml"
   pcm.get_profile_for_path.return_value = None
   pcm.get_args_for_path.return_value = []
@@ -595,7 +595,7 @@ class TestAuditEngineAutoFix:
       preconv_original=False,
     )
     engine, _db, pcm = _engine(dry_run=False, auto_fix=auto)
-    pcm.get_recycle_bin.return_value = "/recycle"
+    pcm.get_recycle_bin_for_path.return_value = "/recycle"
     monkeypatch.setattr(
       "resources.library_audit.engine.move_to_recycle_bin",
       lambda p, b: "/recycle/" + p.split("/")[-1],
@@ -611,7 +611,7 @@ class TestAuditEngineAutoFix:
       preconv_original=False,
     )
     engine, _db, pcm = _engine(dry_run=False, auto_fix=auto)
-    pcm.get_recycle_bin.return_value = "/recycle"
+    pcm.get_recycle_bin_for_path.return_value = "/recycle"
     monkeypatch.setattr(
       "resources.library_audit.engine.move_to_recycle_bin",
       lambda p, b: "/recycle/x.tmp",
@@ -627,7 +627,7 @@ class TestAuditEngineAutoFix:
       preconv_original=True,
     )
     engine, _db, pcm = _engine(dry_run=False, auto_fix=auto)
-    pcm.get_recycle_bin.return_value = "/recycle"
+    pcm.get_recycle_bin_for_path.return_value = "/recycle"
     monkeypatch.setattr(
       "resources.library_audit.engine.move_to_recycle_bin",
       lambda p, b: "/recycle/x.mkv",
@@ -643,7 +643,7 @@ class TestAuditEngineAutoFix:
       preconv_original=False,
     )
     engine, _db, pcm = _engine(dry_run=False, auto_fix=auto)
-    pcm.get_recycle_bin.return_value = None
+    pcm.get_recycle_bin_for_path.return_value = None
     monkeypatch.setattr(
       "resources.library_audit.engine.move_to_recycle_bin",
       lambda p, b: None,  # no bin configured → returns None → "skipped"
@@ -659,7 +659,7 @@ class TestAuditEngineAutoFix:
       preconv_original=False,
     )
     engine, _db, pcm = _engine(dry_run=False, auto_fix=auto)
-    pcm.get_recycle_bin.return_value = "/recycle"
+    pcm.get_recycle_bin_for_path.return_value = "/recycle"
 
     def boom(*_a, **_k):
       raise OSError("EACCES")
@@ -1414,11 +1414,9 @@ class TestShortDetails:
 
 
 def test_recycle_uses_bin_routed_for_the_path(tmp_path):
-  """SMANG-64: each file lands in the recycle bin of its own routed config."""
-  bins = {"/cfg/a.yml": str(tmp_path / "bin_a"), "/cfg/b.yml": str(tmp_path / "bin_b")}
+  """SMANG-64: each file lands in the recycle bin its own routing rule resolves to."""
   engine, _db, pcm = _engine(dry_run=False, auto_fix=mock.MagicMock(orphan_sidecar=True))
-  pcm.get_config_for_path.side_effect = lambda p: "/cfg/a.yml" if "/lib_a/" in p else "/cfg/b.yml"
-  pcm.get_recycle_bin.side_effect = lambda cfg: bins[cfg]
+  pcm.get_recycle_bin_for_path.side_effect = lambda p: str(tmp_path / ("bin_a" if "/lib_a/" in p else "bin_b"))
   (tmp_path / "lib_a").mkdir()
   (tmp_path / "lib_b").mkdir()
   fa = tmp_path / "lib_a" / "x.srt"

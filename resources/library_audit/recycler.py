@@ -33,6 +33,10 @@ def move_to_recycle_bin(path: str, recycle_bin: str | None) -> str | None:
   reliably supports that pattern) and the source unlinked. Name collisions
   in the bin are numbered (``.2``, ``.3``, ...), never overwritten.
 
+  The recycled file is dated now, not with its original mtime: SMA-NG, Radarr
+  and Sonarr all expire recycle-bin files by mtime. The touch comes before the
+  rename so a purge can never see the old date inside the bin.
+
   Returns ``None`` when no recycle-bin is configured (caller should treat
   that as dry-run) or when *path* does not exist.
 
@@ -45,13 +49,14 @@ def move_to_recycle_bin(path: str, recycle_bin: str | None) -> str | None:
     return None
   os.makedirs(recycle_bin, exist_ok=True)
   dst = _next_collision_dst(recycle_bin, os.path.basename(path))
+  os.utime(path)
   try:
     os.rename(path, dst)
     return dst
   except OSError as exc:
     if exc.errno != errno.EXDEV:
       raise
-  shutil.copy2(path, dst)
+  shutil.copy(path, dst)
   os.remove(path)
   return dst
 

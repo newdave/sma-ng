@@ -39,7 +39,7 @@ mapping that mirrors ``services:`` in sma-ng.yml exactly. We:
   folders such as a downloader drop directory);
 * stamp service credentials into ``services.<type>.<instance>``,
   filtering out routing-only metadata (``path``, ``profile``,
-  ``routes``) which belongs in routing rules, not the service block.
+  ``routes``, ``recycle-bin``) which belongs in routing rules, not the service block.
 """
 
 import base64
@@ -62,7 +62,8 @@ def _b64arg(n, default=""):
 # Keys that describe routing, not service identity — never stamped into
 # services.<type>.<instance>. ``routes`` is the multi-path form: a list
 # of {path, profile} dicts on one instance, each becoming its own rule.
-ROUTING_ONLY_KEYS = {"path", "profile", "routes"}
+# ``recycle-bin`` applies to every rule of the instance unless a route sets its own.
+ROUTING_ONLY_KEYS = {"path", "profile", "routes", "recycle-bin"}
 
 # Boolean fields per service type (used to coerce JSON string values back
 # to YAML bools so the schema validator doesn't complain).
@@ -277,10 +278,11 @@ if os.path.exists(yaml_path):
   for stype, instances in services.items():
     for inst_name, fields in instances.items():
       pairs = []
+      recycle_bin = str(fields.get("recycle-bin", "") or "").strip()
       path = str(fields.get("path", "") or "").strip()
       profile = str(fields.get("profile", "") or "").strip()
       if path and profile:
-        pairs.append((path, profile))
+        pairs.append((path, profile, recycle_bin))
       routes = fields.get("routes") or []
       if isinstance(routes, list):
         for entry in routes:
@@ -289,15 +291,16 @@ if os.path.exists(yaml_path):
           r_path = str(entry.get("path", "") or "").strip()
           r_profile = str(entry.get("profile", "") or "").strip()
           if r_path and r_profile:
-            pairs.append((r_path, r_profile))
-      for r_path, r_profile in pairs:
-        routing_entries.append(
-          {
-            "match": r_path,
-            "profile": r_profile,
-            "services": [f"{stype}.{inst_name}"],
-          }
-        )
+            pairs.append((r_path, r_profile, str(entry.get("recycle-bin", "") or "").strip() or recycle_bin))
+      for r_path, r_profile, r_bin in pairs:
+        rule_entry = {
+          "match": r_path,
+          "profile": r_profile,
+          "services": [f"{stype}.{inst_name}"],
+        }
+        if r_bin:
+          rule_entry["recycle-bin"] = r_bin
+        routing_entries.append(rule_entry)
       if not pairs and stype in FANOUT_TYPES and not path and not profile:
         fanout_refs.append(f"{stype}.{inst_name}")
   if fanout_refs:
@@ -317,6 +320,9 @@ if os.path.exists(yaml_path):
     entry = {"match": match, "profile": str(rule.get("profile", "") or "").strip() or None, "services": [str(s) for s in rule.get("services") or []]}
     if entry["profile"] is None:
       del entry["profile"]
+    rule_bin = str(rule.get("recycle-bin", "") or "").strip()
+    if rule_bin:
+      entry["recycle-bin"] = rule_bin
     routing_entries.append(entry)
     generated_matches.add(match)
   if routing_entries:

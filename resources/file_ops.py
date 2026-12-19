@@ -54,7 +54,11 @@ class FileOpsMixin:
   # Copy src to dst directly, without a temp-file rename
   def _plain_copy(self, src, dst):
     """
-    Copy src to dst directly with shutil.copy2, then apply permissions.
+    Copy src to dst directly with shutil.copy, then apply permissions.
+
+    The modification time is deliberately not preserved: recycle bins (SMA-NG's
+    own cleaner, Radarr, Sonarr) expire files by mtime, so the copy must be
+    dated when it was recycled, not when the source was written.
 
     Unlike _atomic_copy, this writes straight to dst instead of a temp file
     renamed into place. Use it only where no reader can observe a partial
@@ -63,7 +67,7 @@ class FileOpsMixin:
     (e.g. an NFS share), and not every filesystem/mount reliably supports
     the temp-file-then-rename pattern.
     """
-    shutil.copy2(src, dst)
+    shutil.copy(src, dst)
     self.setPermissions(dst)
 
   # Move src to dst atomically: rename if same filesystem, else atomic copy + delete

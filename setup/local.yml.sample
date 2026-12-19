@@ -139,7 +139,9 @@ daemon:
 # instance that defines path+profile pairs — either the singular `path:`
 # and `profile:` keys, or a `routes:` list when one server manages
 # several library paths (one routing rule per entry; both forms may be
-# combined). These keys live here only so routing can be derived; they
+# combined). An optional `recycle-bin:` on the instance (or on one route)
+# becomes that rule's recycle bin, e.g. the one Sonarr/Radarr itself uses.
+# These keys live here only so routing can be derived; they
 # are not copied into the service block.
 
 # services:

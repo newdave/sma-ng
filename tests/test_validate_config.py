@@ -163,6 +163,7 @@ def test_synthesize_strips_routing_only_keys_including_routes() -> None:
           "path": "/media/tv",
           "profile": "rq",
           "routes": [{"path": "/media/tv/4K", "profile": "hq"}],
+          "recycle-bin": "/bins/tv",
         },
       },
     },

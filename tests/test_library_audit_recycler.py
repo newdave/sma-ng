@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+import time
 
 import pytest
 
@@ -73,7 +74,7 @@ class TestMoveToRecycleBin:
     def no_copy(*_a, **_kw):
       raise AssertionError("file data must not be copied on the same filesystem")
 
-    monkeypatch.setattr(shutil, "copy2", no_copy)
+    monkeypatch.setattr(shutil, "copy", no_copy)
     dst = move_to_recycle_bin(str(src), str(tmp_path / "bin"))
     assert dst == str(tmp_path / "bin" / "movie.mkv")
     assert os.stat(dst).st_ino == inode
@@ -92,6 +93,17 @@ class TestMoveToRecycleBin:
     assert open(bin_dir / "movie.mkv", "rb").read() == b"old"
     assert not src.exists()
     assert list(bin_dir.glob("*.smatmp")) == []
+
+  @pytest.mark.parametrize("cross_device", [False, True])
+  def test_recycled_file_is_dated_when_recycled(self, tmp_path, monkeypatch, cross_device):
+    """Radarr/Sonarr purge a shared bin by mtime, so an old file must not arrive already expired."""
+    if cross_device:
+      _force_exdev(monkeypatch)
+    src = tmp_path / "movie.mkv"
+    src.write_bytes(b"data")
+    os.utime(src, (1_000_000, 1_000_000))
+    dst = move_to_recycle_bin(str(src), str(tmp_path / "bin"))
+    assert time.time() - os.stat(dst).st_mtime < 60
 
   def test_non_exdev_rename_error_propagates(self, tmp_path, monkeypatch):
     src = tmp_path / "movie.mkv"
@@ -177,7 +189,7 @@ class TestMoveToRecycleBin:
     def boom(*_a, **_kw):
       raise OSError("simulated copy failure")
 
-    monkeypatch.setattr(_shutil, "copy2", boom)
+    monkeypatch.setattr(_shutil, "copy", boom)
 
     with pytest.raises(OSError, match="simulated copy failure"):
       move_to_recycle_bin(str(src), str(bin_dir))

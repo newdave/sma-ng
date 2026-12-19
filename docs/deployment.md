@@ -309,6 +309,20 @@ Autoscan instance without a path is added to every rule's service list. Rules un
 such as a downloader drop directory; they do not trigger Plex or Autoscan refreshes. If a rule and a service use the
 same `match`, the service rule wins.
 
+Set `recycle-bin` on a service instance to give every rule it generates that recycle bin, or on a single `routes`
+entry to override it there. It is also kept on `daemon.routing` rules:
+
+```yaml
+services:
+  radarr:
+    main:
+      url: https://radarr.example.com
+      recycle-bin: /mnt/unionfs/Media/.recycle/movies
+      routes:
+        - path: /mnt/unionfs/Media/Movies/1080P
+          profile: rq
+```
+
 `deploy:config` copies only `sma-ng.yml`. Post-process scripts are not copied; bake them into the image or mount them
 into the container.
 
