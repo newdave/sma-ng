@@ -1,0 +1,36 @@
+resources/cli/daemonctl.py
+  s_9fb5c3aaf61cb5::t_67dade8de5734a 99
+  s_9fb5c3aaf61cb5::t_35623c36e80d1d 4-5,43-47,101,122-125,166,177,195
+resources/cli/hostfacts.py
+  s_9fb5c3aaf61cb5::t_67dade8de5734a 52,55-66,166
+  s_9fb5c3aaf61cb5::t_35623c36e80d1d 51,54,67-69,165
+  s_9fb5c3aaf61cb5::t_09a2dd2505088c 53
+resources/cli/throwaway.py
+  s_9fb5c3aaf61cb5::t_35623c36e80d1d 111
+  s_9fb5c3aaf61cb5::t_67dade8de5734a 109
+tests/test_cli_daemonctl.py
+  s_9fb5c3aaf61cb5::t_487b5c33f71c74 279-295,297-309
+  s_9fb5c3aaf61cb5::t_35623c36e80d1d 296
+  s_9fb5c3aaf61cb5::t_67dade8de5734a 310-315
+tests/test_cli_throwaway.py
+  s_9fb5c3aaf61cb5::t_35623c36e80d1d 183-189
+  s_9fb5c3aaf61cb5::t_67dade8de5734a 190-198
+tests/test_cli_hostfacts.py
+  s_9fb5c3aaf61cb5::t_b83771c4a773eb 107-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f28122222c72110bf5e73f7d12aaa2eddf886fc",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
