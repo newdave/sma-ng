@@ -104,3 +104,10 @@ def test_plan_dir_from_env(tmp_path):
   (tmp_path / "argstat").write_text("0\td\t/x\n")
   facts = hostfacts.load(dict(BASE_ENV, SMA_PLAN_DIR=str(tmp_path)))
   assert facts.stat_for(0).abspath == "/x"
+
+
+def test_podman_facts(tmp_path):
+  facts = _load(tmp_path, SMA_HOST_PODMAN="1", SMA_HOST_DRI_NODES="/dev/dri/card0,/dev/dri/renderD129")
+  assert facts.podman
+  assert facts.dri_nodes == ("/dev/dri/card0", "/dev/dri/renderD129")
+  assert _load(tmp_path).dri_nodes == ()

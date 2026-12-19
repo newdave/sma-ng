@@ -276,3 +276,40 @@ class TestCommands:
     assert commands.run(["_wait-health", "http://h", "7"], env={}, out=io.StringIO(), err=io.StringIO()) == 0
     with pytest.raises(UsageError):
       commands.run(["_wait-health"], env={}, out=io.StringIO(), err=io.StringIO())
+
+
+class TestSystemdManaged:
+  """A Podman Quadlet container belongs to its systemd unit, not to sma."""
+
+  QUADLET = {"Name": "sma-ng", "State": {"Status": "running"}, "Config": {"Labels": {"PODMAN_SYSTEMD_UNIT": "sma-ng.service"}}}
+
+  @pytest.mark.parametrize("verb", ["up", "down", "restart", "upgrade"])
+  def test_changes_are_refused(self, env, verb):
+    with pytest.raises(UsageError, match="systemd unit sma-ng.service"):
+      daemonctl.build(verb, [], 2, _facts(self.QUADLET), ClientConfig(), env)
+
+  def test_logs_still_work(self, env):
+    plan = daemonctl.build("logs", [], 2, _facts(self.QUADLET), ClientConfig(), env)
+    assert _steps(plan) == [["logs", "-f", "--tail", "200", "sma-ng"]]
+
+  def test_status_names_the_unit(self, env, monkeypatch):
+    monkeypatch.setattr("resources.cli.http.DaemonClient.healthy", lambda self, timeout=1.0: False)
+    out = io.StringIO()
+    daemonctl.status(_facts(self.QUADLET), ClientConfig(), env, out)
+    assert "managed by systemd unit sma-ng.service" in out.getvalue()
+    out = io.StringIO()
+    daemonctl.status(_facts(self.QUADLET), ClientConfig(), env, out, as_json=True)
+    assert json.loads(out.getvalue())["managed_by"] == "systemd"
+
+
+def test_podman_up_passes_nvidia_through_cdi(env, tmp_path):
+  facts = _facts(argstat=(ArgStat(3, "d", "/mnt/media"),), nvidia=True, podman=True)
+  run = _steps(daemonctl.build("up", ["--media", "/mnt/media"], 2, facts, ClientConfig(), env))[0]
+  assert "--gpus" not in run
+  assert run[run.index("nvidia.com/gpu=all") - 1] == "--device"
+
+
+def test_podman_up_passes_each_dri_node(env, tmp_path):
+  facts = _facts(argstat=(ArgStat(3, "d", "/mnt/media"),), dri_gids=(993,), dri_nodes=("/dev/dri/renderD129",), podman=True)
+  run = _steps(daemonctl.build("up", ["--media", "/mnt/media"], 2, facts, ClientConfig(), env))[0]
+  assert run[run.index("--device") : run.index("--device") + 4] == ["--device", "/dev/dri/renderD129", "--group-add", "993"]

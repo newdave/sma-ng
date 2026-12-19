@@ -48,6 +48,25 @@ class HostFacts:
   config_present: bool
   argstat: tuple[ArgStat, ...]
   daemon_container: dict | None
+  podman: bool = False
+  dri_nodes: tuple[str, ...] = ()
+
+  @property
+  def dri_args(self) -> list[str]:
+    """``run`` options exposing the DRI devices and their groups.
+
+    Podman gets each node: it finds none in a directory of bind-mounted nodes (LXC).
+    """
+    if not self.dri_gids:
+      return []
+    devices = self.dri_nodes if self.podman and self.dri_nodes else ("/dev/dri",)
+    args = [a for device in devices for a in ("--device", device)]
+    return args + [a for gid in self.dri_gids for a in ("--group-add", str(gid))]
+
+  @property
+  def nvidia_args(self) -> tuple[str, str]:
+    """``run`` options exposing all NVIDIA GPUs; Podman takes them as CDI devices."""
+    return ("--device", "nvidia.com/gpu=all") if self.podman else ("--gpus", "all")
 
   def stat_for(self, index: int) -> ArgStat:
     for stat in self.argstat:
@@ -143,4 +162,6 @@ def load(env=None, plan_dir=None):
     config_present=_flag(env, "SMA_HOST_CONFIG"),
     argstat=argstat,
     daemon_container=_read_daemon(plan_dir),
+    podman=_flag(env, "SMA_HOST_PODMAN"),
+    dri_nodes=tuple(n for n in env.get("SMA_HOST_DRI_NODES", "").split(",") if n),
   )
