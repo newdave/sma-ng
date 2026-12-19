@@ -92,6 +92,26 @@ class InsufficientOutputSpace(Exception):
     super().__init__("Insufficient free space in output_dir=%s (needed=%s, free=%s)" % (output_dir, needed_bytes, free_bytes))
 
 
+def _recorded_duration(stream):
+  """Return the seconds in a stream's Matroska DURATION tag (HH:MM:SS.fraction), or None."""
+  match = re.fullmatch(r"(\d+):(\d\d):(\d\d(?:\.\d+)?)", str((getattr(stream, "metadata", None) or {}).get("duration", "")))
+  return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3]) if match else None
+
+
+def _matches_recorded_duration(source_info, out_info, out_video):
+  """True when the output is as long as the source's audio and video streams, whose container overstates them.
+
+  Only the durations the muxer recorded when it wrote the source count. Reading where the source's packets
+  end would also accept a damaged source, whose truncated output must never replace it.
+  """
+  video = [d for s in source_info.streams if s.type == "video" and s not in source_info.cover_art and (d := _recorded_duration(s))]
+  audio = [d for s in source_info.streams if s.type == "audio" and (d := _recorded_duration(s))]
+  if not video or not out_video.duration or out_info.format.duration > source_info.format.duration:
+    return False
+  pairs = ((out_video.duration, video[0]), (out_info.format.duration, max(video + audio)))
+  return all(abs(out - src) <= max(src * OUTPUT_DURATION_TOLERANCE, OUTPUT_DURATION_MIN_SLACK) for out, src in pairs)
+
+
 def _strip_hw_decoder_from_preopts(preopts):
   """Return *preopts* with any `-vcodec <name>` (or `-c:v <name>`) pair
   removed, or ``None`` if no such pair was present.
@@ -1523,7 +1543,9 @@ class MediaProcessor(FileOpsMixin):
     one video stream and drops cover art and unknown/data streams on purpose,
     so the expected count is 1 and only real video streams are counted. A
     duration is only compared when both the source and the output report a
-    numeric one.
+    numeric one. An output shorter than the source container still passes when
+    it matches the durations recorded on the source's own streams (see
+    _matches_recorded_duration).
     """
     try:
       out_info = self.converter.probe(outputfile, posters_as_video=False)
@@ -1544,7 +1566,7 @@ class MediaProcessor(FileOpsMixin):
       if not isinstance(out_duration, (int, float)) or out_duration <= 0:
         return "no output duration vs %.0fs" % src_duration, out_info
       slack = max(src_duration * OUTPUT_DURATION_TOLERANCE, OUTPUT_DURATION_MIN_SLACK)
-      if abs(out_duration - src_duration) > slack:
+      if abs(out_duration - src_duration) > slack and not _matches_recorded_duration(source_info, out_info, out_videos[0]):
         return "duration %.0fs vs %.0fs" % (out_duration, src_duration), out_info
     return None, out_info
 
