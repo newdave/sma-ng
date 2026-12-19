@@ -93,6 +93,11 @@ for host in $DEPLOY_HOSTS; do
     ssh_opts="-p $port -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     [ -n "$key" ] && ssh_opts="$ssh_opts -i $(eval echo "$key")"
 
+    quadlet=$(remote_quadlet_unit "$host")
+    if [ -n "$quadlet" ]; then
+        echo "==> [$host] systemd manages sma-ng through Podman ($quadlet); not installing Docker"
+        continue
+    fi
     ensure_remote_docker "$host"
 done
 

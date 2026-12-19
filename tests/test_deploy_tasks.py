@@ -1166,3 +1166,60 @@ class TestLifecycleTaskFixes:
     commands = [line for line in _read(".mise/tasks/daemon/start").splitlines() if not line.startswith("#")]
     assert '"$PY" daemon.py "$@"' in commands
     assert not any("--host" in line or "--port" in line for line in commands)
+
+
+class TestDeployDockerSystemdHost:
+  """deploy:docker on a host where systemd runs sma-ng through Podman (Quadlet)."""
+
+  def _run(self, tmp_path, ssh_body):
+    root = tmp_path / "repo"
+    for rel in (".mise", "scripts", "docker"):
+      shutil.copytree(os.path.join(PROJECT_ROOT, rel), root / rel)
+    (root / "resources").symlink_to(os.path.join(PROJECT_ROOT, "resources"))
+    (root / "setup").mkdir()
+    (root / "setup/local.yml").write_text("deploy:\n  hosts: [node1]\n  deploy_dir: /opt/sma\n  docker_profile: intel\nhosts:\n  node1:\n    address: 192.0.2.1\n    user: root\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls"
+    stubs = {
+      "python3": f'exec {sys.executable} "$@"',
+      "ssh": f'cmd="${{@: -1}}"; echo "ssh $cmd" >> {log}\n{ssh_body}',
+      "rsync": f"echo rsync >> {log}",
+      "docker": "exit 1",
+    }
+    for name, body in stubs.items():
+      (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+      (bin_dir / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HEALTH_TIMEOUT": "0"}
+    for name in ("HOST", "HOSTS", "IMAGE", "IMAGE_TAG"):
+      env.pop(name, None)
+    result = subprocess.run(["bash", ".mise/tasks/deploy/docker"], cwd=root, env=env, capture_output=True, text=True, check=False)
+    return result, log.read_text()
+
+  def test_restarts_the_unit_and_never_touches_docker(self, tmp_path):
+    result, calls = self._run(tmp_path, 'case "$cmd" in *SourcePath*) echo /etc/containers/systemd/sma-ng.container ;; esac')
+    assert result.returncode == 0, result.stderr
+    assert "systemctl restart sma-ng.service" in calls
+    assert "/health" in calls
+    assert "docker" not in calls
+    assert "rsync" not in calls
+
+  def test_failed_restart_fails_the_deploy(self, tmp_path):
+    result, _ = self._run(tmp_path, 'case "$cmd" in *SourcePath*) echo /etc/containers/systemd/sma-ng.container ;; *restart*) exit 1 ;; esac')
+    assert result.returncode == 1
+    assert "could not restart sma-ng.service" in result.stderr
+
+  def test_unreadable_unit_state_does_not_fall_back_to_docker(self, tmp_path):
+    result, calls = self._run(tmp_path, 'case "$cmd" in *SourcePath*) exit 255 ;; esac')
+    assert result.returncode == 1
+    assert "docker" not in calls
+
+  def test_other_hosts_still_use_compose(self, tmp_path):
+    result, calls = self._run(tmp_path, "exit 0")
+    assert result.returncode == 0, result.stderr
+    assert "docker compose --profile intel pull" in calls
+    assert "systemctl restart" not in calls
+
+  def test_setup_skips_docker_install_on_systemd_hosts(self):
+    setup = _read(".mise/tasks/deploy/setup")
+    assert setup.index('remote_quadlet_unit "$host"') < setup.index('ensure_remote_docker "$host"')

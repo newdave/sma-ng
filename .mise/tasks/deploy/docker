@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Push docker/docker-compose.yml to each host, pull the latest image, then `docker compose down` + `up -d --force-recreate`"
+#MISE description="Push docker/docker-compose.yml to each host, pull the latest image, then `docker compose down` + `up -d --force-recreate`; on Podman Quadlet hosts, restart sma-ng.service"
 #MISE depends=["deploy:check"]
 set -euo pipefail
 
@@ -19,6 +19,35 @@ if [ -z "$DEPLOY_HOSTS" ]; then
 fi
 
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-120}
+
+# Wait for /health on the host. A timeout only warns.
+wait_until_healthy() {
+  local host="$1" service="$2"
+  local health_cmd elapsed timed_out
+  echo "==> [$host] waiting for $service to become healthy (timeout: ${HEALTH_TIMEOUT}s)"
+  if [ -n "$daemon_api_key" ]; then
+    health_cmd="curl -sf -H 'X-API-Key: ${daemon_api_key}' http://127.0.0.1:${daemon_port}/health"
+  else
+    health_cmd="curl -sf http://127.0.0.1:${daemon_port}/health"
+  fi
+
+  elapsed=0
+  timed_out=false
+  while ! run_remote_command "$host" "$health_cmd" >/dev/null 2>&1; do
+    if [ "$elapsed" -ge "$HEALTH_TIMEOUT" ]; then
+      timed_out=true
+      break
+    fi
+    sleep 5
+    elapsed=$((elapsed + 5))
+  done
+
+  if [ "$timed_out" = "true" ]; then
+    echo "  WARNING: [$host] $service did not become healthy within ${HEALTH_TIMEOUT}s — check logs" >&2
+  else
+    echo "==> [$host] $service healthy (${elapsed}s)"
+  fi
+}
 
 failed=""
 for host in $DEPLOY_HOSTS; do
@@ -42,6 +71,27 @@ for host in $DEPLOY_HOSTS; do
   if ! ensure_remote_install_dirs "$host"; then
     echo "ERROR: [$host] could not create install dirs" >&2
     failed="$failed $host"
+    continue
+  fi
+
+  # systemd runs sma-ng through Podman here: whoever manages the Quadlet file
+  # picks the image, so only restart the unit to load the new config.
+  if ! quadlet=$(remote_quadlet_unit "$host"); then
+    echo "ERROR: [$host] could not check whether systemd manages sma-ng — aborting" >&2
+    failed="$failed $host"
+    continue
+  fi
+  if [ -n "$quadlet" ]; then
+    echo "==> [$host] systemd manages sma-ng ($quadlet); restarting it, the image stays as pinned there"
+    # shellcheck disable=SC2154  # sudo_prefix populated by init_docker_host_context
+    if ! run_remote_command "$host" "${sudo_prefix}systemctl restart sma-ng.service"; then
+      echo "ERROR: [$host] could not restart sma-ng.service" >&2
+      failed="$failed $host"
+      continue
+    fi
+    wait_until_healthy "$host" "sma-ng.service"
+    run_remote_command "$host" "${sudo_prefix}podman ps --filter name=^sma-ng\$ --format '{{.Names}} {{.Image}} {{.Status}}'" || true
+    echo "==> [$host] done"
     continue
   fi
 
@@ -145,29 +195,7 @@ for host in $DEPLOY_HOSTS; do
     fi
   fi
 
-  echo "==> [$host] waiting for $service to become healthy (timeout: ${HEALTH_TIMEOUT}s)"
-  if [ -n "$daemon_api_key" ]; then
-    health_cmd="curl -sf -H 'X-API-Key: ${daemon_api_key}' http://127.0.0.1:${daemon_port}/health"
-  else
-    health_cmd="curl -sf http://127.0.0.1:${daemon_port}/health"
-  fi
-
-  elapsed=0
-  timed_out=false
-  while ! run_remote_command "$host" "$health_cmd" >/dev/null 2>&1; do
-    if [ "$elapsed" -ge "$HEALTH_TIMEOUT" ]; then
-      timed_out=true
-      break
-    fi
-    sleep 5
-    elapsed=$((elapsed + 5))
-  done
-
-  if [ "$timed_out" = "true" ]; then
-    echo "  WARNING: [$host] $service did not become healthy within ${HEALTH_TIMEOUT}s — check logs" >&2
-  else
-    echo "==> [$host] $service healthy (${elapsed}s)"
-  fi
+  wait_until_healthy "$host" "$service"
 
   print_remote_container_summary "$host" "sma-ng"
 
