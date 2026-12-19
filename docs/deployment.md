@@ -390,11 +390,21 @@ To deploy a specific tag instead of `latest`, set `image_tag` under `deploy:` (o
 for example `image_tag: 3.2.52`. The environment variable `IMAGE_TAG` also reaches Compose, but the freshness check
 reads only `image` and `image_tag` from `setup/local.yml`, so use the file for a pinned release.
 
-The published `ghcr.io/newdave/sma-ng` image is public, so hosts need no registry login. If you deploy a private
-fork, log each host in once with a token that has `read:packages`:
+#### Log in to the image registry
+
+The published `ghcr.io/newdave/sma-ng` image is private, so log each host in once, as the user that pulls the image,
+with a personal access token (classic) that has only the `read:packages` scope:
 
 ```bash
 echo "$GH_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+On a Podman host, name a file that survives a reboot; by default `podman login` stores the login in a runtime
+directory that does not:
+
+```bash
+mkdir -p ~/.config/containers
+echo "$GH_TOKEN" | podman login --authfile ~/.config/containers/auth.json ghcr.io -u <github-user> --password-stdin
 ```
 
 ### Graceful stop and restart
