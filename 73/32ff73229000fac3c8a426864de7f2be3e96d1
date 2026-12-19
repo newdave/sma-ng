@@ -1,0 +1,47 @@
+.agents/skills/plane-tasks/SKILL.md
+  s_4fc0200901fb6b::t_03bc8dd2dd260c 14
+.agents/skills/plane-tasks/config.md
+  s_4fc0200901fb6b::t_68ccc8eb6707f6 5-6
+.agents/skills/plane-tasks/lifecycle.md
+  s_4fc0200901fb6b::t_e21e80ebcbbc13 2,6-7
+.agents/skills/plane-tasks/maintenance.md
+  s_4fc0200901fb6b::t_cbc4485a6e69c9 3
+.agents/skills/plane-tasks/removal.md
+  s_4fc0200901fb6b::t_872baaf06e487a 4,9
+.agents/skills/plane-tasks/verbs.md
+  s_4fc0200901fb6b::t_ac6d0598e32752 5,11,15,18,22-24
+.claude/settings.json
+  s_4fc0200901fb6b::t_9e0adda4edbff6 59
+.claude/skills/plane-tasks/SKILL.md
+  s_4fc0200901fb6b::t_f0994525937cef 14
+.claude/skills/plane-tasks/config.md
+  s_4fc0200901fb6b::t_8b0e414b92cf03 5-6
+.claude/skills/plane-tasks/lifecycle.md
+  s_4fc0200901fb6b::t_059b1f6822f102 2,6-7
+.claude/skills/plane-tasks/maintenance.md
+  s_4fc0200901fb6b::t_849e66b456ec3e 3
+.claude/skills/plane-tasks/removal.md
+  s_4fc0200901fb6b::t_bef9f8be79c476 4,9
+.claude/skills/plane-tasks/verbs.md
+  s_4fc0200901fb6b::t_518a365b08d11a 5,11,15,18,22-24
+.codex/hooks.json
+  s_4fc0200901fb6b::t_25ffdb48e56911 40
+.plane/lib/localenv.sh
+  s_4fc0200901fb6b::t_4f3d142c451bde 12-15,20,37,48-49,58-71,75,77-80,89-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7332ff73229000fac3c8a426864de7f2be3e96d1",
+  "prompts": {},
+  "sessions": {
+    "s_4fc0200901fb6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fb321e28-6a63-49b6-b201-381a4cb2b63f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
