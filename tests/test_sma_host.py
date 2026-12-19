@@ -23,7 +23,13 @@ pytestmark = pytest.mark.skipif(shutil.which("sh") is None, reason="sh required"
 FAKE_DOCKER = r"""#!/bin/sh
 { echo "--CALL--"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$FAKE_LOG"
 case "$1" in
-  info) [ "${FAKE_INFO_RC:-0}" = 0 ] || exit "$FAKE_INFO_RC"; printf '%s\n' "${FAKE_SECOPTS:-[name=seccomp]}"; exit 0 ;;
+  info)
+    [ "${FAKE_INFO_RC:-0}" = 0 ] || exit "$FAKE_INFO_RC"
+    if [ -n "${FAKE_PODMAN:-}" ]; then  # Podman has no .SecurityOptions field
+      case "$*" in *.SecurityOptions*) exit 125 ;; *) printf '%s\n' "$FAKE_PODMAN"; exit 0 ;; esac
+    fi
+    case "$*" in *.Host.Security*) exit 1 ;; esac
+    printf '%s\n' "${FAKE_SECOPTS:-[name=seccomp]}"; exit 0 ;;
   inspect) [ -n "${FAKE_DAEMON:-}" ] && { printf '%s\n' "$FAKE_DAEMON"; exit 0; }; exit 1 ;;
   create) echo cid123; exit 0 ;;
   cp) printf '#!/bin/sh\necho upgraded-script\n' > "$3"; exit 0 ;;
@@ -315,7 +321,7 @@ def test_docker_unreachable_exits_3(env):
 def test_daemon_inspect_written_when_present(env, tmp_path):
   # The fake client copies argstat only; daemon.json presence is visible through the inspect call.
   _run(env, "codecs", FAKE_DAEMON='[{"Name": "/sma-ng"}]')
-  assert ["inspect", "sma-ng"] in _calls(env)
+  assert ["inspect", "--type", "container", "sma-ng"] in _calls(env)  # podman also matches images
 
 
 def test_upgrade_replaces_script_and_pins_image(env, tmp_path):
@@ -434,3 +440,65 @@ def test_script_is_executable_and_posix():
   assert os.access(SMA, os.X_OK)
   with open(SMA) as f:
     assert f.readline().strip() == "#!/bin/sh"
+
+
+@pytest.mark.parametrize(
+  "info,rootless,selinux",
+  [("false false", "0", "0"), ("true false", "1", "0"), ("false true", "0", "1")],
+)
+def test_podman_host_facts(env, tmp_path, info, rootless, selinux):
+  r = _run(env, "codecs", FAKE_PODMAN=info)
+  assert r.returncode == 0, r.stderr
+  facts = _read(tmp_path, "env.copy")
+  assert "SMA_HOST_PODMAN=1" in facts
+  assert "SMA_HOST_ROOTLESS=" + rootless in facts
+  assert "SMA_HOST_SELINUX=" + selinux in facts
+
+
+def test_docker_is_not_reported_as_podman(env, tmp_path):
+  assert _run(env, "codecs").returncode == 0
+  assert "SMA_HOST_PODMAN=0" in _read(tmp_path, "env.copy")
+
+
+def _podman_beside_docker(tmp_path):
+  _exe(tmp_path / "bin" / "podman", FAKE_DOCKER.replace("#!/bin/sh\n", '#!/bin/sh\n: > "$FAKE_DIR/podman.used"\n', 1))
+
+
+def test_recorded_engine_is_used(env, tmp_path):
+  _podman_beside_docker(tmp_path)
+  conf = tmp_path / "home" / ".config" / "sma"
+  conf.mkdir(parents=True)
+  assert _run(env, "codecs").returncode == 0
+  assert not (tmp_path / "podman.used").exists()
+  (conf / "engine").write_text("podman\n")
+  assert _run(env, "codecs", FAKE_PODMAN="false false").returncode == 0
+  assert (tmp_path / "podman.used").exists()
+
+
+def test_docker_bin_overrides_recorded_engine(env, tmp_path):
+  _podman_beside_docker(tmp_path)
+  conf = tmp_path / "home" / ".config" / "sma"
+  conf.mkdir(parents=True)
+  (conf / "engine").write_text("podman\n")
+  assert _run(env, "codecs", DOCKER_BIN="docker").returncode == 0
+  assert not (tmp_path / "podman.used").exists()
+
+
+def test_podman_found_without_docker_or_recorded_engine(env, tmp_path):
+  _podman_beside_docker(tmp_path)
+  os.remove(tmp_path / "bin" / "docker")
+  # A PATH with only the tools the launcher needs, so no real docker is found.
+  for tool in ("sh", "uname", "id", "mktemp", "chmod", "mkdir", "rm", "cat", "grep", "env", "sort", "cp", "ls", "awk", "paste", "dirname"):
+    (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
+  r = _run(env, "codecs", FAKE_PODMAN="false false", PATH=str(tmp_path / "bin"))
+  assert r.returncode == 0, r.stderr
+  assert (tmp_path / "podman.used").exists()
+
+
+def test_dri_nodes_are_listed(env, tmp_path):
+  dri = tmp_path / "dri"
+  (dri / "by-path").mkdir(parents=True)
+  for node in ("card0", "renderD129"):
+    (dri / node).symlink_to("/dev/null")
+  assert _run(env, "codecs", SMA_DEV_DRI=str(dri)).returncode == 0
+  assert "SMA_HOST_DRI_NODES=%s/card0,%s/renderD129\n" % (dri, dri) in _read(tmp_path, "env.copy")
