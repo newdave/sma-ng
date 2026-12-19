@@ -1,0 +1,26 @@
+resources/daemon/config.py
+  s_ba1c06d14469ca::t_c577bedcd7d9bc 722-731
+tests/test_library_audit_engine.py
+  s_ba1c06d14469ca::t_7c7136eb0ae96b 268,598,614,630,646,662,1417,1419
+tests/test_daemon.py
+  s_ba1c06d14469ca::t_7c7136eb0ae96b 3298-3304,3306-3310
+  s_ba1c06d14469ca::t_3ef1056d928776 3305
+resources/library_audit/engine.py
+  s_ba1c06d14469ca::t_c577bedcd7d9bc 214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8526a0e9ee15ccc592b35d1eaf72b6bb5afdc907",
+  "prompts": {},
+  "sessions": {
+    "s_ba1c06d14469ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d397a56-7331-41c7-9983-f87f18defae7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
