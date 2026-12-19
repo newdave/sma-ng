@@ -1,0 +1,19 @@
+resources/cli/commands.py
+  s_9fb5c3aaf61cb5::t_2388c3c925ae19 151-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f68aa58c31b13611d800da5579aa240101184e14",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
