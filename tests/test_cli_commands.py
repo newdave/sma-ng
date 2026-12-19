@@ -152,7 +152,7 @@ def test_version_json(env, monkeypatch):
 def test_status_is_daemon_status(env, monkeypatch):
   seen = {}
 
-  def fake_status(facts, cfg, e, out, as_json=False):
+  def fake_status(facts, cfg, e, out, as_json=False, target=None):
     seen["json"] = as_json
     return 0
 

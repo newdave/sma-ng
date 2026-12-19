@@ -892,7 +892,8 @@ class TestHttpTimeoutsAndConnectionCap:
         break
       time.sleep(0.05)
     assert data.startswith(b"HTTP/1.0 400")
-    assert live._connection_slots.acquire(blocking=False) and live._connection_slots.acquire(blocking=False)
+    # The handler thread frees its slot just after the client sees the response end.
+    assert live._connection_slots.acquire(timeout=5) and live._connection_slots.acquire(timeout=5)
 
   def test_slot_is_released_after_request(self, live):
     live._connection_slots = threading.BoundedSemaphore(1)

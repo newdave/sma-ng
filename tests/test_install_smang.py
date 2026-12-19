@@ -260,3 +260,48 @@ def test_podman_refuses_image_with_docker_only_launcher(env):
   assert r.returncode == 1
   assert "does not support Podman" in r.stderr
   assert not os.path.exists(_dest(env, "/usr/local/bin/sma"))
+
+
+FAKE_DOWNLOAD = r"""#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$FAKE_LOG"
+while [ "$#" -gt 1 ]; do
+  case "$1" in -o | -qO) printf '%s\n' "${FAKE_BODY-#!/usr/bin/env python3}" > "$2" ;; esac
+  shift
+done
+"""
+
+
+@pytest.mark.parametrize(
+  "args,url",
+  [
+    ([], "https://github.com/newdave/sma-ng/releases/latest/download/sma-client"),
+    (["--tag", "3.5.0"], "https://github.com/newdave/sma-ng/releases/download/sma-ng-v3.5.0/sma-client"),
+  ],
+)
+def test_client_only_needs_no_engine_or_image(env, tmp_path, args, url):
+  _exe(tmp_path / "bin" / "curl", FAKE_DOWNLOAD)
+  _exe(tmp_path / "bin" / "python3", "#!/bin/sh\nexit 0\n")
+  r = _run(env, "--client-only", *args)
+  assert r.returncode == 0, r.stderr
+  calls = _calls(env)
+  assert len(calls) == 1 and calls[0].startswith("curl ") and calls[0].endswith(url)
+  assert os.access(_dest(env, "/usr/local/bin/sma"), os.X_OK)
+  assert not os.path.exists(_dest(env, "/opt/sma")) and not os.path.exists(_dest(env, env["HOME"], ".config"))
+  assert "SMA_DAEMON" in r.stdout
+
+
+def test_client_only_rejects_a_bad_download_and_old_python(env, tmp_path):
+  _exe(tmp_path / "bin" / "curl", FAKE_DOWNLOAD)
+  _exe(tmp_path / "bin" / "python3", "#!/bin/sh\nexit 0\n")
+  r = _run(env, "--client-only", FAKE_BODY="Not Found")
+  assert r.returncode == 1 and "not the sma client" in r.stderr
+  _exe(tmp_path / "bin" / "python3", "#!/bin/sh\nexit 1\n")
+  r = _run(env, "--client-only")
+  assert r.returncode == 1 and "Python 3.11" in r.stderr
+  assert not os.path.exists(_dest(env, "/usr/local/bin/sma"))
+
+
+def test_client_only_conflicts_with_container_options(env):
+  for extra in (["--engine", "podman"], ["--daemon", "--media", "/m"]):
+    r = _run(env, "--client-only", *extra)
+    assert r.returncode == 1 and "--client-only" in r.stderr

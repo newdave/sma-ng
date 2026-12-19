@@ -158,14 +158,17 @@ def build(verb, args, first_index, facts, cfg, env):
   return plan
 
 
-def status(facts, cfg, env, out, as_json=False):
-  """Container state plus the daemon's /health; exit 0 when it answers, else 3."""
+def status(facts, cfg, env, out, as_json=False, target=None):
+  """Container state plus the daemon's /health; exit 0 when it answers, else 3.
+
+  *target* is the client-only sma's daemon, which has no container on this host.
+  """
   name = env.get("SMA_DAEMON_NAME") or DEFAULT_NAME
   container = facts.daemon_container
   info = compose_info(container)
   unit = systemd_unit(container)
   state = ((container or {}).get("State") or {}).get("Status") if container else None
-  local = routing.resolve_target(cfg, clientconfig.LOCAL_TARGET).target
+  local = target or routing.resolve_target(cfg, clientconfig.LOCAL_TARGET).target
   client = routing.client_for(local, facts, timeout=2.0)
   healthy = client.healthy(timeout=2.0)
   health = (client.health(timeout=2.0) or {}) if healthy else {}
@@ -194,7 +197,7 @@ def status(facts, cfg, env, out, as_json=False):
     if container:
       how = "compose project %s, service %s" % (info[0], info[3]) if info else "managed by systemd unit %s" % unit if unit else "managed by sma"
       out.write("container: %s %s (%s)\n" % (name, state or "unknown", how))
-    else:
+    elif target is None:
       out.write("container: none (sma daemon up --media PATH)\n")
     out.write("daemon:    %s at %s\n" % ("answering" if healthy else "not answering", local.url))
     if health:

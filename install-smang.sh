@@ -15,6 +15,8 @@
 #                   or ~/.local/bin without root or sudo)
 #   --engine NAME   docker or podman (SMA_ENGINE; default: docker if it works,
 #                   else podman). Recorded in ~/.config/sma/engine for sma
+#   --client-only   install only a client for a daemon on another host: no image,
+#                   engine or data directory, just Python 3.11+ (SMA_CLIENT_ONLY=1)
 #   --daemon        also start the long-running daemon (sma daemon up); needs
 #   --media PATH    the media directory it serves (repeatable)
 #   SMA_HOME        data directory (default /opt/sma on Linux, ~/.local/share/sma
@@ -32,6 +34,7 @@ ENGINE="${SMA_ENGINE:-}"
 SMA_HOME="${SMA_HOME:-}"
 DESTDIR="${DESTDIR:-}"
 WANT_DAEMON=0
+CLIENT_ONLY="${SMA_CLIENT_ONLY:-0}"
 NL='
 '
 MEDIA_ARGS=""
@@ -57,6 +60,10 @@ while [ "$#" -gt 0 ]; do
             ENGINE="${2:?--engine needs a value}"
             shift 2
             ;;
+        --client-only)
+            CLIENT_ONLY=1
+            shift
+            ;;
         --daemon)
             WANT_DAEMON=1
             shift
@@ -69,7 +76,7 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         -h | --help)
-            echo "usage: install-smang.sh [--tag TAG] [--bin-dir DIR] [--engine docker|podman] [--daemon --media PATH...]"
+            echo "usage: install-smang.sh [--tag TAG] [--bin-dir DIR] [--engine docker|podman] [--daemon --media PATH...] | --client-only [--tag TAG] [--bin-dir DIR]"
             exit 0
             ;;
         *) die "unknown option: $1" ;;
@@ -80,6 +87,10 @@ case "$ENGINE" in
     "" | docker | podman) ;;
     *) die "--engine must be docker or podman, not $ENGINE" ;;
 esac
+
+if [ "$CLIENT_ONLY" = "1" ] && { [ "$WANT_DAEMON" = "1" ] || [ -n "$ENGINE" ]; }; then
+    die "--client-only cannot be combined with --engine or --daemon"
+fi
 
 if [ "$WANT_DAEMON" = "1" ] && [ -z "$MEDIA_ARGS" ]; then
     die "--daemon needs at least one --media PATH (the media the daemon serves)"
@@ -120,6 +131,61 @@ if [ -z "$SMA_HOME" ]; then
     esac
 fi
 
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+# Install $TMP/sma as the sma command.
+install_bin() {
+    if [ -z "$SMA_BIN_DIR" ]; then
+        if [ -w "$DESTDIR/usr/local/bin" ] || [ "$SUDO" != "none" ]; then
+            SMA_BIN_DIR=/usr/local/bin
+        else
+            SMA_BIN_DIR="$OWNER_HOME/.local/bin"
+        fi
+    fi
+    BIN="$DESTDIR$SMA_BIN_DIR/sma"
+    if mkdir -p "$(dirname "$BIN")" 2>/dev/null && cp "$TMP/sma" "$BIN.new" 2>/dev/null; then
+        mv -f "$BIN.new" "$BIN"
+    elif ! { as_root mkdir -p "$(dirname "$BIN")" && as_root cp "$TMP/sma" "$BIN.new" && as_root mv -f "$BIN.new" "$BIN"; }; then
+        die "cannot write $BIN; re-run with sudo or pass --bin-dir"
+    fi
+    say "Installed $SMA_BIN_DIR/sma"
+    case ":$PATH:" in
+        *":$SMA_BIN_DIR:"*) ;;
+        *) warn "$SMA_BIN_DIR is not on your PATH; add it, e.g. export PATH=\"$SMA_BIN_DIR:\$PATH\"" ;;
+    esac
+}
+
+# ── client only ──────────────────────────────────────────────────────────────
+if [ "$CLIENT_ONLY" = "1" ]; then
+    case "$SMA_IMAGE_TAG" in
+        "" | latest) URL="https://github.com/$REPO/releases/latest/download/sma-client" ;;
+        *) URL="https://github.com/$REPO/releases/download/sma-ng-v$SMA_IMAGE_TAG/sma-client" ;;
+    esac
+    say "Downloading $URL"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$TMP/sma" "$URL" || die "cannot download the client"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$TMP/sma" "$URL" || die "cannot download the client"
+    else
+        die "curl or wget is required"
+    fi
+    head -n 1 "$TMP/sma" | grep -aq '^#!.*python3' || die "the download is not the sma client"
+    # The client checks the Python version itself.
+    python3 "$TMP/sma" help >/dev/null 2>&1 || die "the client does not run; it needs Python 3.11 or newer as python3"
+    chmod 755 "$TMP/sma"
+    install_bin
+    cat <<EOF
+
+The sma client is installed. Tell it which daemon to use:
+
+  export SMA_DAEMON=HOST:8585       # or: sma target add NAME URL && sma target use NAME
+  sma status
+  sma convert /path/to/file.mkv     # queue a job on that daemon
+EOF
+    exit 0
+fi
+
 # ── preflight ────────────────────────────────────────────────────────────────
 if [ -n "$ENGINE" ]; then
     command -v "$ENGINE" >/dev/null 2>&1 || die "$ENGINE is not installed"
@@ -148,9 +214,6 @@ if [ -z "$SMA_IMAGE_TAG" ]; then
 fi
 IMAGE="$IMAGE_REPO:$SMA_IMAGE_TAG"
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT INT TERM
-
 # ── image and command ────────────────────────────────────────────────────────
 say "Pulling $IMAGE"
 "$ENGINE" pull "$IMAGE"
@@ -167,24 +230,7 @@ if [ "$ENGINE" = "podman" ] && ! grep -q podman "$TMP/sma"; then
 fi
 chmod 755 "$TMP/sma"
 
-if [ -z "$SMA_BIN_DIR" ]; then
-    if [ -w "$DESTDIR/usr/local/bin" ] || [ "$SUDO" != "none" ]; then
-        SMA_BIN_DIR=/usr/local/bin
-    else
-        SMA_BIN_DIR="$OWNER_HOME/.local/bin"
-    fi
-fi
-BIN="$DESTDIR$SMA_BIN_DIR/sma"
-if mkdir -p "$(dirname "$BIN")" 2>/dev/null && cp "$TMP/sma" "$BIN.new" 2>/dev/null; then
-    mv -f "$BIN.new" "$BIN"
-elif ! { as_root mkdir -p "$(dirname "$BIN")" && as_root cp "$TMP/sma" "$BIN.new" && as_root mv -f "$BIN.new" "$BIN"; }; then
-    die "cannot write $BIN; re-run with sudo or pass --bin-dir"
-fi
-say "Installed $SMA_BIN_DIR/sma"
-case ":$PATH:" in
-    *":$SMA_BIN_DIR:"*) ;;
-    *) warn "$SMA_BIN_DIR is not on your PATH; add it, e.g. export PATH=\"$SMA_BIN_DIR:\$PATH\"" ;;
-esac
+install_bin
 
 # ── per-user image pin ───────────────────────────────────────────────────────
 CONF="$DESTDIR$OWNER_HOME/.config/sma"

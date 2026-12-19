@@ -13,7 +13,7 @@ import os
 import sys
 
 from resources.cli import clientconfig, daemonctl, hostfacts, manage, mounts, releases, remote, routing, throwaway
-from resources.cli.errors import CliError, UsageError
+from resources.cli.errors import CliError, Unreachable, UsageError
 from resources.version import get_commit, get_version
 
 USAGE = """\
@@ -101,6 +101,13 @@ def _daemon_health(env, opts):
     return None, None
 
 
+def _refuse_container_commands(command, args, opts):
+  """The client-only sma has no image or engine: it can only talk to a daemon."""
+  if opts["local"] or command in ("codecs", "shell") or (command == "daemon" and args[:1] not in ([], ["status"])):
+    what = "--local" if opts["local"] else " ".join([command, *args[:1]]) if command == "daemon" else command
+    raise UsageError("sma: %s needs the SMA-NG image, and this is the client-only sma; run it on the daemon's host" % what)
+
+
 def version(env, opts, out, check=None):
   """Image and daemon versions, and whether either is older than the latest GitHub release."""
   image_version, image_commit = get_version(), get_commit()
@@ -130,7 +137,7 @@ def version(env, opts, out, check=None):
       + "\n"
     )
     return 0
-  out.write("sma image: %s (commit %s)%s\n" % (image_version, image_commit, " - out of date" if image_outdated else ""))
+  out.write(("sma client: " if hostfacts.client_only(env) else "sma image: ") + "%s (commit %s)%s\n" % (image_version, image_commit, " - out of date" if image_outdated else ""))
   if health and target:
     commit = ((health.get("commit") or "")[:7]) or ("unavailable without API key" if "commit" not in health else "unknown")
     out.write("daemon:    %s (commit %s) at %s%s\n" % (daemon_version or "unknown", commit, target.url, " - out of date" if daemon_outdated else ""))
@@ -139,9 +146,10 @@ def version(env, opts, out, check=None):
   else:
     out.write("latest:    %s\n" % latest_error)
   if image_outdated:
-    out.write("sma: a newer release (%s) is available: run sma upgrade\n" % latest_version)
+    out.write("sma: a newer release (%s) is available: %s\n" % (latest_version, "rerun install-smang.sh --client-only" if hostfacts.client_only(env) else "run sma upgrade"))
   if daemon_outdated:
-    out.write("sma: the daemon runs %s; %s is available: run sma daemon upgrade\n" % (daemon_version, latest_version))
+    how = "upgrade it on its host" if hostfacts.client_only(env) else "run sma daemon upgrade"
+    out.write("sma: the daemon runs %s; %s is available: %s\n" % (daemon_version, latest_version, how))
   if latest and image_outdated is False and daemon_outdated is not True:
     out.write("sma: up to date\n")
   return 0
@@ -170,7 +178,7 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
   if command == "version":
     return version(env, opts, out)
   if command == "upgrade":
-    raise UsageError("sma: upgrade is handled by the host command; update it with the installer")
+    raise UsageError("sma: to upgrade, rerun install-smang.sh%s" % (" --client-only" if hostfacts.client_only(env) else ""))
   if command == "_wait-health":
     # Runs inside the daemon container as the last step of `sma daemon up`.
     if len(args) != 2:
@@ -186,6 +194,9 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
     for flag in ("--wait", "--no-wait"):
       if flag in args:
         raise UsageError("sma: %s goes before the command: sma %s %s ..." % (flag, flag, command))
+  client_only = hostfacts.client_only(env)
+  if client_only:
+    _refuse_container_commands(command, args, opts)
 
   cfg = clientconfig.load(env)
   if command == "target":
@@ -193,7 +204,7 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
   if command == "map":
     return manage.mapping(args, cfg, env, out, err)
 
-  facts = hostfacts.load(env)
+  facts = hostfacts.load(env, argv=argv)
   opts["env_target"] = env.get("SMA_TARGET")
   opts["env_daemon"] = env.get("SMA_DAEMON")
   if command == "jobs":
@@ -201,7 +212,8 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
   if command == "daemon":
     verb = args[0] if args else "status"
     if verb == "status":
-      return daemonctl.status(facts, cfg, env, out, as_json=opts["json"])
+      target = routing.resolve_target(cfg, opts["target"], opts["env_target"], opts["env_daemon"]).target if client_only else None
+      return daemonctl.status(facts, cfg, env, out, as_json=opts["json"], target=target)
     plan = daemonctl.build(verb, args[1:], idx + 2, facts, cfg, env)
     write_plan(plan, env.get("SMA_PLAN_DIR") or hostfacts.DEFAULT_PLAN_DIR)
     return 0
@@ -213,6 +225,8 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
       # A preview is only its output; every other command does its work in the queue.
       wait = command == "preview" if opts["wait"] is None else opts["wait"]
       return remote.run(command, args, idx + 1, facts, resolved, daemon, out, err, wait=wait, as_json=opts["json"], quiet=opts["quiet"])
+    if client_only:
+      raise Unreachable("sma: no daemon answers at %s; set SMA_DAEMON=HOST[:PORT], or use sma target add and sma target use" % resolved.target.url)
 
   extra = [facts.stat_for(i).abspath for i in opts["mounts"]] + list(cfg.extra_mounts)
   req = throwaway.Request(command=command, args=tuple(args), first_index=idx + 1, extra_mounts=tuple(extra))

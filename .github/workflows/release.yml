@@ -222,6 +222,13 @@ jobs:
           python -m pip install --disable-pip-version-check build
           python -m build
 
+      # The client-only sma that `install-smang.sh --client-only` downloads.
+      - name: Build the client-only sma
+        run: |
+          python -m pip install --disable-pip-version-check ruamel.yaml==0.19.1
+          python scripts/build_client.py --out dist/sma-client --commit "$(git rev-parse HEAD)"
+          python -I dist/sma-client help
+
       - name: Upload dist to GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
