@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.5.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.4.0...sma-ng-v3.5.0) (2026-12-19)
+
+
+### Features
+
+* **cli:** add a client-only sma that needs no image or container engine ([#398](https://github.com/newdave/sma-ng/issues/398)) ([27fc0ae](https://github.com/newdave/sma-ng/commit/27fc0ae9e8b593e2d78ec3bce19b5cba6734efc5))
+* **cli:** queue daemon jobs without following them, and add SMA_DAEMON ([#396](https://github.com/newdave/sma-ng/issues/396)) ([82430f3](https://github.com/newdave/sma-ng/commit/82430f326807924924b0932a12d425cdb1062225))
+
+
+### Bug Fixes
+
+* **recycle-bin:** share one bin per library with Radarr and Sonarr ([#400](https://github.com/newdave/sma-ng/issues/400)) ([4fc2e4e](https://github.com/newdave/sma-ng/commit/4fc2e4ee16cda4ef124f23b59b25c6116d5c8ae0))
+* **verify:** accept outputs that match the source's recorded stream durations ([#399](https://github.com/newdave/sma-ng/issues/399)) ([8782648](https://github.com/newdave/sma-ng/commit/87826482e83f25db7291d474d06e7d82a68333b8))
+
 ## [3.4.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.3.0...sma-ng-v3.4.0) (2026-12-19)
 
 
