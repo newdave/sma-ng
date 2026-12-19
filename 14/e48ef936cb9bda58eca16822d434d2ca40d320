@@ -1,0 +1,32 @@
+resources/file_ops.py
+  s_ba1c06d14469ca::t_c577bedcd7d9bc 57-61,70
+docs/daemon.md
+  s_ba1c06d14469ca::t_c577bedcd7d9bc 947,959-964
+  s_ba1c06d14469ca::t_72c52362bbeb86 965
+tests/test_library_audit_recycler.py
+  s_ba1c06d14469ca::t_7c7136eb0ae96b 77,97-106
+  s_ba1c06d14469ca::t_61ffa18636b7c1 192
+  s_ba1c06d14469ca::t_3ef1056d928776 14
+  s_ba1c06d14469ca::t_fbc980ccbf429f 107
+tests/mediaprocessor/test_mp_files.py
+  s_ba1c06d14469ca::t_3ef1056d928776 4
+  s_ba1c06d14469ca::t_7c7136eb0ae96b 206-215
+resources/library_audit/recycler.py
+  s_ba1c06d14469ca::t_c577bedcd7d9bc 36-39,52,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14e48ef936cb9bda58eca16822d434d2ca40d320",
+  "prompts": {},
+  "sessions": {
+    "s_ba1c06d14469ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d397a56-7331-41c7-9983-f87f18defae7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
