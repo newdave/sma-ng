@@ -7,7 +7,7 @@ import urllib.parse
 from dataclasses import dataclass, replace
 
 from resources.cli import mounts
-from resources.cli.clientconfig import LOCAL_TARGET, LOCAL_URL, Target
+from resources.cli.clientconfig import DEFAULT_PORT, LOCAL_TARGET, LOCAL_URL, Target
 from resources.cli.errors import Unreachable, UsageError
 from resources.cli.http import DaemonClient
 
@@ -19,7 +19,7 @@ RUNNING_DAEMON_TIMEOUT = 10.0
 @dataclass(frozen=True)
 class Resolved:
   target: Target
-  explicit: bool  # chosen with --target, SMA_TARGET or default-target
+  explicit: bool  # chosen with --target, SMA_DAEMON, SMA_TARGET or default-target
 
 
 def host_url(url, facts):
@@ -49,7 +49,34 @@ def _with_local_key(target):
   return replace(target, api_key=key) if key else target
 
 
-def resolve_target(cfg, flag=None, env_target=None):
+def _daemon_url(value):
+  """The URL for an SMA_DAEMON value: HOST, HOST:PORT or an http(s) URL."""
+  bare = "://" not in value
+  try:
+    parts = urllib.parse.urlsplit("http://" + value if bare else value)
+    port = parts.port
+  except ValueError:
+    parts = port = None
+  if parts is None or parts.scheme not in ("http", "https") or not parts.hostname or parts.path.strip("/") or parts.query or parts.fragment or "@" in parts.netloc or any(c.isspace() for c in value):
+    raise UsageError("sma: SMA_DAEMON must be HOST[:PORT] or an http(s) URL without a path or credentials")
+  netloc = "%s:%d" % (parts.netloc, DEFAULT_PORT) if bare and port is None else parts.netloc
+  return "%s://%s" % (parts.scheme, netloc)
+
+
+def _daemon_target(cfg, value):
+  """The target at SMA_DAEMON's address; a saved target with that URL lends its key and mappings."""
+  url = _daemon_url(value)
+  for target in cfg.targets.values():
+    if target.url == url:
+      return _with_local_key(target)
+  if url == _local_url(cfg):
+    return _with_local_key(Target(LOCAL_TARGET, url))
+  return Target("SMA_DAEMON", url)
+
+
+def resolve_target(cfg, flag=None, env_target=None, env_daemon=None):
+  if env_daemon and not flag:
+    return Resolved(_daemon_target(cfg, env_daemon), explicit=True)
   name = flag or env_target or cfg.default_target
   if not name:
     return Resolved(_with_local_key(cfg.targets.get(LOCAL_TARGET) or Target(LOCAL_TARGET, _local_url(cfg))), explicit=False)

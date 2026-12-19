@@ -14,6 +14,8 @@
 #   SMA_HOME         host data directory with config/, logs/, data/ (default: /opt/sma on Linux,
 #                    ~/.local/share/sma on macOS)
 #   SMA_CONFIG_HOME  client settings directory (default: ~/.config/sma)
+#   SMA_DAEMON       HOST[:PORT] of the daemon to send work to (wins over SMA_TARGET)
+#   SMA_TARGET       saved daemon target to send work to (see `sma target`)
 #   SMA_DAEMON_NAME  name of the daemon container (default: sma-ng)
 #   DOCKER_BIN       docker or podman executable (default: the engine recorded in
 #                    ~/.config/sma/engine, else docker if installed, else podman)
@@ -326,7 +328,8 @@ main() {
     fi
     for _v in SMA_HOST_PWD SMA_HOST_UID SMA_HOST_GID SMA_HOST_OS SMA_HOST_HOME SMA_HOST_TTY SMA_HOST_STDIN \
         SMA_HOST_DRI_GIDS SMA_HOST_NVIDIA SMA_HOST_ROOTLESS SMA_HOST_SELINUX SMA_HOST_LOGS_WRITABLE \
-        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOST_PODMAN SMA_HOST_DRI_NODES SMA_HOME SMA_IMAGE SMA_DAEMON_NAME; do
+        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOST_PODMAN SMA_HOST_DRI_NODES SMA_HOME SMA_IMAGE SMA_DAEMON_NAME \
+        SMA_TARGET SMA_DAEMON; do
         set -- -e "$_v" "$@"
     done
     "$DOCKER_BIN" run --rm "$@"

@@ -323,6 +323,33 @@ class TestRouting:
     stopped = dataclasses.replace(_facts(), daemon_container={"State": {"Status": "exited", "Running": False}})
     assert routing.decide(resolved, stopped, client=FakeDaemon(healthy=False)) is None
 
+  @pytest.mark.parametrize(
+    "value,url",
+    [
+      ("10.0.0.5:9000", "http://10.0.0.5:9000"),
+      ("nas.lan", "http://nas.lan:8585"),
+      ("[::1]:9000", "http://[::1]:9000"),
+      ("https://sma.example.com/", "https://sma.example.com"),
+    ],
+  )
+  def test_sma_daemon_address(self, value, url):
+    resolved = routing.resolve_target(ClientConfig(default_target="nas"), env_target="nas", env_daemon=value)
+    assert resolved.explicit and resolved.target.url == url and resolved.target.name == "SMA_DAEMON"
+
+  @pytest.mark.parametrize("value", ["10.0.0.5:port", "10.0.0.5:99999", "ftp://nas", "a b", "nas/path", "user:pw@nas", ":8585"])
+  def test_sma_daemon_bad_address(self, value):
+    with pytest.raises(UsageError, match="SMA_DAEMON must be"):
+      routing.resolve_target(ClientConfig(), env_daemon=value)
+
+  def test_sma_daemon_uses_the_saved_target_and_yields_to_the_flag(self, monkeypatch):
+    nas = Target("nas", "http://10.0.0.5:8585", "nas-key", [("/a", "/b")])
+    cfg = ClientConfig(targets={"nas": nas})
+    assert routing.resolve_target(cfg, env_daemon="10.0.0.5:8585").target == nas
+    monkeypatch.setattr(routing.mounts, "daemon_api_key", lambda: "secret")
+    assert routing.resolve_target(cfg, flag="local", env_daemon="10.0.0.5").target.name == "local"
+    assert routing.resolve_target(cfg, env_daemon="127.0.0.1:8585").target.api_key == "secret"
+    assert routing.resolve_target(cfg, env_daemon="10.0.0.9").target.api_key is None
+
   def test_client_for_rewrites_darwin_loopback(self):
     c = routing.client_for(Target("local", "http://127.0.0.1:8585", "k"), _facts(os_name="Darwin"))
     assert c.url == "http://host.docker.internal:8585"
@@ -544,9 +571,34 @@ class TestCommandsRouting:
   def test_reachable_daemon_gets_the_job(self, env):
     daemon = FakeDaemon()
     out, err = io.StringIO(), io.StringIO()
-    rc = commands.run(["--no-wait", "repair", "/mnt/tv"], env=env, out=out, err=err, client=daemon)
+    rc = commands.run(["repair", "/mnt/tv"], env=env, out=out, err=err, client=daemon)
     assert rc == 0 and daemon.submitted == [("repair", "/mnt/tv", [])]
     assert not os.path.exists(os.path.join(env["SMA_PLAN_DIR"], "plan"))
+
+  @pytest.mark.parametrize(
+    "argv,followed",
+    [
+      (["convert", "/mnt/tv"], False),
+      (["repair", "/mnt/tv"], False),
+      (["audit", "/mnt/tv"], False),
+      (["rename", "/mnt/tv"], False),
+      (["preview", "/mnt/tv"], True),  # its output is the result
+      (["--wait", "convert", "/mnt/tv"], True),
+      (["--no-wait", "preview", "/mnt/tv"], False),
+    ],
+  )
+  def test_jobs_are_queued_without_following(self, env, monkeypatch, argv, followed):
+    monkeypatch.setattr(remote, "POLL_SECONDS", 0)
+    out = io.StringIO()
+    assert commands.run(argv, env=env, out=out, err=io.StringIO(), client=FakeDaemon()) == 0
+    assert out.getvalue() == ("line 1\nline 2\n" if followed else "41\n")
+
+  @pytest.mark.parametrize("flag", ["--wait", "--no-wait"])
+  def test_wait_flag_after_the_command_is_refused(self, env, flag):
+    daemon = FakeDaemon()
+    with pytest.raises(UsageError, match="goes before the command"):
+      commands.run(["convert", "/mnt/tv", flag], env=env, out=io.StringIO(), err=io.StringIO(), client=daemon)
+    assert daemon.submitted == []
 
   def test_local_flag_plans_throwaway(self, env):
     daemon = FakeDaemon()
@@ -563,6 +615,21 @@ class TestCommandsRouting:
     del env["SMA_IMAGE"]
     assert commands.run(["target", "add", "nas", "http://nas"], env=env, out=io.StringIO(), err=io.StringIO()) == 0
     assert commands.run(["map", "list"], env=env, out=io.StringIO(), err=io.StringIO()) == 0
+
+  @pytest.mark.parametrize("argv", [["jobs"], ["convert", "/mnt/tv"], ["version"]])
+  def test_sma_daemon_chooses_the_daemon(self, env, monkeypatch, argv):
+    seen = []
+
+    def client_for(target, facts, timeout=10.0):
+      seen.append(target.url)
+      return FakeDaemon()
+
+    monkeypatch.setattr(routing, "client_for", client_for)
+    monkeypatch.setattr(FakeDaemon, "health", lambda self, timeout=2.0: {}, raising=False)
+    env["SMA_NO_UPDATE_CHECK"] = "1"
+    env["SMA_DAEMON"] = "10.0.0.5:9000"
+    assert commands.run(argv, env=env, out=io.StringIO(), err=io.StringIO()) == 0
+    assert set(seen) == {"http://10.0.0.5:9000"}
 
   def test_jobs_command(self, env, monkeypatch):
     monkeypatch.setattr(routing, "client_for", lambda target, facts, timeout=10.0: FakeDaemon())

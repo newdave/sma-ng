@@ -30,7 +30,8 @@ from resources.cli.errors import UsageError
 DEFAULT_DIR = "/home-config"
 FILENAME = "config.yml"
 LOCAL_TARGET = "local"
-LOCAL_URL = "http://127.0.0.1:8585"
+DEFAULT_PORT = 8585
+LOCAL_URL = "http://127.0.0.1:%d" % DEFAULT_PORT
 
 
 @dataclass
