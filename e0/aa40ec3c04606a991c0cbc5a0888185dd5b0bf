@@ -1,0 +1,23 @@
+docs/troubleshooting.md
+  s_9fb5c3aaf61cb5::t_b9bfbad0834bfa 448-450
+resources/mediaprocessor.py
+  s_9fb5c3aaf61cb5::t_d039118efa48c2 95-114,1546-1548,1569
+tests/mediaprocessor/test_mp_process.py
+  s_9fb5c3aaf61cb5::t_b894d29b675485 1472-1502
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0aa40ec3c04606a991c0cbc5a0888185dd5b0bf",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
