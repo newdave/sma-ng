@@ -19,7 +19,6 @@ import posixpath
 from dataclasses import dataclass
 
 from resources.cli.errors import UsageError
-from resources.config_loader import ConfigError, ConfigLoader
 
 DEFAULT_CONFIG_DIR = "/app/config"
 CONFIG_FILENAME = "sma-ng.yml"
@@ -74,6 +73,8 @@ def config_paths(config_dir=None):
   path = os.path.join(config_dir, CONFIG_FILENAME)
   if not os.path.isfile(path):
     return []
+  from resources.config_loader import ConfigError, ConfigLoader  # not in the client-only sma
+
   try:
     cfg = ConfigLoader().load(path)
   except ConfigError as exc:
@@ -95,6 +96,8 @@ def daemon_api_key(config_dir=None):
   path = os.path.join(config_dir, CONFIG_FILENAME)
   if not os.path.isfile(path):
     return None
+  from resources.config_loader import ConfigError, ConfigLoader  # not in the client-only sma
+
   try:
     return ConfigLoader().load(path).daemon.api_key or None
   except (ConfigError, OSError):

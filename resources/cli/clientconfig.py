@@ -53,6 +53,8 @@ class ClientConfig:
 
 def config_dir(env=None):
   env = os.environ if env is None else env
+  if env.get("SMA_CLIENT_ONLY") == "1":
+    return env.get("SMA_CONFIG_HOME") or os.path.expanduser("~/.config/sma")
   return env.get("SMA_CLIENT_HOME") or DEFAULT_DIR
 
 

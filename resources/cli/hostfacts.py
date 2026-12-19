@@ -130,9 +130,45 @@ def _read_daemon(plan_dir):
   return data if isinstance(data, dict) else None
 
 
-def load(env=None, plan_dir=None):
+def client_only(env):
+  """True in the standalone client (scripts/build_client.py), which runs on the host itself."""
+  return _flag(env, "SMA_CLIENT_ONLY")
+
+
+def native(env, argv=()):
+  """HostFacts for the standalone client: no container, engine or bootstrap."""
+  pwd = os.getcwd()
+  stats = []
+  for index, arg in enumerate(argv):
+    path = os.path.normpath(os.path.join(pwd, arg))
+    stats.append(ArgStat(index, "d" if os.path.isdir(path) else "f" if os.path.exists(path) else "-", path))
+  return HostFacts(
+    pwd=pwd,
+    uid=os.getuid(),
+    gid=os.getgid(),
+    os="Linux",  # loopback URLs reach this host as typed, also on macOS
+    home=os.path.expanduser("~"),
+    sma_home="",
+    image="",
+    bootstrap_version=env.get("SMA_GIT_SHA", "dev"),
+    tty=False,
+    stdin=False,
+    dri_gids=(),
+    nvidia=False,
+    rootless=False,
+    selinux=False,
+    logs_writable=False,
+    config_present=False,
+    argstat=tuple(stats),
+    daemon_container=None,
+  )
+
+
+def load(env=None, plan_dir=None, argv=()):
   """Build HostFacts from the environment and the plan directory."""
   env = os.environ if env is None else env
+  if client_only(env):
+    return native(env, argv)
   plan_dir = plan_dir or env.get("SMA_PLAN_DIR") or DEFAULT_PLAN_DIR
   argstat_path = os.path.join(plan_dir, "argstat")
   try:

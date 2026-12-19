@@ -45,6 +45,7 @@ Re-running it is safe; existing config is never overwritten.
 | ------ | ----------- | ------- | ------- |
 | `--tag TAG` | `SMA_IMAGE_TAG` | `latest` (release on arm64) | Image tag to install |
 | `--bin-dir DIR` | `SMA_BIN_DIR` | `/usr/local/bin` | Where `sma` goes |
+| `--client-only` | `SMA_CLIENT_ONLY=1` | off | Install only a client for a daemon on another host |
 | `--engine NAME` | `SMA_ENGINE` | `docker` if it works, else `podman` | Container engine to use |
 | | `SMA_HOME` | `/opt/sma` (macOS: `~/.local/share/sma`) | Directory holding `config/`, `logs/`, `data/` |
 
@@ -56,6 +57,21 @@ curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.s
 
 Edit `/opt/sma/config/sma-ng.yml` before converting (see [Configuration](configuration.md)). Every `sma` command
 reads it.
+
+### Client only
+
+On a host that should only send work to a daemon elsewhere, install just the client:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh -s -- --client-only
+export SMA_DAEMON=10.0.0.5:8585    # the daemon's address; see Daemon targets
+sma convert /mnt/media/Movies/Film.mkv
+```
+
+This is one file that needs Python 3.11 or newer. It uses no image, Docker, Podman, `ghcr.io` login or `SMA_HOME`.
+Paths must be the same on both hosts, or mapped with `sma map`. Nothing ever runs on the client host: if the daemon
+does not answer, the command exits `3`, and `--local`, `codecs`, `shell`, `logs` and every `sma daemon` command except
+`status` exit `2`. To upgrade, run the installer again. `--client-only` is in releases after 3.4.0.
 
 ### Podman
 
