@@ -83,7 +83,7 @@ extra arguments to a task after `--`, for example `mise run test -- tests/test_d
 | `mise run deploy:check` | Verify that `setup/local.yml` exists and `DEPLOY_HOSTS` is set |
 | `mise run deploy:setup` | Prepare remote Docker hosts: SSH key, `~/.ssh/config` and `ssh-copy-id`, Docker install, and the install directory seeded with `config/`, `logs/` and `data/` |
 | `mise run deploy:config` | Build `sma-ng.yml` locally per host (schema-driven plus `setup/local.yml` overrides) and push it to each host's config directory |
-| `mise run deploy:docker` | Push `docker/docker-compose.yml` to each host, pull the latest image, then `docker compose down` and `up -d --force-recreate` |
+| `mise run deploy:docker` | Push `docker/docker-compose.yml` to each host, pull the latest image, then `docker compose down` and `up -d --force-recreate`; on Podman Quadlet hosts, restart `sma-ng.service` |
 | `mise run deploy:remote` | Build `sma-ng.yml` locally and redeploy Docker on every selected host: `deploy:config` then `deploy:docker`, then close Plane tasks named in the deployed commits |
 | `mise run cluster -- <verb>` | Cluster operations: `start`, `stop`, `restart`, `status`, `reload`, `drain`, `pause`, `resume` or `upgrade` (`HOST` or `HOSTS` to scope) |
 
@@ -399,6 +399,11 @@ SKIP_PLANE_CLOSE=1 mise run deploy:remote
 4. Waits up to `HEALTH_TIMEOUT` seconds (default `120`) for `/health` to answer, and warns if it does not.
 5. Checks that the container runs the image the registry currently advertises. A mismatch is reported but does not
    fail the deploy.
+
+On a host where systemd runs `sma-ng` through Podman (a Quadlet file such as
+`/etc/containers/systemd/sma-ng.container`), it does none of the Docker steps. It restarts `sma-ng.service` so the
+daemon reads the new `sma-ng.yml`, then waits for `/health`. The image stays the one named in the Quadlet file; change
+it there to upgrade. `deploy:setup` does not install Docker on such a host either.
 
 To deploy a specific tag instead of `latest`, set `image_tag` under `deploy:` (or per host) in `setup/local.yml`,
 for example `image_tag: 3.2.52`. The environment variable `IMAGE_TAG` also reaches Compose, but the freshness check

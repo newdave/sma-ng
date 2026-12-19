@@ -369,3 +369,16 @@ capture_daemon_status() {
   [ -n "$body" ] || return 1
   printf '%s\n' "$body" >"$out"
 }
+
+# remote_quadlet_unit <host>
+#
+# Prints the Quadlet file that makes systemd run sma-ng through Podman on the
+# host, or nothing when there is none. Such a host needs no Docker: a compose
+# deploy would start a second daemon on the same port and data. Fails when the
+# host cannot be asked, so callers never take that for "no Quadlet".
+# Requires ssh_opts/ssh_target to be set.
+remote_quadlet_unit() {
+  # shellcheck disable=SC2086  # ssh_opts must word-split for ssh
+  ssh $ssh_opts "$ssh_target" 'if command -v systemctl >/dev/null 2>&1; then systemctl show -p SourcePath --value sma-ng.service; fi' \
+    | tr -d '\r' | { grep -E '/containers/systemd/' || true; }
+}
