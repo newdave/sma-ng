@@ -1,0 +1,49 @@
+.github/workflows/release.yml
+  s_9fb5c3aaf61cb5::t_3717e939d58b99 225-231
+docs/docker-quickstart.md
+  s_9fb5c3aaf61cb5::t_345a7626742556 48,61-75
+install-smang.sh
+  s_9fb5c3aaf61cb5::t_4187bdb9dc0aba 18-19,37,63-66,79,91-94,134-188,233
+resources/cli/clientconfig.py
+  s_9fb5c3aaf61cb5::t_2301e8c0047dfe 56-57
+resources/cli/commands.py
+  s_9fb5c3aaf61cb5::t_454703d9cc5d77 16,104-110,140,149,180,196-198,206,214-215,227-228
+resources/cli/daemonctl.py
+  s_9fb5c3aaf61cb5::t_46fda37e3d778f 161-165,171,200
+resources/cli/hostfacts.py
+  s_9fb5c3aaf61cb5::t_d157e7124c1008 133-167,170-171
+resources/cli/mounts.py
+  s_9fb5c3aaf61cb5::t_8e2bab70023741 76-77,99-100
+scripts/build_client.py
+  s_9fb5c3aaf61cb5::t_a5967003380377 1-71
+tests/test_cli_commands.py
+  s_9fb5c3aaf61cb5::t_04a0eed73ecf69 155
+tests/test_install_smang.py
+  s_ddc29e9c115a7a::t_3628d1f622231d 263-307
+tests/test_sma_client.py
+  s_ddc29e9c115a7a::t_10b710b8dc2c60 1-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cce85909bbba59664e6ac15659dd5f10fcbece70",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "unknown"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    },
+    "s_ddc29e9c115a7a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e1541cf-34cb-4eaf-aba8-9ccab37b8c48",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
