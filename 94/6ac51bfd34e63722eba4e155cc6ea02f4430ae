@@ -1,0 +1,27 @@
+.mise/shared/deploy/lib.sh
+  s_9fb5c3aaf61cb5::t_81e98b37bfbffa 372-384
+.mise/tasks/deploy/docker
+  s_9fb5c3aaf61cb5::t_95ca33030f9414 2,23-51,77-97,198
+.mise/tasks/deploy/setup
+  s_9fb5c3aaf61cb5::t_728dce5a1341ab 96-100
+docs/deployment.md
+  s_9fb5c3aaf61cb5::t_058ef4cabe8760 86,403-407
+tests/test_deploy_tasks.py
+  s_9fb5c3aaf61cb5::t_0218ff49c46abb 1169-1225
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "946ac51bfd34e63722eba4e155cc6ea02f4430ae",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
