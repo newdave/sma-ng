@@ -2,13 +2,13 @@
 
 SMA-NG ships as a Docker image. There are two ways to run it, and they combine:
 
-- [The `sma` host command](#the-sma-host-command): runs convert, preview, repair, audit and rename on a Docker host
-  with only Docker installed, and can start the daemon itself (`sma daemon up`).
+- [The `sma` host command](#the-sma-host-command): runs convert, preview, repair, audit and rename on a host
+  with only Docker or Podman installed, and can start the daemon itself (`sma daemon up`).
 - [Docker Compose](#docker-compose): the shipped profiles, override files and cluster deployment tooling.
 
 ## The `sma` host command
 
-`sma` runs SMA-NG's tools (convert, preview, repair, audit, rename) on a Docker host without a source checkout,
+`sma` runs SMA-NG's tools (convert, preview, repair, audit, rename) on a Docker or Podman host without a source checkout,
 Compose, or Python. When an SMA-NG daemon answers, on this host or a remote one you configure, `sma` sends the work
 to it as a job and shows its output. Otherwise it starts a throwaway container from the SMA-NG image, mounts exactly
 the paths you name, runs the tool as your own user, and removes the container when it finishes.
@@ -18,7 +18,7 @@ together.
 
 ### Install
 
-Docker is the only requirement:
+Docker or Podman is the only requirement:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh
@@ -26,6 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.s
 
 The installer:
 
+- uses Docker when it works, else Podman, and records the choice in `~/.config/sma/engine`;
 - pulls `ghcr.io/newdave/sma-ng:latest`; on arm64 hosts it picks the latest release instead, because a `main` build
   publishes `latest` for linux/amd64 only;
 - installs `sma` to `/usr/local/bin` (using `sudo` if needed), or `~/.local/bin` when it cannot;
@@ -42,6 +43,7 @@ Re-running it is safe; existing config is never overwritten.
 | ------ | ----------- | ------- | ------- |
 | `--tag TAG` | `SMA_IMAGE_TAG` | `latest` (release on arm64) | Image tag to install |
 | `--bin-dir DIR` | `SMA_BIN_DIR` | `/usr/local/bin` | Where `sma` goes |
+| `--engine NAME` | `SMA_ENGINE` | `docker` if it works, else `podman` | Container engine to use |
 | | `SMA_HOME` | `/opt/sma` (macOS: `~/.local/share/sma`) | Directory holding `config/`, `logs/`, `data/` |
 
 Pass options through the pipe with `sh -s --`:
@@ -52,6 +54,19 @@ curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.s
 
 Edit `/opt/sma/config/sma-ng.yml` before converting (see [Configuration](configuration.md)). Every `sma` command
 reads it.
+
+### Podman
+
+`sma` runs the same commands through Podman, with these differences:
+
+- Root and each user have separate Podman images and containers. Run `sma` as the user that owns the `sma-ng` daemon
+  container, or it cannot see that container.
+- NVIDIA GPUs are passed as the CDI device `nvidia.com/gpu=all`. Generate the CDI specification with
+  `nvidia-ctk cdi generate` first.
+- A daemon container started by systemd (Quadlet) stays under systemd. `sma status` and `sma daemon logs` work, but
+  `sma daemon up`, `down`, `restart` and `upgrade` stop with exit code `2`: use `systemctl` and the unit file.
+- Podman has no background service, so a daemon started by `sma daemon up` returns after a reboot only when
+  `podman-restart.service` is enabled.
 
 ### Check it works
 
@@ -184,7 +199,7 @@ same as a JSON object.
 | `SMA_IMAGE` | `~/.config/sma/image` | Image to run for this command |
 | `SMA_HOME` | `/opt/sma` (macOS: `~/.local/share/sma`) | Directory holding `config/`, `logs/`, `data/` |
 | `SMA_CONFIG_HOME` | `~/.config/sma` | Client settings |
-| `DOCKER_BIN` | `docker` | Docker executable |
+| `DOCKER_BIN` | `~/.config/sma/engine`, else `docker`, else `podman` | Docker or Podman executable |
 
 ### Daemon targets
 
@@ -303,7 +318,7 @@ and recreates it with the compose file's image tag. Mounts and ports then stay i
 
 | Symptom | Fix |
 | ------- | --- |
-| `sma: cannot talk to Docker` (exit `3`) | Start Docker, or add yourself to the `docker` group |
+| `sma: cannot talk to Docker or Podman` (exit `3`) | Start Docker, or add yourself to the `docker` group; for Podman, check `podman info` |
 | `target ... is not reachable` (exit `3`) | Check the URL with `sma target list`; is the daemon running? |
 | `rejected the API key` (exit `4`) | `sma target add NAME URL --api-key-stdin` with the daemon's `daemon.api-key`; for `local`, check `$SMA_HOME/config/sma-ng.yml` is readable by you |
 | `... is not under any path target X serves` (exit `2`) | Add a mapping: `sma map add X LOCAL REMOTE` |

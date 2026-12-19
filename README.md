@@ -54,7 +54,7 @@ detected), AC3 audio and `mov_text` subtitles. Change them in `config/sma-ng.yml
 
 ## Docker
 
-Run the tools from any Docker host with the `sma` command (Docker is the only requirement):
+Run the tools from any Docker or Podman host with the `sma` command (no other requirement):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh
