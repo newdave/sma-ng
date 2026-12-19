@@ -944,7 +944,7 @@ sharing one. Two independent eviction triggers run every
 
 | Trigger | Key | Default | Behaviour |
 | -------------- | -------------------------- | ------- | ------------------------------------------------------------------------------- |
-| Age | `recycle-bin-max-age-days` | `0` | Delete files whose last-modified time is older than N days (`0` = never delete by age) |
+| Age | `recycle-bin-max-age-days` | `0` | Delete files recycled more than N days ago (`0` = never delete by age) |
 | Space pressure | `recycle-bin-min-free-gb` | `0` | Delete the oldest files first until free space on the mount point exceeds N GiB (`0` = never) |
 
 Both triggers are opt-in and off by default. Set either key to `0` to disable that trigger independently.
@@ -955,6 +955,13 @@ daemon:
   recycle-bin-min-free-gb: 50  # opt in; the default 0 never deletes for space
   recycle-bin-interval-seconds: 300
 ```
+
+### Sharing a bin with Radarr or Sonarr
+
+Point a library's `recycle-bin` at the folder Radarr or Sonarr uses to keep one bin per library. SMA-NG dates each file
+when it recycles it, so the Radarr/Sonarr "Recycling Bin Cleanup" age counts from that moment and also purges SMA-NG's
+originals. SMA-NG's own triggers then apply to the shared bin too, but only to files directly inside it, not to the
+subfolders Radarr and Sonarr create.
 
 Only recognised media file extensions are deleted (`.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`, `.m4v`, `.m2ts`, `.wmv`, `.flv`, `.webm`). NFO files, artwork, and other non-media files are never touched.
 

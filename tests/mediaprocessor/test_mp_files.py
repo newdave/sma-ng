@@ -1,6 +1,7 @@
 """Tests for MediaProcessor file handling: output paths, cleanup, restore, permissions, free space."""
 
 import os
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -201,6 +202,16 @@ class TestAtomicFileOps:
     mp._plain_copy(str(src), str(dst))
     assert dst.read_bytes() == b"media data"
     assert not (tmp_path / "dest" / "output.mp4.smatmp").exists()
+
+  def test_recycled_copy_is_dated_when_recycled(self, tmp_path):
+    """Radarr/Sonarr purge a shared bin by mtime, so an old source must not arrive already expired."""
+    mp = self._make_processor()
+    src = tmp_path / "source.mkv"
+    src.write_bytes(b"media data")
+    os.utime(src, (1_000_000, 1_000_000))
+    mp.settings.recycle_bin = str(tmp_path / "bin")
+    assert mp._recycle_to_bin(str(src)) is True
+    assert time.time() - (tmp_path / "bin" / "source.mkv").stat().st_mtime < 60
 
   def test_atomic_move_same_filesystem(self, tmp_path):
     mp = self._make_processor()
