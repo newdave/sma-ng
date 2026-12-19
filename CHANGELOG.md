@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.1](https://github.com/newdave/sma-ng/compare/sma-ng-v3.5.0...sma-ng-v3.5.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deploy:** restart the systemd unit on Podman Quadlet hosts ([#402](https://github.com/newdave/sma-ng/issues/402)) ([f28ab07](https://github.com/newdave/sma-ng/commit/f28ab07213fac551b2018cbcd0318e244d43f04b))
+
 ## [3.5.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.4.0...sma-ng-v3.5.0) (2026-12-19)
 
 
