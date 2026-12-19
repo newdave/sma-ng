@@ -19,7 +19,7 @@ def _job_id(value):
 
 def jobs(args, cfg, facts, opts, out, err, sleep=time.sleep):
   """sma jobs [list [--status S]] | show ID | logs ID [-f] | cancel ID"""
-  resolved = routing.resolve_target(cfg, opts.get("target"), opts.get("env_target"))
+  resolved = routing.resolve_target(cfg, opts.get("target"), opts.get("env_target"), opts.get("env_daemon"))
   client = routing.client_for(resolved.target, facts)
   if not client.healthy():
     raise Unreachable("sma: no daemon at %s (target %s)" % (resolved.target.url, resolved.target.name))

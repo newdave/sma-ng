@@ -181,6 +181,13 @@ def test_argstat_is_verbatim_and_typed(env, tmp_path):
   assert _client_call(env)[-len(args) :] == args
 
 
+@pytest.mark.parametrize("name", ["SMA_TARGET", "SMA_DAEMON"])
+def test_daemon_choice_reaches_the_client(env, name):
+  assert _run(env, "jobs", **{name: "nas:8585"}).returncode == 0
+  call = _client_call(env)
+  assert call[call.index(name) - 1] == "-e"
+
+
 def test_host_facts_environment(env, tmp_path):
   (tmp_path / "opt" / "logs").mkdir(parents=True)
   bindir = tmp_path / "bin"

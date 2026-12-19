@@ -17,9 +17,9 @@ from resources.cli.errors import CliError, UsageError
 from resources.version import get_commit, get_version
 
 USAGE = """\
-usage: sma [--target NAME] [--local] [--no-wait] [--json] [--mount PATH]... [-q] COMMAND [ARGS]
+usage: sma [--target NAME] [--local] [--wait] [--json] [--mount PATH]... [-q] COMMAND [ARGS]
 
-Commands (sent to the daemon when one answers, otherwise run in a throwaway
+Commands (queued on the daemon when one answers, otherwise run in a throwaway
 container that mounts the paths you name):
   convert PATH... [ARGS]   convert, tag and file media (manual.py -a)
   preview PATH [ARGS]      print the conversion plan only (manual.py -oo)
@@ -44,10 +44,14 @@ Daemon jobs and settings:
 Options:
   --target NAME            send to this daemon (default: default-target, else a local daemon if one answers)
   --local                  run in a throwaway container even when a daemon answers
-  --no-wait                print job ids instead of following the jobs
+  --wait                   follow daemon jobs until they finish (default: queue them and print the job ids)
+  --no-wait                only queue the job; the default for every command except preview
   --json                   machine-readable output on stdout
   --mount PATH             also mount PATH in throwaway runs (repeatable; only if it exists)
   -q, --quiet              fewer messages from sma itself
+
+Environment:
+  SMA_DAEMON=HOST[:PORT]   send to the daemon at this address (default port 8585)
 """
 
 MANAGE_COMMANDS = ("jobs", "target", "map", "daemon", "logs")
@@ -56,7 +60,7 @@ DAEMON_COMMANDS = set(remote.KINDS)
 
 def _parse_globals(argv):
   """Return (options, index of the command word)."""
-  opts = {"local": False, "quiet": False, "mounts": [], "target": None, "wait": True, "json": False}
+  opts = {"local": False, "quiet": False, "mounts": [], "target": None, "wait": None, "json": False}
   i = 0
   while i < len(argv):
     arg = argv[i]
@@ -64,8 +68,8 @@ def _parse_globals(argv):
       opts["local"] = True
     elif arg in ("-q", "--quiet"):
       opts["quiet"] = True
-    elif arg == "--no-wait":
-      opts["wait"] = False
+    elif arg in ("--wait", "--no-wait"):
+      opts["wait"] = arg == "--wait"
     elif arg == "--json":
       opts["json"] = True
     elif arg in ("--mount", "--target"):
@@ -91,7 +95,7 @@ def _daemon_health(env, opts):
   try:
     cfg = clientconfig.load(env)
     facts = hostfacts.load(env)
-    resolved = routing.resolve_target(cfg, opts.get("target"), env.get("SMA_TARGET"))
+    resolved = routing.resolve_target(cfg, opts.get("target"), env.get("SMA_TARGET"), env.get("SMA_DAEMON"))
     return resolved.target, routing.client_for(resolved.target, facts, timeout=2.0).health(timeout=2.0)
   except CliError:
     return None, None
@@ -178,6 +182,10 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
     command, args, idx = "daemon", ["status", *args], idx - 1
   if command not in throwaway.COMMANDS and command not in MANAGE_COMMANDS:
     raise UsageError("sma: unknown command %r (see 'sma help')" % command)
+  if command in DAEMON_COMMANDS:
+    for flag in ("--wait", "--no-wait"):
+      if flag in args:
+        raise UsageError("sma: %s goes before the command: sma %s %s ..." % (flag, flag, command))
 
   cfg = clientconfig.load(env)
   if command == "target":
@@ -187,6 +195,7 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
 
   facts = hostfacts.load(env)
   opts["env_target"] = env.get("SMA_TARGET")
+  opts["env_daemon"] = env.get("SMA_DAEMON")
   if command == "jobs":
     return manage.jobs(args, cfg, facts, opts, out, err)
   if command == "daemon":
@@ -198,10 +207,12 @@ def run(argv, env=None, out=None, err=None, stdin=None, client=None):
     return 0
 
   if command in DAEMON_COMMANDS:
-    resolved = routing.resolve_target(cfg, opts["target"], opts["env_target"])
+    resolved = routing.resolve_target(cfg, opts["target"], opts["env_target"], opts["env_daemon"])
     daemon = routing.decide(resolved, facts, local=opts["local"], warn=lambda m: err.write(m + "\n"), client=client)
     if daemon is not None:
-      return remote.run(command, args, idx + 1, facts, resolved, daemon, out, err, wait=opts["wait"], as_json=opts["json"], quiet=opts["quiet"])
+      # A preview is only its output; every other command does its work in the queue.
+      wait = command == "preview" if opts["wait"] is None else opts["wait"]
+      return remote.run(command, args, idx + 1, facts, resolved, daemon, out, err, wait=wait, as_json=opts["json"], quiet=opts["quiet"])
 
   extra = [facts.stat_for(i).abspath for i in opts["mounts"]] + list(cfg.extra_mounts)
   req = throwaway.Request(command=command, args=tuple(args), first_index=idx + 1, extra_mounts=tuple(extra))

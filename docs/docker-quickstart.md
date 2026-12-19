@@ -10,7 +10,7 @@ SMA-NG ships as a Docker image. There are two ways to run it, and they combine:
 
 `sma` runs SMA-NG's tools (convert, preview, repair, audit, rename) on a Docker or Podman host without a source checkout,
 Compose, or Python. When an SMA-NG daemon answers, on this host or a remote one you configure, `sma` sends the work
-to it as a job and shows its output. Otherwise it starts a throwaway container from the SMA-NG image, mounts exactly
+to it as a job and returns. Otherwise it starts a throwaway container from the SMA-NG image, mounts exactly
 the paths you name, runs the tool as your own user, and removes the container when it finishes.
 
 `sma` itself is a small POSIX `sh` launcher. The logic lives in the image, so `sma` and the image are always upgraded
@@ -87,8 +87,8 @@ sma image: 3.2.23 (commit 6807857c...)
 sma preview /mnt/media/Movies/Film.mkv        # print the conversion plan, change nothing
 sma convert /mnt/media/Movies/Film.mkv        # convert, tag and file it
 sma convert ~/Downloads/a.mkv ~/Downloads/b.mkv
-sma repair -n /mnt/media/TV                   # dry-run repair report for a whole directory
-sma audit /mnt/media/Movies                   # library audit report
+sma --wait repair -n /mnt/media/TV            # dry-run repair report for a whole directory
+sma --wait audit /mnt/media/Movies            # library audit report
 ```
 
 Paths can be anywhere on the host, absolute or relative to the current directory. Arguments after the path are passed
@@ -120,7 +120,8 @@ Options placed before the command:
 | ------ | ------- |
 | `--target NAME` | Send to this daemon target; fail with exit `3` if it does not answer |
 | `--local` | Run in a throwaway container even when a daemon answers |
-| `--no-wait` | Print the job ids instead of following the jobs |
+| `--wait` | Follow daemon jobs until they finish, instead of queueing them and printing the job ids |
+| `--no-wait` | Only queue the job; the default for every command except `preview` |
 | `--json` | Machine-readable results on stdout (one JSON object per job) |
 | `--mount PATH` | Also mount `PATH` in throwaway runs (repeatable), for example a post-process scratch directory |
 | `-q` | Fewer messages from `sma` itself |
@@ -164,7 +165,7 @@ GPU access is detected on the host for every run:
 | Code | Meaning |
 | ---- | ------- |
 | `0` | Success |
-| `1` | A daemon job failed or was cancelled |
+| `1` | A followed daemon job (`--wait`, or `preview`) failed or was cancelled |
 | other | A throwaway run's own exit code (for example `1` failed, `75` not enough output space) |
 | `2` | Usage error, a path that does not exist, or a path the daemon target does not serve |
 | `3` | Docker, or the chosen daemon target, is not reachable |
@@ -174,7 +175,7 @@ GPU access is detected on the host for every run:
 
 ```cron
 # Nightly dry-run repair report of the TV library
-0 3 * * * sma repair -n /mnt/media/TV >> /var/log/sma-repair.log 2>&1
+0 3 * * * sma --wait repair -n /mnt/media/TV >> /var/log/sma-repair.log 2>&1
 ```
 
 ### Upgrading
@@ -197,7 +198,8 @@ same as a JSON object.
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
-| `SMA_TARGET` | `default-target` | Daemon target for this command |
+| `SMA_DAEMON` | unset | Address of the daemon to use, as `HOST[:PORT]` (default port 8585) or an `http(s)://` URL |
+| `SMA_TARGET` | `default-target` | Saved daemon target to use; ignored when `SMA_DAEMON` is set |
 | `SMA_IMAGE` | `~/.config/sma/image` | Image to run for this command |
 | `SMA_HOME` | `/opt/sma` (macOS: `~/.local/share/sma`) | Directory holding `config/`, `logs/`, `data/` |
 | `SMA_CONFIG_HOME` | `~/.config/sma` | Client settings |
@@ -209,7 +211,7 @@ same as a JSON object.
 
 For `convert`, `preview`, `repair`, `audit` and `rename`, `sma` picks the daemon first:
 
-1. `--target NAME`, else the `SMA_TARGET` variable, else `default-target` from `~/.config/sma/config.yml`;
+1. `--target NAME`, else the `SMA_DAEMON` address, else the `SMA_TARGET` variable, else `default-target` from `~/.config/sma/config.yml`;
 2. with none of those, a daemon on this host at `http://127.0.0.1:8585`, if one answers.
 
 If that daemon answers `/health` within a second, the command becomes a job on it. A chosen target that does not
@@ -224,19 +226,32 @@ The local daemon reads the same `sma-ng.yml`, so `sma` sends its `daemon.api-key
 --api-key-stdin` is only used when `sma-ng.yml` sets no key or the invoking user cannot read it.
 
 ```bash
-sma repair -n /mnt/media/TV        # job on the local daemon, output streamed until it finishes
-sma --no-wait convert ~/a.mkv      # print the job id and return
+sma convert ~/a.mkv                # queue a job on the daemon, print its id and return
+sma --wait repair -n /mnt/media/TV # stream the output until the job finishes
 sma jobs                           # recent jobs: id, kind, status, path
 sma jobs logs 42 -f                # follow a job's output
 sma jobs show 42                   # status, timings, error
 sma jobs cancel 42
 ```
 
-While a job runs, `sma` prints its output and exits with `0` when it completes, `1` when it fails or is cancelled.
+`sma` queues the job and returns at once with exit `0`, which does not say whether the job will succeed. `preview` is
+the exception: its output is the result, so `sma` follows it. With `--wait`, `sma` prints any job's output and exits
+with `0` when it completes, `1` when it fails or is cancelled. A throwaway run always stays in the terminal.
 Ctrl-C stops following (exit `130`) and prints `sma jobs show <id>`; the job keeps running. Daemon jobs share the
 daemon's queue, so a job may wait for others first. See [Job Kinds](daemon.md#job-kinds) for what each kind runs.
 
 #### Remote daemons
+
+To use a daemon on another host without saving anything, set its address:
+
+```bash
+export SMA_DAEMON=10.0.0.5:8585    # in ~/.profile to keep it
+sma convert /mnt/media/Movies/Film.mkv
+sma jobs
+```
+
+If a saved target has the same URL, its API key and path mappings are used. A daemon that requires an API key needs
+such a target, because keys are never read from the environment:
 
 ```bash
 sma target add nas http://nas.lan:8585 --api-key-stdin <<< "$SMA_API_KEY"
@@ -274,11 +289,11 @@ extra-mounts: [/srv/scratch]
 
 #### Scripting
 
-`--json` prints one JSON object per job on stdout. With `--no-wait` that is the queued job; otherwise it is the final
+`--json` prints one JSON object per job on stdout. By default that is the queued job; with `--wait` it is the final
 state, and the job's output is not streamed:
 
 ```bash
-sma --json repair -n /mnt/media/TV
+sma --json --wait repair -n /mnt/media/TV
 ```
 
 ```json

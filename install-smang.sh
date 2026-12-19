@@ -237,9 +237,10 @@ sma is installed (image $IMAGE).
 
   sma version
   sma preview /path/to/file.mkv     # show the conversion plan
-  sma repair -n /path/to/library    # dry-run repair report
+  sma --wait repair -n /path/to/library   # dry-run repair report
   sma help
 
-Each command runs in a throwaway container that mounts the paths you name.
+Work is queued on the SMA-NG daemon when one answers (set SMA_DAEMON=HOST:PORT for
+one on another host); otherwise it runs in a throwaway container.
 Settings: $SMA_HOME/config/sma-ng.yml.  Update: sma upgrade
 EOF
