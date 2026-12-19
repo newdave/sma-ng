@@ -1,0 +1,24 @@
+docs/docker-quickstart.md
+  s_9fb5c3aaf61cb5::t_b4ce6be8fb28ab 21-23,332
+README.md
+  s_9fb5c3aaf61cb5::t_b4ce6be8fb28ab 57-58
+docs/deployment.md
+  s_9fb5c3aaf61cb5::t_b4ce6be8fb28ab 395-396,402-407
+  s_9fb5c3aaf61cb5::t_c1f8346b413e0c 393-394,408-409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b8375fdb0dd176ce460e910e50f656d55ecdec76",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
