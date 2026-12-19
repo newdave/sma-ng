@@ -1,0 +1,21 @@
+docs/docker-quickstart.md
+  s_9fb5c3aaf61cb5::t_49c46851d2865c 5-6,11,21,29,46,58-70,202,321
+README.md
+  s_9fb5c3aaf61cb5::t_49c46851d2865c 57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0d96eefb7cb136ccc0d5762296f83fab114107fe",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
