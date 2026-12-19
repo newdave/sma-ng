@@ -445,6 +445,9 @@ instead of being overwritten.
   subtitle files are kept.
 - The duration may differ by 2% (at least 1 second). Cover art and unknown or data streams are not counted, and a
   duration is only compared when the source reports one.
+- Some Matroska sources state a container duration longer than their streams. A shorter output still passes when it
+  matches the `DURATION` tags recorded on the source's video and audio streams. A source without those tags is
+  compared with the container duration only, because a damaged file looks the same.
 - Usual causes are a full output disk, a damaged source or a killed encoder. Fix that and re-run. If the output
   plays correctly, report the file; the check is not configurable.
 - Some Matroska HEVC sources carry a bare 23-byte `hvcC` with no VPS/SPS/PPS; the parameter sets are only in the

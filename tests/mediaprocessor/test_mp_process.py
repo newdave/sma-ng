@@ -1469,3 +1469,34 @@ def test_durationless_raw_stream_passes_verification_with_seeded_probe(tmp_path)
   problem, out_info = mp._verify_output(info, str(out))
   assert problem is None
   assert out_info is not None
+
+
+def _duration_info(container, *streams):
+  """A probe result from (type, duration, recorded DURATION tag) tuples, as Converter.probe returns them."""
+  made = [SimpleNamespace(type=t, codec="hevc", attached_pic=False, duration=d, metadata={"duration": tag} if tag else {}) for t, d, tag in streams]
+  return SimpleNamespace(streams=made, cover_art=[], format=SimpleNamespace(duration=container))
+
+
+# Real probes (SMANG-134). Matroska A/V streams report 0.0 and subtitles report the container duration.
+_OVERSTATED = (3588.4, ("video", 0.0, "00:58:30.080000000"), ("audio", 0.0, "00:58:30.122000000"), ("subtitle", 3588.4, "00:59:05.920000000"))
+_DAMAGED = (3352.474, ("video", 0.0, None), ("audio", 0.0, None), ("subtitle", 3352.474, None))
+
+
+@pytest.mark.parametrize(
+  "source,output,problem",
+  [
+    pytest.param(_OVERSTATED, (3510.1, ("video", 3510.08, None), ("audio", 3510.1, None)), None, id="container-overstates-streams"),
+    pytest.param(_DAMAGED, (3191.5, ("video", 3191.5, None), ("audio", 3190.4, None)), "duration 3192s vs 3352s", id="damaged-source-without-tags"),
+    pytest.param(_OVERSTATED, (3000.0, ("video", 3000.0, None), ("audio", 3000.0, None)), "duration 3000s vs 3588s", id="truncated-despite-tags"),
+    pytest.param(_OVERSTATED, (3510.1, ("video", 3000.0, None), ("audio", 3510.1, None)), "duration 3510s vs 3588s", id="video-truncated-audio-complete"),
+    pytest.param(_OVERSTATED, (3510.1, ("video", None, None), ("audio", 3510.1, None)), "duration 3510s vs 3588s", id="output-video-duration-unknown"),
+    pytest.param((3588.4, ("video", 0.0, None), ("audio", 0.0, "00:58:30.122000000")), (3510.1, ("video", 3510.08, None)), "duration 3510s vs 3588s", id="no-video-tag"),
+    pytest.param((3588.4, ("video", 0.0, "garbage"), ("audio", 0.0, "1:2")), (3510.1, ("video", 3510.08, None)), "duration 3510s vs 3588s", id="unreadable-tag"),
+    pytest.param((3588.4, ("video", 0.0, "00:50:00.0"), ("audio", 0.0, "00:58:30.1")), (3000.0, ("video", 3000.0, None)), "duration 3000s vs 3588s", id="longer-audio-lost"),
+    pytest.param((3000.0, ("video", 0.0, "00:58:30.08")), (3510.1, ("video", 3510.08, None)), "duration 3510s vs 3000s", id="longer-output-still-fails"),
+  ],
+)
+def test_verify_output_uses_recorded_stream_durations(source, output, problem):
+  mp = _make_mp()
+  mp.converter.probe = MagicMock(return_value=_duration_info(*output))
+  assert mp._verify_output(_duration_info(*source), "out.mp4")[0] == problem
