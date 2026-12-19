@@ -1,0 +1,41 @@
+setup/sma-host.sh
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 17-18,331-332
+resources/cli/commands.py
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 52-54,98,198,210
+  s_9fb5c3aaf61cb5::t_2af583aa7e11f7 20,22,47-48,63,71-72,185-188,213-215
+tests/test_sma_host.py
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 184-190
+resources/cli/clientconfig.py
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 33-34
+resources/cli/routing.py
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 10,22,52-79
+resources/cli/manage.py
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 22
+tests/test_cli_daemon.py
+  s_9fb5c3aaf61cb5::t_640df0c84aadc0 326-352,619-628,630-632
+  s_9fb5c3aaf61cb5::t_f0bab365032b1a 574,578-601
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 629
+  s_9fb5c3aaf61cb5::t_75b79293c42eed 602,633
+docs/docker-quickstart.md
+  s_9fb5c3aaf61cb5::t_2af583aa7e11f7 13,123-124,168,178,229-230,237-239,292,296
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 90-91,201-202,214,245-254
+  s_9fb5c3aaf61cb5::t_2609ea47276741 255
+install-smang.sh
+  s_9fb5c3aaf61cb5::t_99ce5f48ada786 240,243-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2c64d173632721fe9e2bef64ac1aa85b948e6070",
+  "prompts": {},
+  "sessions": {
+    "s_9fb5c3aaf61cb5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ed721fc6-4f45-4e0b-9866-22da4289d730",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
