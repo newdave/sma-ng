@@ -1,4 +1,4 @@
-"""Tests for install-smang.sh (one-line CLI installer) against fake docker/curl."""
+"""Tests for install-smang.sh (one-line CLI installer) against fake docker/podman/curl."""
 
 import os
 import shutil
@@ -12,13 +12,14 @@ INSTALLER = os.path.join(ROOT, "install-smang.sh")
 
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None, reason="sh required")
 
-FAKE_DOCKER = r"""#!/bin/sh
-printf 'docker %s\n' "$*" >> "$FAKE_LOG"
+FAKE_ENGINE = r"""#!/bin/sh
+me="${0##*/}"
+printf '%s %s\n' "$me" "$*" >> "$FAKE_LOG"
 case "$1" in
-  info) exit "${FAKE_INFO_RC:-0}" ;;
+  info) if [ "$me" = podman ]; then exit "${FAKE_PODMAN_INFO_RC:-1}"; fi; exit "${FAKE_INFO_RC:-0}" ;;
   pull) exit "${FAKE_PULL_RC:-0}" ;;
   create) echo cid42 ;;
-  cp) [ "${FAKE_CP_RC:-0}" = 0 ] || exit "$FAKE_CP_RC"; printf '#!/bin/sh\nprintf "sma %%s\\n" "$*" >> "$FAKE_LOG"\n' > "$3" ;;
+  cp) [ "${FAKE_CP_RC:-0}" = 0 ] || exit "$FAKE_CP_RC"; printf '#!/bin/sh\n# '"${FAKE_LAUNCHER_NOTE-podman}"'\nprintf "sma %%s\\n" "$*" >> "$FAKE_LOG"\n' > "$3" ;;
   run) printf 'base:\n  converter: {}\n' ;;
 esac
 exit 0
@@ -39,7 +40,8 @@ def _exe(path, text):
 def env(tmp_path):
   bindir = tmp_path / "bin"
   bindir.mkdir()
-  _exe(bindir / "docker", FAKE_DOCKER)
+  _exe(bindir / "docker", FAKE_ENGINE)
+  _exe(bindir / "podman", FAKE_ENGINE)  # unusable unless FAKE_PODMAN_INFO_RC=0
   _exe(bindir / "curl", FAKE_CURL)
   _exe(bindir / "uname", '#!/bin/sh\nif [ "$1" = "-s" ]; then echo "${FAKE_OS:-Linux}"; else echo "${FAKE_ARCH:-x86_64}"; fi\n')
   (tmp_path / "home").mkdir()
@@ -139,12 +141,13 @@ def test_without_root_falls_back_to_local_bin(env):
 def test_docker_missing_or_unreachable(env, tmp_path):
   r = _run(env, FAKE_INFO_RC="1")
   assert r.returncode == 1
-  assert r.stderr.strip().startswith("error: cannot talk to Docker")
+  assert r.stderr.strip().startswith("error: cannot talk to Docker or Podman")
   os.remove(tmp_path / "bin" / "docker")
+  os.remove(tmp_path / "bin" / "podman")
   r = _run(env, PATH=str(tmp_path / "bin") + os.pathsep + "/usr/bin:/bin")
-  if shutil.which("docker", path="/usr/bin:/bin") is None:
+  if not any(shutil.which(e, path="/usr/bin:/bin") for e in ("docker", "podman")):
     assert r.returncode == 1
-    assert "Docker is required" in r.stderr
+    assert "Docker or Podman is required" in r.stderr
 
 
 def test_image_without_sma_command(env):
@@ -204,3 +207,56 @@ def test_installer_is_posix_and_executable():
   assert os.access(INSTALLER, os.X_OK)
   with open(INSTALLER) as f:
     assert f.readline().strip() == "#!/bin/sh"
+
+
+def _engine(env):
+  with open(_dest(env, env["HOME"], ".config/sma/engine")) as f:
+    return f.read()
+
+
+def test_docker_preferred_and_recorded(env):
+  r = _run(env, FAKE_PODMAN_INFO_RC="0")
+  assert r.returncode == 0, r.stderr
+  assert _engine(env) == "docker\n"
+  assert not any(c.startswith("podman pull") for c in _calls(env))
+
+
+def test_podman_used_when_docker_is_not_usable(env):
+  r = _run(env, FAKE_INFO_RC="1", FAKE_PODMAN_INFO_RC="0")
+  assert r.returncode == 0, r.stderr
+  calls = _calls(env)
+  assert "podman pull ghcr.io/newdave/sma-ng:latest" in calls
+  assert "podman rm cid42" in calls
+  assert "podman run --rm --entrypoint cat ghcr.io/newdave/sma-ng:latest /app/setup/sma-ng.yml.sample" in calls
+  assert not any(c.startswith("docker ") and not c.startswith("docker info") for c in calls)
+  assert _engine(env) == "podman\n"
+
+
+@pytest.mark.parametrize("how", ["flag", "env"])
+def test_engine_override(env, how):
+  if how == "flag":
+    r = _run(env, "--engine", "podman", FAKE_PODMAN_INFO_RC="0")
+  else:
+    r = _run(env, FAKE_PODMAN_INFO_RC="0", SMA_ENGINE="podman")
+  assert r.returncode == 0, r.stderr
+  assert _engine(env) == "podman\n"
+
+
+def test_engine_override_does_not_fall_back(env):
+  r = _run(env, "--engine", "podman")
+  assert r.returncode == 1
+  assert "cannot talk to podman" in r.stderr
+
+
+def test_unknown_engine_refused(env):
+  r = _run(env, "--engine", "lxc")
+  assert r.returncode == 1
+  assert "--engine must be docker or podman" in r.stderr
+  assert _calls(env) == []
+
+
+def test_podman_refuses_image_with_docker_only_launcher(env):
+  r = _run(env, "--engine", "podman", FAKE_PODMAN_INFO_RC="0", FAKE_LAUNCHER_NOTE="old")
+  assert r.returncode == 1
+  assert "does not support Podman" in r.stderr
+  assert not os.path.exists(_dest(env, "/usr/local/bin/sma"))
