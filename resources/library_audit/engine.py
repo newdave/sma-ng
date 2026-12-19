@@ -211,7 +211,7 @@ class AuditEngine:
     return "skipped"
 
   def _recycle(self, path: str) -> str:
-    bin_dir = self.pcm.get_recycle_bin(self.pcm.get_config_for_path(path))
+    bin_dir = self.pcm.get_recycle_bin_for_path(path)
     try:
       dst = move_to_recycle_bin(path, bin_dir)
     except OSError as exc:

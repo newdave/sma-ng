@@ -3295,6 +3295,19 @@ class TestPathConfigManagerExtendedYaml:
     # Pointing at a non-existent file should return None, not raise.
     assert pcm.get_recycle_bin(str(tmp_path / "missing.yml")) is None
 
+  def test_get_recycle_bin_for_path_follows_routing(self, tmp_path):
+    cfg = str(tmp_path / "sma-ng.yml")
+    doc = {
+      "daemon": {"routing": [{"match": "/media/Movies", "recycle-bin": "/bins/movies"}, {"match": "/media/Other"}]},
+      "base": {"converter": {"recycle-bin": "/bins/global"}},
+    }
+    with open(cfg, "w") as f:
+      _YAML().dump(doc, f)
+    pcm = PathConfigManager(cfg)
+    assert pcm.get_recycle_bin_for_path("/media/Movies/a.mkv") == "/bins/movies"
+    assert pcm.get_recycle_bin_for_path("/media/Other/b.mkv") == "/bins/global"
+    assert pcm.get_recycle_bin_for_path("/elsewhere/c.mkv") == "/bins/global"
+
   def test_is_recycle_bin_path_when_no_bin(self, tmp_path):
     cfg = self._yaml(tmp_path, {})
     pcm = PathConfigManager(cfg)

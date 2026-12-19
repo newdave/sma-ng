@@ -719,6 +719,16 @@ class PathConfigManager:
     except Exception:
       return None
 
+  def get_recycle_bin_for_path(self, file_path):
+    """Return the recycle-bin directory conversions of *file_path* use, or None.
+
+    Resolves the matching ``daemon.routing`` rule, so a per-rule or
+    per-profile ``recycle-bin`` wins over ``base.converter.recycle-bin``.
+    """
+    conv = self._converter_for_path(file_path)
+    recycle_bin = (conv.recycle_bin or "").strip() if conv else ""
+    return os.path.normpath(os.path.abspath(recycle_bin)) if recycle_bin else None
+
   def get_recycle_bins(self, config_path):
     """Return every configured recycle-bin directory for *config_path*.
 
