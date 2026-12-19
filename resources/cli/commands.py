@@ -148,7 +148,8 @@ def version(env, opts, out, check=None):
   if image_outdated:
     out.write("sma: a newer release (%s) is available: %s\n" % (latest_version, "rerun install-smang.sh --client-only" if hostfacts.client_only(env) else "run sma upgrade"))
   if daemon_outdated:
-    out.write("sma: the daemon runs %s; %s is available: run sma daemon upgrade\n" % (daemon_version, latest_version))
+    how = "upgrade it on its host" if hostfacts.client_only(env) else "run sma daemon upgrade"
+    out.write("sma: the daemon runs %s; %s is available: %s\n" % (daemon_version, latest_version, how))
   if latest and image_outdated is False and daemon_outdated is not True:
     out.write("sma: up to date\n")
   return 0
