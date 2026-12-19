@@ -56,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$(git rev-parse --show-toplevel)/.plane/plane.sh\"; [ ! -f \"$f\" ] || bash \"$f\" session",
+            "command": "d=\"$(pwd -P)\"; t=\"$(git rev-parse --show-toplevel 2>/dev/null)\" || t=\"$d\"; while [ ! -f \"$d/.plane/plane.sh\" ] && [ \"$d\" != \"$t\" ] && [ \"$d\" != / ]; do d=\"$(dirname \"$d\")\"; done; [ ! -f \"$d/.plane/plane.sh\" ] || bash \"$d/.plane/plane.sh\" session",
             "timeout": 5
           }
         ]
