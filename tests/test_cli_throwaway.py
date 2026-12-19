@@ -180,3 +180,19 @@ def test_missing_path_exit_2():
   with pytest.raises(UsageError, match="gone.mkv: no such file") as exc:
     throwaway.build_plan(_req("convert", "gone.mkv"), facts)
   assert exc.value.exit_code == 2
+
+
+def test_podman_gpu_uses_cdi():
+  facts = _facts([ArgStat(1, "d", "/a")], nvidia=True, podman=True)
+  args = _args(throwaway.build_plan(_req("repair", "/a"), facts).steps[0].items)
+  assert "--gpus" not in args
+  assert args[args.index("nvidia.com/gpu=all") - 1] == "--device"
+
+
+def test_podman_passes_each_dri_node():
+  # podman run --device /dev/dri fails when the nodes are bind mounts (LXC).
+  facts = _facts([ArgStat(1, "d", "/a")], dri_gids=(993,), dri_nodes=("/dev/dri/card0", "/dev/dri/renderD129"), podman=True)
+  args = _args(throwaway.build_plan(_req("repair", "/a"), facts).steps[0].items)
+  i = args.index("--device")
+  assert args[i : i + 6] == ["--device", "/dev/dri/card0", "--device", "/dev/dri/renderD129", "--group-add", "993"]
+  assert "/dev/dri" not in args

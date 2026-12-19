@@ -1,9 +1,9 @@
 #!/bin/sh
-# install-smang.sh - install the `sma` command on a Docker host.
+# install-smang.sh - install the `sma` command on a Docker or Podman host.
 #
 #   curl -fsSL https://raw.githubusercontent.com/newdave/sma-ng/main/install-smang.sh | sh
 #
-# Needs only Docker: no source checkout, Compose, mise or Python. It pulls the
+# Needs only Docker or Podman: no source checkout, Compose, mise or Python. It pulls the
 # SMA-NG image, installs `sma` from that image, pins the image for `sma`, and
 # creates $SMA_HOME/{config,logs,data} with a sample sma-ng.yml. Safe to re-run:
 # existing config is never overwritten. See docs/docker-quickstart.md.
@@ -13,6 +13,8 @@
 #                   release on arm64 because latest is linux/amd64 only)
 #   --bin-dir DIR   where to install sma (SMA_BIN_DIR; default /usr/local/bin,
 #                   or ~/.local/bin without root or sudo)
+#   --engine NAME   docker or podman (SMA_ENGINE; default: docker if it works,
+#                   else podman). Recorded in ~/.config/sma/engine for sma
 #   --daemon        also start the long-running daemon (sma daemon up); needs
 #   --media PATH    the media directory it serves (repeatable)
 #   SMA_HOME        data directory (default /opt/sma on Linux, ~/.local/share/sma
@@ -26,6 +28,7 @@ IMAGE_REPO="ghcr.io/$REPO"
 API_URL="${SMA_API_URL:-https://api.github.com/repos/$REPO}"
 SMA_IMAGE_TAG="${SMA_IMAGE_TAG:-}"
 SMA_BIN_DIR="${SMA_BIN_DIR:-}"
+ENGINE="${SMA_ENGINE:-}"
 SMA_HOME="${SMA_HOME:-}"
 DESTDIR="${DESTDIR:-}"
 WANT_DAEMON=0
@@ -50,6 +53,10 @@ while [ "$#" -gt 0 ]; do
             SMA_BIN_DIR="${2:?--bin-dir needs a value}"
             shift 2
             ;;
+        --engine)
+            ENGINE="${2:?--engine needs a value}"
+            shift 2
+            ;;
         --daemon)
             WANT_DAEMON=1
             shift
@@ -62,12 +69,17 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         -h | --help)
-            echo "usage: install-smang.sh [--tag TAG] [--bin-dir DIR] [--daemon --media PATH...]"
+            echo "usage: install-smang.sh [--tag TAG] [--bin-dir DIR] [--engine docker|podman] [--daemon --media PATH...]"
             exit 0
             ;;
         *) die "unknown option: $1" ;;
     esac
 done
+
+case "$ENGINE" in
+    "" | docker | podman) ;;
+    *) die "--engine must be docker or podman, not $ENGINE" ;;
+esac
 
 if [ "$WANT_DAEMON" = "1" ] && [ -z "$MEDIA_ARGS" ]; then
     die "--daemon needs at least one --media PATH (the media the daemon serves)"
@@ -109,8 +121,19 @@ if [ -z "$SMA_HOME" ]; then
 fi
 
 # ── preflight ────────────────────────────────────────────────────────────────
-command -v docker >/dev/null 2>&1 || die "Docker is required: https://docs.docker.com/engine/install/"
-docker info >/dev/null 2>&1 || die "cannot talk to Docker; is it running, and is $OWNER in the docker group?"
+if [ -n "$ENGINE" ]; then
+    command -v "$ENGINE" >/dev/null 2>&1 || die "$ENGINE is not installed"
+    "$ENGINE" info >/dev/null 2>&1 || die "cannot talk to $ENGINE; is it running, and can $OWNER use it?"
+elif ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then
+    die "Docker or Podman is required: https://docs.docker.com/engine/install/ or https://podman.io/docs/installation"
+elif docker info >/dev/null 2>&1; then
+    ENGINE=docker
+elif podman info >/dev/null 2>&1; then
+    ENGINE=podman
+else
+    die "cannot talk to Docker or Podman; is it running, and is $OWNER in the docker group?"
+fi
+say "Using $ENGINE"
 
 if [ -z "$SMA_IMAGE_TAG" ]; then
     case "$(uname -m)" in
@@ -130,15 +153,18 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # ── image and command ────────────────────────────────────────────────────────
 say "Pulling $IMAGE"
-docker pull "$IMAGE"
+"$ENGINE" pull "$IMAGE"
 
 say "Extracting the sma command from the image"
-CID="$(docker create "$IMAGE")"
-if ! docker cp "$CID:/usr/local/bin/sma-host" "$TMP/sma"; then
-    docker rm "$CID" >/dev/null 2>&1 || true
+CID="$("$ENGINE" create "$IMAGE")"
+if ! "$ENGINE" cp "$CID:/usr/local/bin/sma-host" "$TMP/sma"; then
+    "$ENGINE" rm "$CID" >/dev/null 2>&1 || true
     die "the image has no sma command (/usr/local/bin/sma-host); pick a newer --tag"
 fi
-docker rm "$CID" >/dev/null 2>&1 || true
+"$ENGINE" rm "$CID" >/dev/null 2>&1 || true
+if [ "$ENGINE" = "podman" ] && ! grep -q podman "$TMP/sma"; then
+    die "the sma command in $IMAGE does not support Podman; pick a newer --tag"
+fi
 chmod 755 "$TMP/sma"
 
 if [ -z "$SMA_BIN_DIR" ]; then
@@ -165,6 +191,7 @@ CONF="$DESTDIR$OWNER_HOME/.config/sma"
 mkdir -p "$CONF"
 chmod 700 "$CONF"
 printf '%s\n' "$IMAGE" >"$CONF/image"
+printf '%s\n' "$ENGINE" >"$CONF/engine"
 if [ "$(id -u)" -eq 0 ] && [ "$OWNER" != "root" ]; then
     chown -R "$OWNER:$OWNER_GROUP" "$CONF" 2>/dev/null || true
 fi
@@ -183,7 +210,7 @@ if [ -f "$HOME_DIR/config/sma-ng.yml" ]; then
     say "Keeping existing $SMA_HOME/config/sma-ng.yml"
 else
     say "Writing a sample $SMA_HOME/config/sma-ng.yml"
-    docker run --rm --entrypoint cat "$IMAGE" /app/setup/sma-ng.yml.sample >"$TMP/sma-ng.yml"
+    "$ENGINE" run --rm --entrypoint cat "$IMAGE" /app/setup/sma-ng.yml.sample >"$TMP/sma-ng.yml"
     if ! cp "$TMP/sma-ng.yml" "$HOME_DIR/config/sma-ng.yml" 2>/dev/null; then
         as_root cp "$TMP/sma-ng.yml" "$HOME_DIR/config/sma-ng.yml" ||
             die "cannot write $SMA_HOME/config/sma-ng.yml"

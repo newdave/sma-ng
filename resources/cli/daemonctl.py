@@ -1,7 +1,8 @@
 """`sma daemon up|down|restart|status|logs|upgrade`: the long-running daemon container.
 
 A daemon started by Docker Compose (it carries compose labels) is driven
-through its own compose project. Otherwise sma manages a plain container
+through its own compose project. One started by a systemd unit (Podman Quadlet)
+is left to systemd: sma only shows its logs and status. Otherwise sma manages a plain container
 named sma-ng: ``docker run -d --restart unless-stopped`` with the host data
 directory and the media roots mounted at the same paths. The container keeps
 the image's default user, because the entrypoint starts as root to fix GPU
@@ -37,6 +38,11 @@ def compose_info(container):
     return None
   files = [f for f in (labels.get("com.docker.compose.project.config_files") or "").split(",") if f]
   return project, labels.get("com.docker.compose.project.working_dir") or "", files, service
+
+
+def systemd_unit(container):
+  """The systemd unit that owns a Podman container (Quadlet), else None."""
+  return (((container or {}).get("Config") or {}).get("Labels") or {}).get("PODMAN_SYSTEMD_UNIT")
 
 
 def _compose(info, *verb):
@@ -90,12 +96,9 @@ def _plain_up(plan, facts, name, port, roots_from_args, saved_roots):
   for root in OPTIONAL_ROOTS:
     if root not in roots_from_args and root not in saved_roots:
       step.optmount(root)
-  if facts.dri_gids:
-    step.arg("--device", "/dev/dri")
-    for gid in facts.dri_gids:
-      step.arg("--group-add", str(gid))
+  step.arg(*facts.dri_args)
   if facts.nvidia:
-    step.arg("--gpus", "all")
+    step.arg(*facts.nvidia_args)
   step.arg(facts.image)
   plan.step("exec", name, "python", "-m", "resources.cli", "_wait-health", "http://127.0.0.1:8585/health", str(HEALTH_TIMEOUT))
 
@@ -115,6 +118,10 @@ def build(verb, args, first_index, facts, cfg, env):
     for verb_args in verbs[verb]:
       plan.step("compose", *_compose(info, *verb_args))
     return plan
+
+  unit = systemd_unit(facts.daemon_container)
+  if unit and verb != "logs":
+    raise UsageError("sma: %s is managed by the systemd unit %s; use systemctl and its unit file" % (name, unit))
 
   settings = cfg.daemon
   if verb in ("down", "restart", "logs") and facts.daemon_container is None:
@@ -156,6 +163,7 @@ def status(facts, cfg, env, out, as_json=False):
   name = env.get("SMA_DAEMON_NAME") or DEFAULT_NAME
   container = facts.daemon_container
   info = compose_info(container)
+  unit = systemd_unit(container)
   state = ((container or {}).get("State") or {}).get("Status") if container else None
   local = routing.resolve_target(cfg, clientconfig.LOCAL_TARGET).target
   client = routing.client_for(local, facts, timeout=2.0)
@@ -166,7 +174,7 @@ def status(facts, cfg, env, out, as_json=False):
   result = {
     "container": name if container else None,
     "state": state,
-    "managed_by": "compose" if info else ("sma" if container else None),
+    "managed_by": "compose" if info else "systemd" if unit else ("sma" if container else None),
     "compose_project": info[0] if info else None,
     "compose_service": info[3] if info else None,
     "url": local.url,
@@ -184,7 +192,7 @@ def status(facts, cfg, env, out, as_json=False):
     out.write(json.dumps(result) + "\n")
   else:
     if container:
-      how = "compose project %s, service %s" % (info[0], info[3]) if info else "managed by sma"
+      how = "compose project %s, service %s" % (info[0], info[3]) if info else "managed by systemd unit %s" % unit if unit else "managed by sma"
       out.write("container: %s %s (%s)\n" % (name, state or "unknown", how))
     else:
       out.write("container: none (sma daemon up --media PATH)\n")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# sma - run SMA-NG commands on this Docker host.
+# sma - run SMA-NG commands on this Docker or Podman host.
 #
 # Installed as /usr/local/bin/sma by install-smang.sh (the image ships it as
 # /usr/local/bin/sma-host). This script is only a launcher: it collects host
@@ -15,14 +15,14 @@
 #                    ~/.local/share/sma on macOS)
 #   SMA_CONFIG_HOME  client settings directory (default: ~/.config/sma)
 #   SMA_DAEMON_NAME  name of the daemon container (default: sma-ng)
-#   DOCKER_BIN       docker executable (default: docker)
+#   DOCKER_BIN       docker or podman executable (default: the engine recorded in
+#                    ~/.config/sma/engine, else docker if installed, else podman)
 #
 # Exit codes: the tool's own code for a run; 2 usage error or bad path;
-# 3 Docker or target unreachable; 4 authentication failed; 5 plan error or
+# 3 Docker/Podman or target unreachable; 4 authentication failed; 5 plan error or
 # version mismatch (run `sma upgrade`).
 
 SMA_HOST_VERSION="@SMA_GIT_SHA@"
-DOCKER_BIN="${DOCKER_BIN:-docker}"
 DEFAULT_IMAGE="ghcr.io/newdave/sma-ng:latest"
 PLAN_HEADER="sma-plan 1"
 # Keep in sync with ALLOWED_SUBCOMMANDS in resources/cli/plan.py.
@@ -43,6 +43,23 @@ user_home() {
 }
 
 SMA_CONFIG_HOME="${SMA_CONFIG_HOME:-$(user_home)/.config/sma}"
+
+# The container engine: the installer's choice, else Docker, else Podman.
+# Only the two known names are accepted from the file.
+default_engine() {
+    if [ -r "$SMA_CONFIG_HOME/engine" ] && read -r _e <"$SMA_CONFIG_HOME/engine"; then
+        case "$_e" in
+            docker | podman) command -v "$_e" >/dev/null 2>&1 && { printf '%s\n' "$_e"; return 0; } ;;
+        esac
+    fi
+    if ! command -v docker >/dev/null 2>&1 && command -v podman >/dev/null 2>&1; then
+        echo podman
+    else
+        echo docker
+    fi
+}
+
+DOCKER_BIN="${DOCKER_BIN:-$(default_engine)}"
 
 # Linux servers use /opt/sma (the compose file and cluster tooling expect it);
 # on macOS the data lives in the user's home, never in /opt.
@@ -155,10 +172,21 @@ write_argstat() {
 }
 
 collect_facts() {
-    _sec="$("$DOCKER_BIN" info --format '{{.SecurityOptions}}' 2>/dev/null)" || {
-        err "cannot talk to Docker; is it running, and can this user use it?"
-        exit 3
-    }
+    SMA_HOST_PODMAN=0
+    # Podman has no .SecurityOptions, also when it is installed as `docker`.
+    if ! _sec="$("$DOCKER_BIN" info --format '{{.SecurityOptions}}' 2>/dev/null)"; then
+        _sec="$("$DOCKER_BIN" info --format '{{.Host.Security.Rootless}} {{.Host.Security.SELinuxEnabled}}' 2>/dev/null)" || {
+            err "cannot talk to Docker or Podman ($DOCKER_BIN); is it running, and can this user use it?"
+            exit 3
+        }
+        SMA_HOST_PODMAN=1
+        case "$_sec" in
+            "true true") _sec="name=rootless name=selinux" ;;
+            "true "*) _sec="name=rootless" ;;
+            *" true") _sec="name=selinux" ;;
+            *) _sec="" ;;
+        esac
+    fi
     SMA_HOST_PWD="$(pwd -P)"
     SMA_HOST_UID="$(id -u)"
     SMA_HOST_GID="$(id -g)"
@@ -174,6 +202,10 @@ collect_facts() {
         # shellcheck disable=SC2012  # only the numeric group column of device nodes is read, never names
         SMA_HOST_DRI_GIDS="$(ls -ln "$_dri" 2>/dev/null | awk '$1 ~ /^c/ {print $4}' | sort -un | paste -s -d, -)"
     fi
+    SMA_HOST_DRI_NODES=""
+    for _node in "$_dri"/*; do
+        if [ -c "$_node" ]; then SMA_HOST_DRI_NODES="${SMA_HOST_DRI_NODES:+$SMA_HOST_DRI_NODES,}$_node"; fi
+    done
     SMA_HOST_NVIDIA=0
     if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then SMA_HOST_NVIDIA=1; fi
     SMA_HOST_ROOTLESS=0
@@ -188,7 +220,7 @@ collect_facts() {
     SMA_DAEMON_NAME="${SMA_DAEMON_NAME:-sma-ng}"
     export SMA_HOST_PWD SMA_HOST_UID SMA_HOST_GID SMA_HOST_OS SMA_HOST_HOME SMA_HOST_TTY SMA_HOST_STDIN \
         SMA_HOST_DRI_GIDS SMA_HOST_NVIDIA SMA_HOST_ROOTLESS SMA_HOST_SELINUX SMA_HOST_LOGS_WRITABLE \
-        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOME SMA_IMAGE SMA_DAEMON_NAME
+        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOST_PODMAN SMA_HOST_DRI_NODES SMA_HOME SMA_IMAGE SMA_DAEMON_NAME
 }
 
 # ── plan execution ───────────────────────────────────────────────────────────
@@ -268,7 +300,7 @@ main() {
         rm -rf "$plan_dir"
         exit 2
     }
-    "$DOCKER_BIN" inspect "$SMA_DAEMON_NAME" >"$plan_dir/daemon.json" 2>/dev/null ||
+    "$DOCKER_BIN" inspect --type container "$SMA_DAEMON_NAME" >"$plan_dir/daemon.json" 2>/dev/null ||
         rm -f "$plan_dir/daemon.json"
     mkdir -p "$SMA_CONFIG_HOME" 2>/dev/null
     _z=""
@@ -294,7 +326,7 @@ main() {
     fi
     for _v in SMA_HOST_PWD SMA_HOST_UID SMA_HOST_GID SMA_HOST_OS SMA_HOST_HOME SMA_HOST_TTY SMA_HOST_STDIN \
         SMA_HOST_DRI_GIDS SMA_HOST_NVIDIA SMA_HOST_ROOTLESS SMA_HOST_SELINUX SMA_HOST_LOGS_WRITABLE \
-        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOME SMA_IMAGE SMA_DAEMON_NAME; do
+        SMA_HOST_CONFIG SMA_HOST_VERSION SMA_HOST_PODMAN SMA_HOST_DRI_NODES SMA_HOME SMA_IMAGE SMA_DAEMON_NAME; do
         set -- -e "$_v" "$@"
     done
     "$DOCKER_BIN" run --rm "$@"

@@ -106,12 +106,9 @@ def _add_step(plan, facts, mounts, tool_argv, workdir=WORKDIR):
   step = plan.step("run", *_base_run(facts, mounts, workdir))
   for path in mounts.optional:
     step.optmount(path)
-  if facts.dri_gids:
-    step.arg("--device", "/dev/dri")
-    for gid in facts.dri_gids:
-      step.arg("--group-add", str(gid))
+  step.arg(*facts.dri_args)
   if facts.nvidia:
-    step.arg("--gpus", "all")
+    step.arg(*facts.nvidia_args)
   step.arg(facts.image, "run", *tool_argv)
 
 
