@@ -4,7 +4,11 @@ import logging
 import os
 import time
 import unittest.mock as mock
+from types import SimpleNamespace
 
+import pytest
+
+from resources.daemon import threads
 from resources.daemon.threads import HeartbeatThread, RecycleBinCleanerThread, ScannerThread, StorageJanitorThread
 
 # ---------------------------------------------------------------------------
@@ -1595,3 +1599,47 @@ class TestScannerStopsPromptly:
     db.add_job.side_effect = _add_job
     assert scanner._scan({"path": str(tmp_path)}) == 1
     assert db.add_job.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# HeartbeatThread: the grace period's clock (SMANG-141)
+# ---------------------------------------------------------------------------
+
+
+def _fake_time(*clocks):
+  """A stand-in for the time module that has only *clocks*; each clock reads a different value."""
+  ids = {"CLOCK_BOOTTIME": 7, "CLOCK_MONOTONIC": 1}
+  fake = SimpleNamespace(readings={7: 700.0, 1: 100.0}, monotonic=lambda: 10.0)
+  for name in clocks:
+    setattr(fake, name, ids[name])
+  if clocks:
+    fake.clock_gettime = lambda clock_id: fake.readings[clock_id]
+  return fake
+
+
+@pytest.mark.parametrize(
+  ("clocks", "expected"),
+  [
+    pytest.param(("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"), 700.0, id="linux"),
+    pytest.param(("CLOCK_MONOTONIC",), 100.0, id="macos"),
+    pytest.param((), 10.0, id="neither"),
+  ],
+)
+def test_the_suspend_aware_clock_is_the_best_one_available(clocks, expected):
+  with mock.patch.object(threads, "time", _fake_time(*clocks)):
+    assert threads._suspend_aware_clock() == expected
+
+
+def test_a_host_suspend_restarts_the_grace_period_by_default():
+  """While a host is suspended time.monotonic() stands still, so only the suspend-aware clock shows the gap."""
+  fake = _fake_time("CLOCK_BOOTTIME", "CLOCK_MONOTONIC")
+  ht = _make_heartbeat(interval=30, stale_seconds=120)
+  with mock.patch.object(threads, "time", fake):
+    ht._note_heartbeat()
+    for _ in range(4):
+      fake.readings[7] += 30
+      ht._note_heartbeat()
+    assert ht._may_recover_peers()
+    fake.readings[7] += 3600
+    ht._note_heartbeat()
+    assert not ht._may_recover_peers()

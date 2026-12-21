@@ -77,6 +77,19 @@ class MediaRootMonitor(_StoppableThread):
       return self._missing
 
 
+def _suspend_aware_clock():
+  """Monotonic seconds that also count the time the operating system was suspended, where the platform can.
+
+  time.monotonic() stands still during a suspend on Linux and macOS. CLOCK_BOOTTIME (Linux) includes it, and
+  so does CLOCK_MONOTONIC on macOS, but not on Linux. Without either, a suspend goes unnoticed.
+  """
+  for name in ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"):
+    clock_id = getattr(time, name, None)
+    if clock_id is not None:
+      return time.clock_gettime(clock_id)
+  return time.monotonic()
+
+
 class HeartbeatThread(_StoppableThread):
   """Periodically updates this node's heartbeat in the cluster_nodes table
   and recovers jobs from nodes that have gone stale.
@@ -85,7 +98,7 @@ class HeartbeatThread(_StoppableThread):
   (SMANG-141). After a database outage every peer looks stale to the first node that reconnects, although
   its jobs are still running; the wait gives the peers time to report again. A break is a failed heartbeat,
   the thread's start, or too long between two successful heartbeats (_break_after): a blocked connection
-  or a suspended host raises no error.
+  or a suspended host raises no error. _suspend_aware_clock says when a suspend shows as such a gap.
 
   On every backend it also sweeps this node's orphaned running rows (no local
   worker holds them, e.g. a lost terminal write) back to pending.
@@ -111,7 +124,7 @@ class HeartbeatThread(_StoppableThread):
     node_name=None,
     media_roots=None,
     hardware=None,
-    clock=time.monotonic,
+    clock=_suspend_aware_clock,
   ):
     super().__init__()
     self.job_db = job_db

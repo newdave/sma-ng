@@ -355,7 +355,8 @@ A node that is running a job leaves a pending job to an idle node that could tak
 `cluster[]` entry in the authenticated `/status`:
 
 - `last_claim_attempt` is recent: the node is claiming and should take the job within about 5 seconds. If it does not,
-  a concurrency cap may be holding the job back, or a check result in `/status` may be a heartbeat old.
+  a concurrency cap may be holding the job back, or a check result in `/status` may be a heartbeat old. The nodes'
+  configs may also differ: see [Keep the job limits the same](cluster-operations.md#keep-the-job-limits-the-same).
 - `last_claim_attempt` is older than 30 seconds: the node no longer holds jobs back, and busy nodes fill their workers.
 - `last_claim_attempt` is the Unix epoch (1970-01-01 UTC): the node has never tried to claim and holds nothing back.
 - `last_claim_attempt` is `null`: the node runs the previous version and counts as claiming. Upgrade it, or pause or
@@ -363,10 +364,13 @@ A node that is running a job leaves a pending job to an idle node that could tak
 
 ### Log says "Stale-node recovery is on hold"
 
-The node has just started, or its heartbeats failed or stalled (a database outage, a blocked connection or a suspended
-host). It does not requeue the jobs of other nodes until its own heartbeats have succeeded for `daemon.stale-seconds`
-without a break, then logs `Stale-node recovery has resumed on this node`. This keeps jobs running on nodes that are
-still reconnecting; nothing needs to be done.
+The node has just started, or its heartbeats failed or stalled (a database outage, a blocked connection, or a host that
+was suspended). It does not requeue the jobs of other nodes until its own heartbeats have succeeded for
+`daemon.stale-seconds` without a break, then logs `Stale-node recovery has resumed on this node`. This keeps jobs
+running on nodes that are still reconnecting; nothing needs to be done.
+
+A suspend is noticed on Linux and macOS when the operating system itself goes to sleep. A virtual machine paused from
+outside, by its hypervisor, may not notice the pause, because its own clock can stop too.
 
 If recovery never resumes, check the log for repeated `Heartbeat error` lines.
 

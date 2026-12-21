@@ -1353,10 +1353,16 @@ Another node counts as idle for a job when all of these hold:
 - it can run the job: it does not report the job's media root missing, it has not already handed the job back, and it
   advertises the backend the job's profile requires.
 
-A node that is paused, draining, waiting for approval or stuck therefore does not hold work back for longer than 30
-seconds. Workers poll about every 5 seconds, and a node writes its attempt at most once every 5 seconds. A node that
-has not tried to claim yet shows the Unix epoch (1970-01-01 UTC) and does not count as idle. A node on the previous
-version leaves the field `null` and counts as claiming, as before.
+A node that is paused, draining or waiting for approval holds nothing back, and one whose workers have stopped trying to
+claim holds work back for at most 30 seconds. Workers poll about every 5 seconds, and a node writes its attempt at most
+once every 5 seconds. A node that has not tried to claim yet shows the Unix epoch (1970-01-01 UTC) and does not count as
+idle.
+
+The 30 seconds do not limit two kinds of idle node:
+
+- A node on the previous version leaves the field `null` and always counts as claiming, as before.
+- A node that keeps trying, but whose own config refuses the job, can hold it back until the busy node has finished its
+  running jobs. See [Keep the job limits the same](cluster-operations.md#keep-the-job-limits-the-same).
 
 ### Files a node cannot see
 

@@ -264,6 +264,20 @@ while throughput improves. `daemon.concurrency-budget` is per node as well: each
 `profiles.<name>.max-concurrent` to cap a profile across the whole cluster, or `max-concurrent-per-node` to cap it on
 each node. Set a per-host value with `workers:` under `hosts.<host>` in `setup/local.yml`.
 
+### Keep the job limits the same
+
+Give every node the same `max-concurrent`, `max-concurrent-per-node`, `concurrency-cost` and `requires-gpu` for each
+profile. Each node applies its own config when it claims, and a busy node judges with its own config whether an idle node
+could take a job.
+
+If `max-concurrent` or `requires-gpu` differs, an idle node can keep trying to claim, refuse the job by its own config,
+and still count as able to take it. The busy node then leaves the job pending until it has finished its running jobs.
+The job is delayed, not lost. This can also happen while a config change is rolled out, until every node has the new
+config.
+
+A different `concurrency-cost`, `max-concurrent-per-node` or `daemon.concurrency-budget` does not hold a job back this
+way, because an idle node has no running jobs to count. The budget can therefore follow each host's capacity.
+
 ### Job history and node rows
 
 Finished jobs are kept indefinitely: `daemon.job-retention-days` defaults to `0`, which disables automatic pruning.
@@ -288,6 +302,7 @@ After bringing nodes up:
 | Jobs are never picked up | `daemon.db-url` is not set or not shared; PostgreSQL is unreachable; the node is still pending approval; no workers are available |
 | Jobs fail only on some nodes | Mismatched mount paths (check `missing_roots` in `/status`); missing FFmpeg or GPU access on one host (check `hwaccel_backends`); a stale config or image version |
 | Jobs stay pending although nodes are idle | A profile sets `requires-gpu` and no `online` node advertises that backend (see `pending_unrunnable` in `/status`) |
+| A busy node leaves a job pending and the idle node does not take it | `max-concurrent` or `requires-gpu` differs between the nodes; see [Keep the job limits the same](#keep-the-job-limits-the-same) |
 | The same webhook works on one node only | Inconsistent `daemon.path-rewrites`; different container bind mounts |
 | The dashboard shows only one node | The instance uses SQLite; heartbeats do not reach the database; several containers share a `node-id`; nodes use different `db-url` values |
 
