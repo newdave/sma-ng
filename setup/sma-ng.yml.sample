@@ -385,6 +385,8 @@ profiles:
       max-channels: 2
   hq:
     max-concurrent: 1
+    # Per-node cap: at most this many hq jobs run on each node (uncomment to use; max-concurrent caps the cluster).
+    # max-concurrent-per-node: 1
     concurrency-cost: 6
     priority-weight: -10
     video:

@@ -218,6 +218,13 @@ def build_sample_yaml() -> bytes:
     ordered[key] = _to_commented(data[key])
     ordered.yaml_set_comment_before_after_key(key, before=_SECTION_COMMENTS[key])
 
+  # Commented-out, so no active value changes: the per-node counterpart of hq's cluster-wide max-concurrent.
+  ordered["profiles"]["hq"].yaml_set_comment_before_after_key(
+    "concurrency-cost",
+    before="Per-node cap: at most this many hq jobs run on each node (uncomment to use; max-concurrent caps the cluster).\nmax-concurrent-per-node: 1",
+    indent=4,
+  )
+
   yaml = YAML(typ="rt")
   yaml.default_flow_style = False
   yaml.width = 120
