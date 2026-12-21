@@ -338,11 +338,12 @@ The authenticated `/status` shows `pending_unrunnable`, the pending jobs of a pr
 
 - Check `hwaccel_backends` in the `cluster[]` entries of `/status`. `null` means the node has not finished its startup
   check or runs a previous version; an empty list means no backend passed.
-- Look in the node's startup log for `Hardware encoder '...' does not appear to be available` or
-  `QSV initialization self-check failed`, and fix the driver or device mount.
+- Look in the node's log for `Hardware encoder '...' does not appear to be available`. The line ends with the last
+  line of ffmpeg's error. Fix the driver or the device mount, or set `base.converter.hwdevices` to the right device.
 - A capable node that is offline, paused or draining does not count: resume it, or bring it back online.
-- The check runs at startup; after fixing the GPU, restart the node. A reload probes a newly required backend in the
-  background.
+- The check runs in the background after startup and the node reports `null` until it ends (at most about 15 seconds
+  per backend). A configuration reload (`POST /reload`) tries a failed backend again, so after fixing the GPU or
+  the device reload the config; no restart is needed.
 - A node still on the previous version ignores `requires-gpu` and may run the job.
 
 ### Hardware acceleration not working

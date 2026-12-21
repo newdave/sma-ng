@@ -355,19 +355,18 @@ bitrate target. On Intel Macs FFmpeg does not support `-q:v`, so SMA-NG always s
 
 ## Startup Validation
 
-The daemon is designed to run a short test encode for each hardware backend that a loaded config uses (the H.264
-encoder of that backend). A failed test logs a warning, and startup continues. This check does not currently run
-for configs written in YAML, so you will not see these lines today; use `GET /health` and the capability probe
-below to check the hardware instead. The messages are:
+The daemon runs a short test encode for each hardware backend that the loaded config uses (the H.264 encoder of that
+backend), with the ffmpeg binary and the device (`base.converter.hwdevices`) that conversions use. A failed test logs
+one warning with the last line of ffmpeg's error, the node does not advertise that backend, and startup continues.
+The messages are:
 
 ```text
-Hardware encoder 'h264_qsv' validated OK
-Hardware encoder 'h264_qsv' (from config sma-ng.yml) does not appear to be available. Conversions may fail. Check driver/SDK installation.
+Hardware encoder 'h264_qsv' validated OK on device '/dev/dri/renderD128'
+Hardware encoder 'h264_qsv' does not appear to be available, so this node will not advertise qsv. ffmpeg said: ...
 ```
 
-When it does run, the check is synchronous: it starts after the daemon logs that it is ready to accept
-connections and before the server begins serving, with a timeout of 15 seconds per probe, so it can delay the
-first request.
+The check runs on a background thread right after the daemon starts serving, so it never delays the first request.
+A configuration reload tries failed backends again. See [Hardware matching](daemon.md#hardware-matching).
 
 Use `python daemon.py --smoke-test` to verify that every configured `sma-ng.yml` loads and generates options
 before you start the server.

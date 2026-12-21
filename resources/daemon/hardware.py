@@ -2,7 +2,12 @@
 
 import threading
 
+from converter import avcodecs
 from resources.config_schema import HWACCEL_ENCODERS
+
+_DEFAULT_QSV_DEVICE = "/dev/dri/renderD128"
+# The device name conversions give `-init_hw_device`, so the probe takes the same code path.
+_DEVICE_NAME = "sma"
 
 
 class NodeHardware:
@@ -15,12 +20,31 @@ class NodeHardware:
 
   def __init__(self):
     self._lock = threading.Lock()
-    self._probed = {}  # backend -> True when its probe passed, in probe order
+    self._probed = {}  # backend -> (passed, signature), in probe order
     self._complete = False
+    self._cancelled = False
+    # Held while a check runs, so a reload cannot start a second one beside the startup check.
+    self.probe_lock = threading.Lock()
 
-  def record(self, backend, passed):
+  def record(self, backend, passed, signature=None):
+    """Store a probe result. *signature* is the binary and device it ran with (see ``needs_probe``)."""
     with self._lock:
-      self._probed[backend] = bool(passed)
+      self._probed[backend] = (bool(passed), signature)
+
+  def needs_probe(self, backend, signature=None):
+    """True when *backend* was never tested, failed last time (retry), or passed with another binary or device."""
+    with self._lock:
+      known = self._probed.get(backend)
+    return known is None or not known[0] or known[1] != signature
+
+  def cancel(self):
+    """Stop a running check before its next probe (the daemon is shutting down)."""
+    with self._lock:
+      self._cancelled = True
+
+  def cancelled(self):
+    with self._lock:
+      return self._cancelled
 
   def complete(self):
     with self._lock:
@@ -28,14 +52,14 @@ class NodeHardware:
 
   def probed(self):
     with self._lock:
-      return dict(self._probed)
+      return {backend: ok for backend, (ok, _) in self._probed.items()}
 
   def backends(self):
     """The backends whose probe passed, or None while the first check is still running."""
     with self._lock:
       if not self._complete:
         return None
-      return [b for b, ok in self._probed.items() if ok]
+      return [b for b, (ok, _) in self._probed.items() if ok]
 
   def display(self):
     """The comma-joined passing backends, for the node's ``hwaccel`` display column."""
@@ -71,3 +95,37 @@ def hardware_to_probe(cfg):
 def profile_requirements(cfg):
   """``{profile: backend}`` for every profile that requires hardware; absent means any node."""
   return {name: overlay.requires_gpu for name, overlay in (cfg.profiles or {}).items() if overlay.requires_gpu}
+
+
+def probe_device(backend, hwdevices):
+  """The device a conversion would use for *backend*: ``converter.hwdevices[backend]``, else the same default.
+
+  NVENC and VideoToolbox have no default (None): conversions then pass no device either.
+  """
+  configured = str((hwdevices or {}).get(backend) or "").strip()
+  if configured:
+    return configured
+  if backend == "qsv":
+    return _DEFAULT_QSV_DEVICE
+  if backend == "vaapi":
+    return avcodecs._default_vaapi_render_node()
+  if backend == "vulkan":
+    return avcodecs._DEFAULT_VULKAN_DEVICE
+  return None
+
+
+def probe_argv(backend, ffmpeg, device):
+  """The ffmpeg command that test-encodes *backend* the way a conversion drives it (SMANG-140).
+
+  Device options match ``MediaProcessor`` (``-qsv_device`` for QSV, ``-init_hw_device <backend>=sma:<device>``
+  plus ``-filter_hw_device sma`` for the others) and VAAPI and Vulkan upload software frames first, as their
+  filter chains do.
+  """
+  if backend == "qsv":
+    device_opts = ["-qsv_device", device]
+  elif device:
+    device_opts = ["-init_hw_device", "%s=%s:%s" % (backend, _DEVICE_NAME, device), "-filter_hw_device", _DEVICE_NAME]
+  else:
+    device_opts = []
+  upload = ["-vf", "format=nv12,hwupload"] if backend in ("vaapi", "vulkan") else []
+  return [ffmpeg, "-loglevel", "error", *device_opts, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *upload, "-c:v", HWACCEL_ENCODERS[backend], "-f", "null", "-"]

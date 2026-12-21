@@ -152,6 +152,27 @@ def run_smoke_test(path_config_manager, ffmpeg_dir, logger):
   logger.info("Smoke test passed.")
 
 
+def _start_hardware_check(server, path_config_manager, ffmpeg_dir, log):
+  """Run the hardware check on a daemon thread so HTTP and the signal handlers do not wait for it.
+
+  Until it ends the node's backends are unknown, so it claims nothing that requires hardware. When it ends the
+  result is stored and the workers are woken to look for the jobs that were waiting on it.
+  """
+
+  def run():
+    try:
+      server.detected_hwaccel = _validate_hwaccel(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
+    except Exception as exc:
+      log.warning("Hardware check failed unexpectedly (%s). This node advertises no hardware." % type(exc).__name__)
+      server.hardware.complete()
+    finally:
+      server.notify_workers()
+
+  thread = threading.Thread(target=run, name="hardware-check", daemon=True)
+  thread.start()
+  return thread
+
+
 def main():
   """Parse CLI arguments, configure the daemon, and start the HTTP server.
 
@@ -327,8 +348,6 @@ def main():
     log.debug("  POST /restart      - Graceful restart (drains workers, then re-execs)")
     log.info("Ready to accept connections.")
 
-    server.detected_hwaccel = _validate_hwaccel(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
-
     def _shutdown(signum, frame):
       log.info("Received signal %d, shutting down..." % signum)
       # shutdown() is blocking — run in a thread so the signal handler returns
@@ -342,6 +361,9 @@ def main():
       threading.Thread(target=server.graceful_restart, daemon=True).start()
 
     signal.signal(signal.SIGHUP, _restart)
+
+    # After the signal handlers, so a stop request during the check is honoured; serving does not wait for it.
+    _start_hardware_check(server, path_config_manager, ffmpeg_dir, log)
 
     server.serve_forever()
 

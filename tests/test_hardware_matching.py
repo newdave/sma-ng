@@ -227,3 +227,99 @@ class TestServerWiring:
       assert all(w.hardware is hw for w in pool._workers)
     finally:
       pool.stop()
+
+
+class TestStartupCheckRunsInTheBackground:
+  def test_serving_starts_and_the_signal_handlers_are_installed_before_the_check_finishes(self):
+    import signal
+
+    import daemon as daemon_entry
+
+    from .test_daemon_entry import _make_pcm
+
+    order = []
+    release = threading.Event()
+    started = threading.Event()
+    server = mock.MagicMock()
+    server.restart_requested = False
+    server.hardware = NodeHardware()
+
+    def slow_check(*args, **kwargs):
+      started.set()
+      order.append("check")
+      assert release.wait(timeout=10)
+      return "qsv"
+
+    def serve():
+      assert started.wait(timeout=5)
+      order.append("serve")
+      assert server.hardware.backends() is None, "unknown until the check ends: nothing that needs hardware is claimed"
+
+    server.serve_forever.side_effect = serve
+    with (
+      mock.patch("sys.argv", ["daemon.py"]),
+      mock.patch("daemon.PathConfigManager", return_value=_make_pcm(db_url="postgresql://localhost/sma")),
+      mock.patch("daemon.ConfigLogManager", return_value=mock.MagicMock()),
+      mock.patch("daemon.ConfigLockManager", return_value=mock.MagicMock()),
+      mock.patch("daemon.PostgreSQLJobDatabase", return_value=mock.MagicMock()),
+      mock.patch("daemon.DaemonServer", return_value=server),
+      mock.patch("daemon._validate_hwaccel", side_effect=slow_check),
+      mock.patch("daemon.signal.signal", side_effect=lambda sig, h: order.append(sig)),
+    ):
+      daemon_entry.main()
+    assert order.index(signal.SIGTERM) < order.index("serve")
+    assert order.index(signal.SIGHUP) < order.index("check") or order.index(signal.SIGHUP) < order.index("serve")
+    release.set()
+
+  def test_when_the_check_ends_the_result_is_stored_and_the_workers_are_woken(self):
+    import daemon as daemon_entry
+
+    server = mock.MagicMock()
+    server.hardware = NodeHardware()
+    with mock.patch("daemon._validate_hwaccel", return_value="qsv") as check:
+      daemon_entry._start_hardware_check(server, mock.MagicMock(), None, mock.MagicMock()).join(timeout=5)
+    check.assert_called_once()
+    assert server.detected_hwaccel == "qsv"
+    server.notify_workers.assert_called_once()
+
+  def test_a_crashing_check_still_ends_with_a_known_empty_result_and_wakes_the_workers(self):
+    import daemon as daemon_entry
+
+    server = mock.MagicMock()
+    server.hardware = NodeHardware()
+    log = mock.MagicMock()
+    with mock.patch("daemon._validate_hwaccel", side_effect=RuntimeError("boom")):
+      daemon_entry._start_hardware_check(server, mock.MagicMock(), None, log).join(timeout=5)
+    assert server.hardware.backends() == []
+    server.notify_workers.assert_called_once()
+    log.warning.assert_called_once()
+
+
+class TestShutdownDuringTheCheck:
+  def test_a_cancelled_check_stops_before_the_next_probe_and_leaves_the_result_unknown(self, tmp_path):
+    from resources.daemon.server import _validate_hwaccel
+
+    from .test_server import _OK, _yaml_pcm
+
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\nprofiles:\n  a:\n    requires-gpu: nvenc\n")
+    hw = NodeHardware()
+
+    def first_probe(*args, **kwargs):
+      hw.cancel()
+      return _OK
+
+    with mock.patch("subprocess.run", side_effect=first_probe) as run:
+      _validate_hwaccel(pcm, None, mock.MagicMock(), hardware=hw)
+    run.assert_called_once()
+    assert hw.backends() is None
+
+  def test_the_server_shutdown_cancels_the_check(self):
+    from resources.daemon.server import DaemonServer
+
+    server = object.__new__(DaemonServer)
+    server.hardware = NodeHardware()
+    server.logger = mock.MagicMock()
+    server._stop_and_drain = mock.MagicMock()
+    with mock.patch("http.server.HTTPServer.shutdown"):
+      server.shutdown()
+    assert server.hardware.cancelled()

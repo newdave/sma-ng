@@ -21,7 +21,7 @@ from resources.config_schema import HWACCEL_ENCODERS
 from resources.daemon import metrics_prom, storage
 from resources.daemon.constants import resolve_node_id
 from resources.daemon.handler import AuthSettings
-from resources.daemon.hardware import NodeHardware, hardware_to_probe
+from resources.daemon.hardware import NodeHardware, hardware_to_probe, probe_argv, probe_device
 from resources.daemon.threads import (
   ConfigWatcherThread,
   HeartbeatThread,
@@ -33,6 +33,7 @@ from resources.daemon.threads import (
   StorageJanitorThread,
 )
 from resources.daemon.worker import ABORT_CANCELLED, ABORT_SHUTDOWN, WorkerPool, kill_process_tree
+from resources.yamlconfig import cfg_getpath
 
 # Shutdown/restart drain: wait for in-flight conversions for the job timeout
 # plus this grace, or SHUTDOWN_MAX_DRAIN_SECONDS when no job timeout is set.
@@ -761,83 +762,58 @@ class DaemonServer(ThreadingHTTPServer):
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
   def shutdown(self):
+    self.hardware.cancel()
     self.logger.info("Shutting down — waiting for active conversions to finish...")
     self._stop_and_drain("shutting down")
     super().shutdown()
 
 
+def _last_line(text, limit=200):
+  """The last non-empty line of ffmpeg's output on one line: control characters removed, length-limited."""
+  lines = [" ".join("".join(ch if ch.isprintable() else " " for ch in line).split()) for line in (text or "").splitlines()]
+  lines = [line for line in lines if line]
+  if not lines:
+    return "no error output"
+  return lines[-1][:limit]
+
+
 def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
-  """Probe, at startup, every hardware backend the config mentions.
+  """Probe every hardware backend the config mentions that has not passed yet.
 
   The backends come from the loaded sma-ng.yml (see ``hardware_to_probe``): ``gpu`` of base and every
-  profile, hardware codec names and the backend a profile requires. Each distinct backend is test-encoded
-  once with ffmpeg; QSV also needs its device self-check to pass. A failed check logs one warning and the
-  backend is not advertised. Results go to *hardware* (a ``NodeHardware``), which a backend already tested
-  is not probed again. Returns the display value (the passing backends, comma-joined). Never raises and
-  does not block server startup beyond the probe timeouts.
+  profile, hardware codec names and the backend a profile requires. Each is test-encoded once with the
+  ffmpeg binary (``base.converter.ffmpeg``) and device (``base.converter.hwdevices``) that conversions use.
+  A failed check logs one warning with the last line of ffmpeg's error and the backend is not advertised.
+  Results go to *hardware* (a ``NodeHardware``). A backend that passed is not probed again unless its binary,
+  ffmpeg directory or device changed; one that failed is tried again on the next call (a config reload).
+  Returns the display value (the passing backends, comma-joined). Never raises. Each probe has a 15 second
+  timeout.
   """
   env = os.environ.copy()
   if ffmpeg_dir:
     env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
   hardware = hardware if hardware is not None else NodeHardware()
 
-  def _qsv_device(cfg):
-    """The QSV device from ``converter.hwdevices``, falling back to renderD128."""
-    default_device = "/dev/dri/renderD128"
-    try:
-      return ((cfg.base.converter.hwdevices or {}).get("qsv") or "").strip() or default_device
-    except AttributeError:
-      return default_device
-
-  def _probe_qsv_init(device):
-    """Run the QSV device-init probe; log one warning with actionable detail on failure."""
-    try:
-      result = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-qsv_device", device, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", "-c:v", "h264_qsv", "-f", "null", "-"],
-        capture_output=True,
-        env=env,
-        timeout=15,
-        text=True,
-      )
-      if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown ffmpeg error").strip()
-        logger.warning(
-          "QSV initialization self-check failed for device '%s'. ffmpeg reported: %s. If running in Docker, ensure /dev/dri is mounted and verify VAAPI in-container with 'vainfo'." % (device, detail)
-        )
-        return False
-      logger.info("QSV initialization self-check passed for device '%s'" % device)
-      return True
-    except FileNotFoundError:
-      logger.warning("ffmpeg not found in PATH — cannot run QSV initialization self-check")
-    except subprocess.TimeoutExpired:
-      logger.warning("QSV initialization self-check timed out for device '%s'" % device)
-    except Exception as exc:
-      logger.warning("QSV initialization self-check failed unexpectedly for device '%s': %s" % (device, exc))
-    return False
-
-  def _probe(keyword, cfg):
-    """True when the backend's encoder, and for QSV its device, passed. One warning on any failure."""
+  def _probe(keyword, ffmpeg, device):
+    """True when the backend's test encode passed. One warning on any failure."""
     encoder = HWACCEL_ENCODERS[keyword]
     try:
-      # Vulkan encoders take only Vulkan frames: create a device and upload.
-      hw_args = ["-init_hw_device", "vulkan=vk0:0", "-filter_hw_device", "vk0", "-vf", "format=nv12,hwupload"] if keyword == "vulkan" else []
-      result = subprocess.run(
-        ["ffmpeg", "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *hw_args, "-c:v", encoder, "-f", "null", "-", "-loglevel", "error"],
-        capture_output=True,
-        env=env,
-        timeout=15,
-      )
+      result = subprocess.run(probe_argv(keyword, ffmpeg, device), capture_output=True, env=env, timeout=15, text=True)
       if result.returncode != 0:
-        logger.warning("Hardware encoder '%s' does not appear to be available, so this node will not advertise %s. Check driver/SDK installation." % (encoder, keyword))
+        hint = " If running in Docker, ensure /dev/dri is mounted and verify VAAPI in-container with 'vainfo'." if keyword in ("qsv", "vaapi") else ""
+        logger.warning(
+          "Hardware encoder '%s' does not appear to be available, so this node will not advertise %s. ffmpeg said: %s. Check the driver, the device and base.converter.hwdevices.%s"
+          % (encoder, keyword, _last_line(result.stderr or result.stdout), hint)
+        )
         return False
-      logger.info("Hardware encoder '%s' validated OK" % encoder)
-      return _probe_qsv_init(_qsv_device(cfg)) if keyword == "qsv" else True
+      logger.info("Hardware encoder '%s' validated OK%s" % (encoder, " on device '%s'" % device if device else ""))
+      return True
     except FileNotFoundError:
-      logger.warning("ffmpeg not found in PATH — cannot validate hardware encoder '%s'" % encoder)
+      logger.warning("ffmpeg not found (%s) — cannot validate hardware encoder '%s'" % (ffmpeg, encoder))
     except subprocess.TimeoutExpired:
       logger.warning("Hardware encoder probe for '%s' timed out" % encoder)
     except Exception as exc:
-      logger.warning("Hardware encoder probe for '%s' failed: %s" % (encoder, exc))
+      logger.warning("Hardware encoder probe for '%s' failed: %s" % (encoder, type(exc).__name__))
     return False
 
   try:
@@ -852,9 +828,16 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
     cfg = None
 
   if cfg is not None:
-    probed = hardware.probed()
-    for keyword in hardware_to_probe(cfg):
-      if keyword not in probed:
-        hardware.record(keyword, _probe(keyword, cfg))
-  hardware.complete()
+    ffmpeg = cfg_getpath(getattr(cfg.base.converter, "ffmpeg", None)) or "ffmpeg"
+    hwdevices = getattr(cfg.base.converter, "hwdevices", None)
+    with hardware.probe_lock:
+      for keyword in hardware_to_probe(cfg):
+        if hardware.cancelled():
+          return hardware.display()
+        device = probe_device(keyword, hwdevices)
+        signature = (ffmpeg_dir or "", ffmpeg, device)
+        if hardware.needs_probe(keyword, signature):
+          hardware.record(keyword, _probe(keyword, ffmpeg, device), signature)
+  if not hardware.cancelled():
+    hardware.complete()
   return hardware.display()

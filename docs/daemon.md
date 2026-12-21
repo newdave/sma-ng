@@ -1369,13 +1369,19 @@ stale node does not count.
 
 ### Hardware matching
 
-At startup the daemon reads `sma-ng.yml` through the config loader and test-encodes, once each, every hardware
+After startup the daemon reads `sma-ng.yml` through the config loader and test-encodes, once each, every hardware
 backend the config mentions: `video.gpu` of `base` and every profile, any hardware codec name in `video.codec`
-(for example `h265_nvenc`), and the backend a profile names in `requires-gpu`. A backend passes when its ffmpeg
-null-encode succeeds; QSV also needs its device self-check (`base.converter.hwdevices`, default
-`/dev/dri/renderD128`) to pass. A failed check logs one warning and the node does not advertise that backend. A
-config that cannot be loaded logs one warning and the node advertises nothing. A reload probes only a backend it
-has not tested yet, in the background.
+(for example `h265_nvenc`), and the backend a profile names in `requires-gpu`. The test runs the ffmpeg that
+conversions run (`base.converter.ffmpeg`, with `--ffmpeg-dir` first on the `PATH`) against the device conversions
+use (`base.converter.hwdevices`). Without a configured device QSV uses `/dev/dri/renderD128`, VAAPI uses the same
+render node conversions pick, Vulkan uses device `0`, and NVENC and VideoToolbox use none. A backend passes when
+that one ffmpeg run succeeds. A failed check logs one warning with the last line of ffmpeg's error and the node does
+not advertise that backend. A config that cannot be loaded logs one warning and the node advertises nothing.
+
+A configuration reload checks again in the background: a backend that failed is tried again, a backend that passed
+is not tested again unless its ffmpeg binary, `--ffmpeg-dir` or device changed, and a backend newly required by a
+profile is tested for the first time. Until a new result arrives the previous one stands, and a backend never tested
+is not advertised, so the jobs that need it stay pending.
 
 The node's heartbeat reports the passing backends (`hwaccel_backends` in `cluster[]`; `hwaccel` shows them
 comma-joined). Until the first check finishes the value is `null`, meaning unknown, and an older node that never
@@ -1389,9 +1395,12 @@ The authenticated `/status` reports `pending_unrunnable`: the pending jobs that 
 workers can run. They stay pending; a capable node that is offline, paused or draining leaves them pending and is
 not counted as able to run them.
 
-**Startup cost:** the check runs serially before the daemon is ready, each probe with a 15 second timeout. The worst
-case is 15 seconds per distinct backend plus 15 more for the QSV device check. A node whose config mentions one
-backend waits at most 30 seconds, and about 90 seconds when it mentions all five and every probe hangs.
+**Startup cost:** the check runs on a background thread, so the daemon serves and handles signals at once. Until it
+finishes the node's backends are unknown (`hwaccel_backends` is `null`): it claims jobs of profiles that name no
+hardware as usual and nothing that requires hardware, and it wakes its workers when the check ends. Each backend
+takes one ffmpeg run with a 15 second timeout, so a node whose config mentions one backend knows its result within
+15 seconds, and one that mentions all five and where every probe hangs within about 75 seconds. A shutdown during the
+check stops it before its next probe.
 
 ### Node Management
 

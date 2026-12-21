@@ -2094,6 +2094,7 @@ class TestDaemonServerShutdownLifecycle:
     server.library_audit_thread = MagicMock()
     server.library_audit_worker_thread = MagicMock()
     server.media_root_monitor = MagicMock()
+    server.hardware = MagicMock()
     server.job_db = MagicMock()
     server.job_db.is_distributed = True
     return server
