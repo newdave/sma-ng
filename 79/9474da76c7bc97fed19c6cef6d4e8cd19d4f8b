@@ -1,0 +1,23 @@
+scripts/generate_sma_ng_sample.py
+  s_514e54badbb521::t_6d930a98645d72 221-223,225-227
+  s_514e54badbb521::t_f09f22ab885b6c 224
+setup/sma-ng.yml.sample
+  s_514e54badbb521::t_f09f22ab885b6c 388
+  s_514e54badbb521::t_6d930a98645d72 389
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "799474da76c7bc97fed19c6cef6d4e8cd19d4f8b",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
