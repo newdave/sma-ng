@@ -428,7 +428,7 @@ class TestWorkerPool:
 # ---------------------------------------------------------------------------
 
 
-def _make_full_server(worker_count=1, pending_count=0, api_key=None):
+def _make_full_server(worker_count=1, pending_count=0, api_key=None, **server_kwargs):
   """Build a DaemonServer with all threads and WorkerPool patched."""
   job_db = MagicMock()
   job_db.pending_count.return_value = pending_count
@@ -466,9 +466,63 @@ def _make_full_server(worker_count=1, pending_count=0, api_key=None):
       logger=logger,
       worker_count=worker_count,
       api_key=api_key,
+      **server_kwargs,
     )
 
   return server, mock_pool, mock_hb, mock_scan, mock_rbc, job_db, logger
+
+
+class TestMediaRootAndStaleWiring:
+  """The handover needs the monitor and the stale limit to reach the workers and the heartbeat."""
+
+  def test_the_server_gives_the_pool_the_monitor_and_the_configured_stale_limit(self):
+    with patch("resources.daemon.server.WorkerPool") as MockPool:
+      MockPool.return_value = MagicMock()
+      with (
+        patch("resources.daemon.server.HeartbeatThread") as MockHB,
+        patch("resources.daemon.server.ScannerThread"),
+        patch("resources.daemon.server.RecycleBinCleanerThread"),
+        patch("http.server.HTTPServer.__init__", return_value=None),
+        patch.object(DaemonServer, "_probe_hw_capabilities", return_value={"gpu_status": "unknown", "capabilities": {}, "errors": []}),
+      ):
+        job_db = MagicMock()
+        job_db.pending_count.return_value = 0
+        pcm = MagicMock()
+        pcm.scan_paths = []
+        server = DaemonServer(
+          server_address=("127.0.0.1", 8585),
+          handler_class=MagicMock(),
+          job_db=job_db,
+          path_config_manager=pcm,
+          config_log_manager=MagicMock(),
+          config_lock_manager=MagicMock(),
+          logger=MagicMock(),
+          worker_count=1,
+          stale_seconds=77,
+        )
+    server.media_root_monitor.stop()
+    assert MockPool.call_args.kwargs["media_roots"] is server.media_root_monitor
+    assert MockPool.call_args.kwargs["stale_seconds"] == 77
+    assert MockHB.call_args.kwargs["media_roots"] is server.media_root_monitor
+
+  def test_the_pool_gives_each_worker_the_monitor_and_the_stale_limit(self):
+    from resources.daemon.worker import WorkerPool
+
+    monitor = MagicMock()
+    pool = WorkerPool(
+      worker_count=2,
+      job_db=MagicMock(),
+      path_config_manager=MagicMock(),
+      config_log_manager=MagicMock(),
+      config_lock_manager=MagicMock(),
+      logger=MagicMock(),
+      media_roots=monitor,
+      stale_seconds=77,
+    )
+    try:
+      assert all(w.media_roots is monitor and w.stale_seconds == 77 for w in pool._workers)
+    finally:
+      pool.stop()
 
 
 class TestDaemonServerInit:

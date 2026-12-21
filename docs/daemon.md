@@ -1339,6 +1339,8 @@ side of `daemon.path-rewrites` is never checked, because it is the remote spelli
 missing roots changes, the node logs one line, `Media roots missing on this node: [...]` or
 `All media roots are visible on this node again`. The heartbeat writes the missing roots to the node's
 `missing_roots` field, which the authenticated `/status` shows in `cluster[]`; the unauthenticated view never does.
+A hung mount (a network share that stops answering) blocks the check itself: the node keeps using the last known
+answer and logs nothing until the mount answers or fails.
 
 With PostgreSQL, a node whose file is missing hands the job to another node instead of failing it. A node counts as
 another node that could run the job (an "eligible peer") when it is approved, has workers, is `online`, `paused` or
@@ -1350,8 +1352,10 @@ stale node does not count.
   does not report that root missing. A root missing on every node is claimed and
   fails as before. Roots match on path boundaries: `/media` does not cover `/media2`.
 - When a node claims a job whose file is missing anyway (a deleted file, or a root it does not serve), it records
-  itself in the job's `unavailable_nodes` and returns the job to pending, keeping its place in the queue. This is
-  not a retry: the retry count does not change. The node skips that job while an eligible peer has not tried it.
+  itself in the job's `unavailable_nodes` (once) and returns the job to pending, keeping its place in the queue. This
+  is not a retry: the retry count does not change. The node skips that job while an eligible peer has not tried it.
+  The job shows the note `Path not visible on a node; handed to another node` in its error field while it waits;
+  the next node to claim it clears that note, and any other error text is left alone.
 - While the only untried peer is paused or draining, the job stays pending until that node resumes or goes stale:
   this is intended, so a bad mount cannot fail the queue while the healthy node is being paused, drained or upgraded.
 - When no eligible peer is left, any node may claim the job again. The worker runs it if the file has appeared, or

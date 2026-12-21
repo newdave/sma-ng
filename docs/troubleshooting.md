@@ -420,7 +420,11 @@ nodes pick them up instead of failing them. The job is not retried: its retry co
   waits for it to resume, which is intended. When the node is offline, deleted or has sent no heartbeat within
   `daemon.stale-seconds`, any node may claim the job and fail it.
 - A handed-over job shows the error `Path not visible on a node; handed to another node` while it waits as pending.
-  The text is replaced when another node runs or fails the job.
+  The next node that claims the job clears the text, so a job another node completes ends with no error. If it fails
+  there, the failure text replaces it.
+- A hung mount (a share that stops answering instead of failing) blocks the root check. The node keeps using the last
+  known answer and logs nothing, so the log and `missing_roots` can lag behind a share that has just hung. Restore or
+  unmount the share on that node.
 - A node still on the previous version does not hand jobs over and fails a missing file as before.
 
 ### Sonarr webhook rejected with 400 "this looks like a Sonarr match error"

@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from resources.daemon.constants import STATUS_RUNNING
-from resources.daemon.db import SQLiteJobDatabase, _budget_exhausted_profiles, _profiles_at_node_cap
+from resources.daemon.db import HANDOVER_REASON, SQLiteJobDatabase, _budget_exhausted_profiles, _profiles_at_node_cap
 
 from .conftest import reset_pg_database
 
@@ -309,7 +309,37 @@ class TestPostgresHandover:
     _run_on(pg, "node-b", 3, visible=True)
     row = _row(pg, jid)
     assert row["status"] == "completed" and row["node_id"] == "node-b"
-    assert row["error"] is None or "Path does not exist" not in row["error"]
+    assert row["error"] is None
+
+  def test_the_handover_note_is_cleared_when_another_node_claims_the_job(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    assert _row(pg, jid)["error"] == HANDOVER_REASON
+    claimed = _claim(pg, 2, "node-b")
+    assert claimed["error"] is None and _row(pg, jid)["error"] is None
+    assert _row(pg, jid)["status"] == "running"
+
+  @pytest.mark.parametrize("text", ["Interrupted by SIGTERM (exit code -15); requeued", "Disk pressure"])
+  def test_a_claim_keeps_every_other_error_text(self, pg, text):
+    _register(pg, "node-a")
+    jid = _add(pg, 1, "lq")[0]
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("UPDATE jobs SET error = %s WHERE id = %s", (text, jid))
+    assert _claim(pg, 1, "node-a")["error"] == text and _row(pg, jid)["error"] == text
+
+  def test_a_node_is_not_listed_twice_when_it_hands_the_job_over_again(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-a")
+    _set_node(pg, "node-b", status="offline")
+    job = _claim(pg, 1, "node-a")
+    assert job["id"] == jid
+    _set_node(pg, "node-b", status="online")
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"]) == "handed_over"
+    assert _row(pg, jid)["unavailable_nodes"] == ["node-a"]
 
   def test_a_handover_does_not_use_a_retry(self, pg):
     _register(pg, "node-a")

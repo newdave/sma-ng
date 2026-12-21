@@ -2067,8 +2067,11 @@ class PostgreSQLJobDatabase:
     missing_roots: media roots this node cannot see. A pending job under one is
     skipped while another eligible peer (approved, with workers, online, paused or
     draining, heard from within *stale_seconds*, not listing the job in
-    ``unavailable_nodes``) does not report that root missing itself. A job that lists this node in ``unavailable_nodes`` is skipped while
-    an eligible peer exists. Once no peer is left, any node may claim the job.
+    ``unavailable_nodes``) does not report that root missing itself. A job that
+    lists this node in ``unavailable_nodes`` is skipped while an eligible peer
+    exists. Once no peer is left, any node may claim the job. Claiming clears
+    ``error`` when it holds the handover note (HANDOVER_REASON) and leaves any
+    other text alone.
 
     profile_caps: optional ``{profile_name: max_concurrent}`` map. Pending
     jobs whose ``request_profile`` already has cap-many running peers
@@ -2170,10 +2173,11 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     UPDATE jobs
-                    SET status = %s, worker_id = %s, node_id = %s, started_at = NOW(), claim_token = %s
+                    SET status = %s, worker_id = %s, node_id = %s, started_at = NOW(), claim_token = %s,
+                        error = CASE WHEN error = %s THEN NULL ELSE error END
                     WHERE id = %s AND status = %s
                 """,
-          (STATUS_RUNNING, worker_id, node_id, claim_token, job_id, STATUS_PENDING),
+          (STATUS_RUNNING, worker_id, node_id, claim_token, HANDOVER_REASON, job_id, STATUS_PENDING),
         )
         if cur.rowcount == 0:
           return None
@@ -2350,13 +2354,15 @@ class PostgreSQLJobDatabase:
   def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None):
     """Return a running job to pending for another node because *unavailable_node* cannot see its file.
 
-    One transaction locks the row under the owner and claim-token guard, looks for
-    an eligible peer (approved, with workers, online, paused or draining, heard from
-    within *stale_seconds*, not already listed on the job) and, only if one exists, records *unavailable_node* in
-    ``unavailable_nodes`` and releases the claim. retry_count is not touched: the
-    job did not fail. Returns HANDOVER_DONE, HANDOVER_NO_PEER (nothing written;
-    the caller fails the job as before) or HANDOVER_LOST (the row is no longer
-    this run's; nothing written).
+    One transaction locks the row under the owner and claim-token guard and looks
+    for an eligible peer (approved, with workers, online, paused or draining, heard
+    from within *stale_seconds*, not already listed on the job). Only if one exists
+    does it record *unavailable_node* in ``unavailable_nodes`` (once, even if it is
+    already listed) and release the claim, with HANDOVER_REASON in ``error``; the
+    next claim clears that text. retry_count is not touched: the job did not fail.
+    Returns HANDOVER_DONE, HANDOVER_NO_PEER (nothing written; the caller fails the
+    job as before) or HANDOVER_LOST (the row is no longer this run's; nothing
+    written).
     """
     owner_sql, owner_params = _owner_guard(node_id, "%s", claim_token)
     with self._conn() as conn:
@@ -2377,10 +2383,14 @@ class PostgreSQLJobDatabase:
           """
           UPDATE jobs
           SET status = %s, error = %s, started_at = NULL, completed_at = NULL, worker_id = NULL, node_id = NULL,
-              claim_token = NULL, unavailable_nodes = array_append(COALESCE(unavailable_nodes, ARRAY[]::text[]), %s)
+              claim_token = NULL,
+              unavailable_nodes = CASE
+                WHEN %s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[])) THEN unavailable_nodes
+                ELSE array_append(COALESCE(unavailable_nodes, ARRAY[]::text[]), %s)
+              END
           WHERE id = %s
           """,
-          (STATUS_PENDING, HANDOVER_REASON, unavailable_node, job_id),
+          (STATUS_PENDING, HANDOVER_REASON, unavailable_node, unavailable_node, job_id),
         )
     self.log.info("Job %d handed to another node: its file is not visible on this one" % job_id)
     return HANDOVER_DONE
