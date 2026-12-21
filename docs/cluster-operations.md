@@ -165,8 +165,9 @@ containers see different paths than the host.
 
 Nodes check their media roots in the background and report the ones they cannot see (`missing_roots` in the
 authenticated `/status` cluster entries). A job whose file one node cannot see is handed to a node that can, instead
-of failing on the node with the missing mount. See "Files a node cannot see" in [daemon.md](daemon.md). Nodes still
-on the previous version fail such a job as before, so finish a rolling upgrade before relying on it.
+of failing on the node with the missing mount. Such a job also waits for a node that is restarting, up to 15 minutes
+after that node's last heartbeat. See "Files a node cannot see" in [daemon.md](daemon.md). Nodes still on the previous
+version fail such a job as before, so finish a rolling upgrade before relying on it.
 
 Nodes also check which GPU backends work and advertise them (`hwaccel_backends` in the authenticated `/status`
 cluster entries). A profile with `requires-gpu` runs only on nodes advertising that backend; jobs no `online`,
@@ -186,6 +187,9 @@ During a rolling upgrade:
 - A node that is downgraded keeps its last `last_claim_attempt`, because the previous version does not update it. After
   30 seconds, upgraded nodes no longer leave jobs to it. It still claims jobs itself, and counts as claiming again once
   it is upgraded.
+- A node that is downgraded to a version without these fields also keeps its last `missing_roots` and
+  `hwaccel_backends`. Upgraded nodes then judge it on old data: they can wait for it although it lost a mount or a GPU
+  since, or pass it over although it has them again. Finish the rollback or the upgrade on every node soon.
 
 ### One host, multiple instances
 
@@ -475,8 +479,10 @@ The daemon log shows `Recovered N jobs from M stale node(s)`; node IDs are not l
 partitioned and comes back, its workers notice that their jobs were requeued, stop the local FFmpeg and discard the
 results instead of overwriting the new owner's row.
 
-If the node never comes back, its row stays unless `daemon.node-expiry-days` is set (default `0` = keep forever). To remove it,
-the delete call works only while the node is offline:
+If the node never comes back, its row stays unless `daemon.node-expiry-days` is set (default `0` = keep forever). Jobs
+whose files only that node could see stay pending for up to 15 minutes after its last heartbeat. Then another node
+claims them and they fail with `Path does not exist`. Removing the node ends the wait at once, so mount the files on
+another node first if you want to keep the jobs. To remove it, the delete call works only while the node is offline:
 
 ```bash
 curl -sf -X POST -H "X-API-Key: $SMA_DAEMON_API_KEY" http://<master>:8585/admin/nodes/sma-slave2/delete

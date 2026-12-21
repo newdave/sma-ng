@@ -285,11 +285,14 @@ def _set_node(db, node_id, **columns):
     cur.execute("UPDATE cluster_nodes SET " + assignments + " WHERE node_id = %s", (*columns.values(), node_id))
 
 
-def _run_on(db, node_id, worker_no, visible):
+_GONE = 16 * 60  # seconds: past the 15 minutes a job waits for a node that stopped reporting
+
+
+def _run_on(db, node_id, worker_no, visible, **claim_kwargs):
   """Claim a job as *node_id* and run the real worker with the file visible (or not) on that node."""
   from .test_worker import _make_worker
 
-  job = _claim(db, worker_no, node_id)
+  job = _claim(db, worker_no, node_id, **claim_kwargs)
   assert job is not None, "%s claimed nothing" % node_id
   worker = _make_worker(job_db=db)
   worker.node_id = node_id
@@ -338,10 +341,10 @@ class TestPostgresHandover:
     _register(pg, "node-b")
     jid = _add(pg, 1, "lq")[0]
     _mark_unavailable(pg, jid, "node-a")
-    _set_node(pg, "node-b", status="offline")
+    _unseen_for(pg, "node-b", _GONE)
     job = _claim(pg, 1, "node-a")
     assert job["id"] == jid
-    _set_node(pg, "node-b", status="online")
+    _register(pg, "node-b")
     assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"]) == "handed_over"
     assert _row(pg, jid)["unavailable_nodes"] == ["node-a"]
 
@@ -385,23 +388,24 @@ class TestPostgresHandover:
     assert row["status"] == "failed" and row["error"] == "Path does not exist"
     assert row["unavailable_nodes"] is None
 
-  def test_a_peer_going_offline_after_the_handover_lets_a_fail_the_job(self, pg):
+  def test_a_peer_gone_for_good_after_the_handover_lets_a_fail_the_job(self, pg):
     _register(pg, "node-a")
     _register(pg, "node-b")
     jid = _add(pg, 1, "lq")[0]
     _run_on(pg, "node-a", 1, visible=False)
+    pg.mark_node_offline("node-b")
     assert _claim(pg, 2, "node-a") is None
-    _set_node(pg, "node-b", status="offline")
+    _unseen_for(pg, "node-b", _GONE)
     _run_on(pg, "node-a", 3, visible=False)
     row = _row(pg, jid)
     assert row["status"] == "failed" and row["error"] == "Path does not exist"
 
-  def test_a_peer_going_offline_after_the_handover_lets_a_run_a_file_that_appeared(self, pg):
+  def test_a_peer_gone_for_good_after_the_handover_lets_a_run_a_file_that_appeared(self, pg):
     _register(pg, "node-a")
     _register(pg, "node-b")
     jid = _add(pg, 1, "lq")[0]
     _run_on(pg, "node-a", 1, visible=False)
-    _set_node(pg, "node-b", status="offline")
+    _unseen_for(pg, "node-b", _GONE)
     _run_on(pg, "node-a", 2, visible=True)
     assert _row(pg, jid)["status"] == "completed"
 
@@ -420,9 +424,10 @@ class TestPostgresHandover:
 
   @pytest.mark.parametrize(
     "peer_change",
-    [{"status": "offline"}, {"approval_status": "pending"}, {"workers": 0}, {"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}],
+    [{"approval_status": "pending"}, {"workers": 0}, {"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, {"missing_roots": ["/m"]}],
+    ids=["unapproved", "no-workers", "gone", "root-missing-there-too"],
   )
-  def test_an_offline_unapproved_idle_or_stale_peer_is_not_eligible(self, pg, peer_change):
+  def test_a_peer_that_could_not_take_the_job_gets_no_handover(self, pg, peer_change):
     _register(pg, "node-a")
     _register(pg, "node-b")
     _set_node(pg, "node-b", **peer_change)
@@ -432,8 +437,8 @@ class TestPostgresHandover:
     row = _row(pg, jid)
     assert row["status"] == "running" and row["unavailable_nodes"] is None
 
-  @pytest.mark.parametrize("peer_status", ["paused", "draining"])
-  def test_a_paused_or_draining_peer_still_receives_the_handover(self, pg, peer_status):
+  @pytest.mark.parametrize("peer_status", ["paused", "draining", "offline"])
+  def test_a_paused_draining_or_restarting_peer_still_receives_the_handover(self, pg, peer_status):
     _register(pg, "node-a")
     _register(pg, "node-b")
     _set_node(pg, "node-b", status=peer_status)
@@ -441,18 +446,7 @@ class TestPostgresHandover:
     _run_on(pg, "node-a", 1, visible=False)
     row = _row(pg, jid)
     assert row["status"] == "pending" and row["unavailable_nodes"] == ["node-a"]
-    assert _claim(pg, 2, "node-a") is None, "the job waits for the paused peer instead of failing"
-
-  def test_the_stale_limit_is_the_one_passed_in(self, pg):
-    _register(pg, "node-a")
-    _register(pg, "node-b")
-    _set_node(pg, "node-b", last_seen=datetime.now(UTC) - timedelta(seconds=30))
-    jid = _add(pg, 1, "lq")[0]
-    job = _claim(pg, 1, "node-a")
-    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"], stale_seconds=10) == "no_peer"
-    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"], stale_seconds=60) == "handed_over"
-    _mark_unavailable(pg, jid, "node-a")
-    assert _claim(pg, 2, "node-a", stale_seconds=10)["id"] == jid, "stale for a 10 s limit: any node may claim again"
+    assert _claim(pg, 2, "node-a") is None, "the job waits for the peer instead of failing"
 
   def test_a_peer_that_already_tried_the_job_is_not_eligible(self, pg):
     _register(pg, "node-a")
@@ -468,12 +462,12 @@ class TestPostgresHandover:
       ({}, False),
       ({"status": "paused"}, False),
       ({"status": "draining"}, False),
-      ({"status": "offline"}, True),
+      ({"status": "offline"}, False),
       ({"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, True),
       ({"approval_status": "pending"}, True),
       ({"workers": 0}, True),
     ],
-    ids=["online", "paused", "draining", "offline", "stale-but-online", "unapproved", "no-workers"],
+    ids=["online", "paused", "draining", "offline", "gone", "unapproved", "no-workers"],
   )
   def test_a_node_that_tried_the_job_skips_it_only_while_an_eligible_peer_exists(self, pg, peer_change, claimable):
     _register(pg, "node-a")
@@ -486,10 +480,10 @@ class TestPostgresHandover:
 
   @pytest.mark.parametrize(
     ("peer_change", "claimable"),
-    [({"status": "paused"}, False), ({"status": "draining"}, False), ({"status": "offline"}, True), ({"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, True)],
-    ids=["paused", "draining", "offline", "stale-but-online"],
+    [({"status": "paused"}, False), ({"status": "draining"}, False), ({"status": "offline"}, False), ({"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, True)],
+    ids=["paused", "draining", "offline", "gone"],
   )
-  def test_a_job_under_a_missing_root_waits_for_a_live_peer_that_has_it(self, pg, peer_change, claimable):
+  def test_a_job_under_a_missing_root_waits_for_a_peer_that_has_it(self, pg, peer_change, claimable):
     _register(pg, "node-a", missing_roots=["/media"])
     _register(pg, "node-b", missing_roots=[])
     _set_node(pg, "node-b", **peer_change)
@@ -635,7 +629,7 @@ class TestSQLiteIgnoresHandover:
   def test_claim_and_heartbeat_accept_the_new_arguments(self, db):
     db.heartbeat("node-a", "h", 1, _STARTED_AT, missing_roots=["/media"])
     db.add_job("/media/a.mkv", "/c.yml", [])
-    assert db.claim_next_job(1, "node-a", missing_roots=["/media"]) is not None
+    assert db.claim_next_job(1, "node-a", missing_roots=["/media"], recovery_on_hold=True) is not None
 
   def test_a_single_node_fails_a_missing_file_at_once(self, db):
     from .test_worker import _make_worker
@@ -647,7 +641,7 @@ class TestSQLiteIgnoresHandover:
     worker.process_job(job)
     row = db.get_job(jid)
     assert row["status"] == "failed" and row["error"] == "Path does not exist"
-    assert db.hand_over_job(jid, "node-a", node_id="node-a", claim_token=None) == "no_peer"
+    assert db.hand_over_job(jid, "node-a", node_id="node-a", claim_token=None, recovery_on_hold=True) == "no_peer"
 
 
 class TestWorkerWiring:
@@ -663,18 +657,48 @@ class TestWorkerWiring:
     worker.run()
     assert db.claim_next_job.call_args.kwargs["missing_roots"] == ["/media"]
 
-  def test_the_configured_stale_limit_reaches_the_claim_and_the_handover(self, tmp_path):
+  def test_the_configured_stale_limit_reaches_the_claim(self):
     from .test_worker import _make_worker
 
     db = mock.MagicMock()
     worker = _make_worker(job_db=db)
     worker.stale_seconds = 45
-    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
-    assert db.hand_over_job.call_args.kwargs["stale_seconds"] == 45
     db.claim_next_job.side_effect = lambda *a, **k: setattr(worker, "running", False)
     worker.job_event.set()
     worker.run()
     assert db.claim_next_job.call_args.kwargs["stale_seconds"] == 45
+
+  @pytest.mark.parametrize("held", [True, False])
+  def test_the_grace_period_state_is_read_live_for_the_claim_and_the_handover(self, tmp_path, held):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    worker = _make_worker(job_db=db)
+    worker.recovery_on_hold = lambda: held
+    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
+    assert db.hand_over_job.call_args.kwargs["recovery_on_hold"] is held
+    db.claim_next_job.side_effect = lambda *a, **k: setattr(worker, "running", False)
+    worker.job_event.set()
+    worker.run()
+    assert db.claim_next_job.call_args.kwargs["recovery_on_hold"] is held
+
+  def test_the_server_gives_its_workers_the_heartbeat_threads_state(self):
+    from resources.daemon.server import DaemonServer
+
+    server = object.__new__(DaemonServer)
+    assert server.recovery_on_hold() is True, "the workers start before the heartbeat thread exists"
+    server.heartbeat_thread = mock.MagicMock()
+    for held in (True, False):
+      server.heartbeat_thread.recovery_on_hold.return_value = held
+      assert server.recovery_on_hold() is held
+
+  def test_the_pool_passes_the_state_on_to_its_workers(self):
+    from resources.daemon.worker import WorkerPool
+
+    held = mock.MagicMock()
+    with mock.patch.object(WorkerPool, "_start_workers"):
+      pool = WorkerPool(1, mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), recovery_on_hold=held)
+    assert pool._make_worker(1).recovery_on_hold is held
 
   def test_a_database_error_during_the_handover_still_fails_the_job(self, tmp_path):
     from .test_worker import _make_worker
@@ -1394,6 +1418,141 @@ class _Cluster:
 
   def lines(self, level, text):
     return [c.args[0] for c in getattr(self.log, level).call_args_list if text in c.args[0]]
+
+
+_MISSING = {"missing_roots": ["/m"]}
+
+
+class TestPostgresRestartingPeer:
+  """node-a does not see /m, node-b does. The job waits for node-b while it may come back."""
+
+  @pytest.fixture
+  def job(self, pg):
+    _register(pg, "node-a", missing_roots=["/m"])
+    _register(pg, "node-b", missing_roots=[])
+    return _add(pg, 1, "lq")[0]
+
+  def test_a_restarting_peer_comes_back_and_runs_the_job(self, pg, job):
+    pg.mark_node_offline("node-b")
+    assert _claim(pg, 1, "node-a", **_MISSING) is None
+    pg.heartbeat("node-b", "localhost", 3, _STARTED_AT, missing_roots=[])
+    _run_on(pg, "node-b", 2, visible=True)
+    assert _row(pg, job)["status"] == "completed"
+
+  def test_the_worker_hands_the_job_to_a_peer_that_is_offline_for_a_restart(self, pg, job):
+    pg.mark_node_offline("node-b")
+    _run_on(pg, "node-a", 1, visible=False)  # node-a has not noticed yet that the root is missing
+    row = _row(pg, job)
+    assert row["status"] == "pending" and row["unavailable_nodes"] == ["node-a"] and row["error"] == HANDOVER_REASON
+    assert _claim(pg, 2, "node-a") is None
+    pg.heartbeat("node-b", "localhost", 3, _STARTED_AT, missing_roots=[])
+    assert _claim(pg, 3, "node-b")["id"] == job
+
+  @pytest.mark.parametrize("status", ["offline", "online", "paused"])
+  @pytest.mark.parametrize("listed", [False, True], ids=["missing-root", "listed-node"])
+  def test_the_wait_ends_after_fifteen_minutes(self, pg, job, status, listed):
+    _set_node(pg, "node-b", status=status)
+    roots = {} if listed else _MISSING
+    if listed:
+      _mark_unavailable(pg, job, "node-a")
+    _unseen_for(pg, "node-b", 14 * 60)
+    assert _claim(pg, 1, "node-a", **roots) is None
+    _unseen_for(pg, "node-b", _GONE)
+    _run_on(pg, "node-a", 2, visible=False, **roots)
+    row = _row(pg, job)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+
+  @pytest.mark.parametrize("held", [False, True])
+  def test_removing_the_node_ends_the_wait(self, pg, job, held):
+    pg.mark_node_offline("node-b")
+    assert _claim(pg, 1, "node-a", recovery_on_hold=held, **_MISSING) is None
+    assert pg.delete_node("node-b")
+    assert _claim(pg, 2, "node-a", recovery_on_hold=held, **_MISSING)["id"] == job
+
+  @pytest.mark.parametrize("held", [False, True])
+  @pytest.mark.parametrize(
+    "peer",
+    [{"missing_roots": ["/m"]}, {"approval_status": "rejected"}, {"workers": 0}],
+    ids=["root-missing-there-too", "rejected", "no-workers"],
+  )
+  def test_a_peer_that_could_not_take_the_job_is_not_waited_for(self, pg, job, peer, held):
+    _set_node(pg, "node-b", status="offline", **peer)
+    _run_on(pg, "node-a", 1, visible=False, recovery_on_hold=held, **_MISSING)
+    assert _row(pg, job)["status"] == "failed"
+
+  @pytest.mark.parametrize(("backends", "waits"), [(["qsv"], True), ([], False), (None, False)])
+  def test_only_a_peer_with_the_required_backend_is_waited_for(self, pg, backends, waits):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-b", backends, missing_roots=[])
+    _add(pg, 1, "hq")
+    pg.mark_node_offline("node-b")
+    assert (_claim_hw(pg, 1, "node-a", ["qsv"], recovery_on_hold=True, **_MISSING) is None) is waits
+
+  @pytest.mark.parametrize("held", [False, True])
+  def test_a_single_node_fails_the_job_at_once(self, pg, held):
+    _register(pg, "node-a", missing_roots=["/m"])
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False, recovery_on_hold=held, **_MISSING)
+    row = _row(pg, jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+
+  @pytest.mark.parametrize("held", [False, True])
+  def test_a_file_that_every_node_tried_fails_although_a_peer_is_offline(self, pg, job, held):
+    _mark_unavailable(pg, job, "node-b")
+    pg.mark_node_offline("node-b")
+    _run_on(pg, "node-a", 1, visible=False, recovery_on_hold=held)
+    assert _row(pg, job)["status"] == "failed"
+
+  def test_a_busy_node_does_not_leave_ordinary_jobs_to_an_offline_peer(self, pg):
+    _busy_a_and_claiming_b(pg)
+    pg.mark_node_offline("node-b")
+    _add(pg, 1, "lq")
+    assert _claim(pg, 2, "node-a", recovery_on_hold=True)
+
+
+class TestPostgresMissingRootAfterAnOutage:
+  @pytest.fixture
+  def cluster(self, pg):
+    """Both nodes healthy; node-a runs the heartbeat loop and does not see /m."""
+    cluster = _Cluster(pg)
+    _register(pg, "node-a")
+    _register(pg, "node-b", missing_roots=[])
+    cluster.beat(5, peers=["node-b"])
+    assert not cluster.thread.recovery_on_hold()
+    cluster.job = _add(pg, 1, "lq")[0]
+    return cluster
+
+  def _claim_on_a(self, cluster):
+    return _claim(cluster.pg, 1, "node-a", recovery_on_hold=cluster.thread.recovery_on_hold(), **_MISSING)
+
+  def _outage(self, cluster, seconds):
+    cluster.db.down = True
+    cluster.beat(seconds // 30)
+    cluster.db.down = False
+
+  @pytest.mark.parametrize("seconds", [180, 1200])
+  def test_the_first_node_back_leaves_the_job_to_the_peer_that_has_the_file(self, cluster, seconds):
+    self._outage(cluster, seconds)
+    assert self._claim_on_a(cluster) is None, "before node-a's own heartbeat succeeds again"
+    cluster.beat(1)
+    assert self._claim_on_a(cluster) is None, "node-b has not reported yet"
+    cluster.beat(1, peers=["node-b"])
+    assert self._claim_on_a(cluster) is None
+    assert _claim(cluster.pg, 2, "node-b")["id"] == cluster.job
+
+  def test_a_peer_that_stays_away_after_a_long_outage_ends_the_wait_with_the_grace_period(self, cluster):
+    self._outage(cluster, 1200)
+    cluster.beat(4)
+    assert self._claim_on_a(cluster) is None
+    cluster.beat(1)
+    assert self._claim_on_a(cluster)["id"] == cluster.job
+
+  def test_a_suspended_host_waits_before_its_heartbeat_thread_has_run_again(self, cluster):
+    cluster.advance(1200)
+    assert self._claim_on_a(cluster) is None
+
+  def test_a_thread_that_has_not_beaten_yet_is_on_hold(self, pg):
+    assert _Cluster(pg).thread.recovery_on_hold()
 
 
 class TestPostgresOutageGrace:

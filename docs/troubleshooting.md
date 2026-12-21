@@ -372,6 +372,9 @@ running on nodes that are still reconnecting; nothing needs to be done.
 A suspend is noticed on Linux and macOS when the operating system itself goes to sleep. A virtual machine paused from
 outside, by its hypervisor, may not notice the pause, because its own clock can stop too.
 
+While recovery is on hold, jobs whose files this node cannot see also stay pending if another node, however long it has
+been away, last reported their media root as present.
+
 If recovery never resumes, check the log for repeated `Heartbeat error` lines.
 
 ### Hardware acceleration not working
@@ -459,9 +462,11 @@ nodes pick them up instead of failing them. The job is not retried: its retry co
 - Remount the share on the node. It logs `All media roots are visible on this node again` and resumes those jobs.
 - A job that fails with `Path does not exist` after being handed over is missing on every eligible node:
   check the mount on each node, then requeue the job.
-- A job that stays pending waits for a live node that has not tried it. While that node is paused or draining the job
-  waits for it to resume, which is intended. When the node is offline, deleted or has sent no heartbeat within
-  `daemon.stale-seconds`, any node may claim the job and fail it.
+- A job that stays pending waits for a node that could take it and has not tried it. While that node is paused or
+  draining the job waits for it to resume, which is intended. A node that is offline may only be restarting, so the job
+  waits up to 15 minutes after its last heartbeat. Bring that node back or mount the root here. If the node is gone for
+  good, delete it to end the wait; any node may then claim the job, and it fails with `Path does not exist` where the
+  file is not visible.
 - A handed-over job shows the error `Path not visible on a node; handed to another node` while it waits as pending.
   The next node that claims the job clears the text, so a job another node completes ends with no error. If it fails
   there, the failure text replaces it.

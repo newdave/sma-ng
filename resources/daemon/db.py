@@ -650,14 +650,18 @@ HANDOVER_NO_PEER = "no_peer"
 HANDOVER_LOST = "lost"
 HANDOVER_REASON = "Path not visible on a node; handed to another node"
 
-# A peer that can still be trusted to run a job: approved, with workers, not listed on the job
-# (jobs.unavailable_nodes), alive in the cluster (online, or paused or draining, which only stop
-# claiming for a while) and heard from within the stale limit. Offline, deleted and stale rows do
-# not count, so a job never waits for a dead node. Parameters, in order: this node's id, the stale
-# seconds. The one fragment serves the listed-node skip, the missing-root skip, the idle-peer skip and the handover.
+# An approved peer with workers. Parameter: this node's id.
+_PEER_SQL = "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0"
+# A peer that is not listed on the job (jobs.unavailable_nodes); no parameters.
+_PEER_NOT_LISTED_SQL = " AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
+# A peer that is up now, for the idle-peer skip: heard from within the stale limit and online, paused or draining.
+# Parameters, in order: this node's id, the stale seconds.
 DEFAULT_STALE_SECONDS = 120
-_LIVE_PEER_SQL = "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0 AND cn.last_seen >= NOW() - make_interval(secs => %s)"
-_ELIGIBLE_PEER_SQL = _LIVE_PEER_SQL + " AND cn.status IN ('online', 'paused', 'draining') AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
+_LIVE_PEER_SQL = _PEER_SQL + " AND cn.last_seen >= NOW() - make_interval(secs => %s)"
+_ELIGIBLE_PEER_SQL = _LIVE_PEER_SQL + " AND cn.status IN ('online', 'paused', 'draining')" + _PEER_NOT_LISTED_SQL
+# How long a job whose file this node cannot see waits for a peer that stopped reporting (a restart, an outage)
+# but could run it, before any node may claim it and fail it (SMANG-139).
+PEER_RETURN_SECONDS = 15 * 60
 # A node records at most one claim attempt per WRITE seconds. An idle peer holds jobs back from busy nodes only
 # while its last attempt is at most RECENT seconds old; workers poll about every 5 seconds (SMANG-141).
 CLAIM_ATTEMPT_WRITE_SECONDS = 5
@@ -676,8 +680,8 @@ _JOB_PROFILE_SQL = r"""COALESCE(NULLIF(jobs.request_profile, ''), substring(jobs
 _JOB_REQUIRED_BACKEND_SQL = "(%s::jsonb ->> " + _JOB_PROFILE_SQL + ")"
 # A peer that can run the job's required backend: it advertises it. A NULL column (an older node) is unknown
 # and does not count; a job that needs nothing is open to every peer. That needs its own test, because
-# NULL = ANY('{}') is FALSE, not NULL. Appended to _ELIGIBLE_PEER_SQL only when some profile requires hardware,
-# with the JSON parameter after the stale seconds.
+# NULL = ANY('{}') is FALSE, not NULL. Appended to a peer test only when some profile requires hardware, with
+# the JSON as the last parameter.
 _PEER_CAN_RUN_SQL = " AND (SELECT q.b IS NULL OR q.b = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])) FROM (SELECT " + _JOB_REQUIRED_BACKEND_SQL + " AS b) q)"
 
 
@@ -687,6 +691,22 @@ def _eligible_peer(node_id, stale_seconds, profile_hardware):
   if not profile_hardware:
     return _ELIGIBLE_PEER_SQL, (node_id, _stale_or_default(stale_seconds))
   return _ELIGIBLE_PEER_SQL + _PEER_CAN_RUN_SQL, (node_id, _stale_or_default(stale_seconds), json.dumps(profile_hardware, sort_keys=True))
+
+
+def _returning_peer(node_id, recovery_on_hold, profile_hardware):
+  """Return ``(sql, params)`` for a peer worth waiting for when this node cannot see a job's file (SMANG-139).
+
+  It is approved, has workers, is not listed on the job, last reported the job's root as present, can run the
+  required backend and was heard from within PEER_RETURN_SECONDS, whatever its status: a restarting node is
+  offline for a while. While *recovery_on_hold* is true this node's own view of the cluster is not settled
+  (HeartbeatThread.recovery_on_hold), so a peer counts however old its last heartbeat is.
+  """
+  sql, params = _PEER_SQL + _PEER_NOT_LISTED_SQL + _PEER_SEES_PATH_SQL, (node_id,)
+  if not recovery_on_hold:
+    sql, params = sql + " AND cn.last_seen >= NOW() - make_interval(secs => %s)", (*params, PEER_RETURN_SECONDS)
+  if profile_hardware:
+    sql, params = sql + _PEER_CAN_RUN_SQL, (*params, json.dumps(profile_hardware, sort_keys=True))
+  return sql, params
 
 
 def _profiles_without_backend(profile_hardware, hardware_backends):
@@ -1008,6 +1028,7 @@ class SQLiteJobDatabase:
     stale_seconds=None,
     profile_hardware=None,
     hardware_backends=None,
+    recovery_on_hold=False,
   ):
     now = _utc_now()
     claim_token = uuid.uuid4().hex
@@ -1194,7 +1215,7 @@ class SQLiteJobDatabase:
       rows = conn.execute("SELECT request_profile, args FROM jobs WHERE status = ?", (STATUS_PENDING,)).fetchall()
     return sum(1 for r in rows if _effective_profile(r) in lacking)
 
-  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None, profile_hardware=None):
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, recovery_on_hold=False, profile_hardware=None):
     """Single-node backend: there is no peer to hand a job to, so the caller fails it."""
     return HANDOVER_NO_PEER
 
@@ -2119,6 +2140,7 @@ class PostgreSQLJobDatabase:
     stale_seconds=None,
     profile_hardware=None,
     hardware_backends=None,
+    recovery_on_hold=False,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
 
@@ -2128,12 +2150,11 @@ class PostgreSQLJobDatabase:
     below count only peers that can run the job's backend. A job's profile is its ``request_profile``, else
     the ``--profile`` in its args. With no requirements the claim is unchanged.
 
-    missing_roots: media roots this node cannot see. A pending job under one is
-    skipped while another eligible peer (approved, with workers, online, paused or
-    draining, heard from within *stale_seconds*, not listing the job in
-    ``unavailable_nodes``) does not report that root missing itself. A job that
-    lists this node in ``unavailable_nodes`` is skipped while an eligible peer
-    exists. Once no peer is left, any node may claim the job. Claiming clears
+    missing_roots: media roots this node cannot see. A pending job under one, and a job that
+    lists this node in ``unavailable_nodes``, is skipped while a peer that could take it exists
+    or may come back (_returning_peer). *recovery_on_hold*: this node's own heartbeats have not
+    been unbroken for long enough, so the peers' age is not held against them. Once no such peer
+    is left, any node may claim the job. *stale_seconds* limits only the idle peers. Claiming clears
     ``error`` when it holds the handover note (HANDOVER_REASON) and leaves any
     other text alone.
 
@@ -2219,18 +2240,17 @@ class PostgreSQLJobDatabase:
         if kinds:
           clauses.append("COALESCE(kind, 'convert') = ANY(%s)")
           params.append(list(kinds))
-        peer_sql, peer_params = _eligible_peer(node_id, stale_seconds, profile_hardware)
         # Rows another node should run first (SMANG-139): decided inside the claim query, with the
-        # peers read in the same statement, so a peer that just went offline never strands a job.
+        # peers read in the same statement, so a peer that is gone for good never strands a job.
+        peer_sql, peer_params = _returning_peer(node_id, recovery_on_hold, profile_hardware)
         clauses.append("(NOT (%s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[]))) OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + "))")
         params.extend([node_id, *peer_params])
         roots = _normalise_roots(missing_roots)
         if roots:
-          clauses.append(
-            "(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + _PEER_SEES_PATH_SQL + "))"
-          )
+          clauses.append("(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + "))")
           params.extend([roots, *peer_params])
         if idle_peers:
+          peer_sql, peer_params = _eligible_peer(node_id, stale_seconds, profile_hardware)
           clauses.append("NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE cn.node_id = ANY(%s) AND " + peer_sql + _PEER_SEES_PATH_SQL + ")")
           params.extend([idle_peers, *peer_params])
         sql = "SELECT id, path, config, args FROM jobs WHERE " + " AND ".join(clauses) + " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
@@ -2446,13 +2466,12 @@ class PostgreSQLJobDatabase:
         cur.execute(sql, (STATUS_PENDING, hw, _stale_or_default(stale_seconds), hw))
         return int(cur.fetchone()["n"])
 
-  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None, profile_hardware=None):
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, recovery_on_hold=False, profile_hardware=None):
     """Return a running job to pending for another node because *unavailable_node* cannot see its file.
 
     One transaction locks the row under the owner and claim-token guard and looks
-    for an eligible peer (approved, with workers, online, paused or draining, heard
-    from within *stale_seconds*, not already listed on the job, and, when the job's
-    profile is in *profile_hardware*, advertising the backend it requires). Only if one exists
+    for a peer that could take it, also one that is restarting (_returning_peer; *recovery_on_hold*
+    and *profile_hardware* as in claim_next_job). Only if one exists
     does it record *unavailable_node* in ``unavailable_nodes`` (once, even if it is
     already listed) and release the claim, with HANDOVER_REASON in ``error``; the
     next claim clears that text. retry_count is not touched: the job did not fail.
@@ -2469,7 +2488,7 @@ class PostgreSQLJobDatabase:
         )
         if cur.fetchone() is None:
           return HANDOVER_LOST
-        peer_sql, peer_params = _eligible_peer(unavailable_node, stale_seconds, profile_hardware)
+        peer_sql, peer_params = _returning_peer(unavailable_node, recovery_on_hold, profile_hardware)
         cur.execute(
           "SELECT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + ") AS has_peer FROM jobs WHERE id = %s",
           (*peer_params, job_id),

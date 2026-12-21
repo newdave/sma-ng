@@ -202,13 +202,21 @@ class HeartbeatThread(_StoppableThread):
       self._healthy_since = now
     self._last_beat = now
 
-  def _may_recover_peers(self):
-    """True once this node's heartbeats have been unbroken for stale_seconds; logs each change once.
+  def recovery_on_hold(self):
+    """True until this node's heartbeats have been unbroken for stale_seconds: its view of the peers may be old.
 
-    The clock is read again, so a call that blocked since the heartbeat also holds recovery back.
+    The clock is read on every call, so a break shows before the next heartbeat. The workers call this from
+    their own threads; _last_beat is read first because _note_heartbeat writes it last.
     """
+    last_beat, healthy_since = self._last_beat, self._healthy_since
+    if last_beat is None or healthy_since is None:
+      return True
     now = self._clock()
-    allowed = now - self._healthy_since >= self.stale_seconds and now - self._last_beat <= self._break_after
+    return now - healthy_since < self.stale_seconds or now - last_beat > self._break_after
+
+  def _may_recover_peers(self):
+    """The opposite of recovery_on_hold, logging each change once."""
+    allowed = not self.recovery_on_hold()
     if allowed == self._recovery_held:
       self._recovery_held = not allowed
       if allowed:

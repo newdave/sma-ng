@@ -208,6 +208,7 @@ class DaemonServer(ThreadingHTTPServer):
       media_roots=self.media_root_monitor,
       stale_seconds=self.stale_seconds,
       hardware=self.hardware,
+      recovery_on_hold=self.recovery_on_hold,
     )
 
     # Wake all workers if there are jobs waiting from a previous run.
@@ -730,6 +731,11 @@ class DaemonServer(ThreadingHTTPServer):
     self.scanner_thread.join(timeout=5)
     self.library_audit_thread.join(timeout=5)
     self.library_audit_worker_thread.join(timeout=5)
+
+  def recovery_on_hold(self):
+    """Whether stale-node recovery is on hold; true until the heartbeat thread, which starts after the workers, exists."""
+    thread = getattr(self, "heartbeat_thread", None)
+    return thread is None or thread.recovery_on_hold()
 
   def graceful_restart(self):
     """Drain active conversions, then stop serve_forever() for a re-exec.

@@ -1375,22 +1375,31 @@ missing roots changes, the node logs one line, `Media roots missing on this node
 A hung mount (a network share that stops answering) blocks the check itself: the node keeps using the last known
 answer and logs nothing until the mount answers or fails.
 
-With PostgreSQL, a node whose file is missing hands the job to another node instead of failing it. A node counts as
-another node that could run the job (an "eligible peer") when it is approved, has workers, is `online`, `paused` or
-`draining`, has sent a heartbeat within `daemon.stale-seconds`, and has not already tried the job. A paused or
-draining node is still alive and only stops claiming for a while, so it keeps the job safe; an `offline`, deleted or
-stale node does not count.
+With PostgreSQL, a node whose file is missing hands the job to another node instead of failing it. Another node counts
+as able to take the job (an "eligible peer") when all of these hold:
 
-- A pending job under a root that is missing on this node is not claimed here while an eligible peer
-  does not report that root missing. A root missing on every node is claimed and
-  fails as before. Roots match on path boundaries: `/media` does not cover `/media2`.
+- it is approved, has workers and has not already tried the job;
+- it did not report the job's root missing in its last heartbeat, and it advertises the backend the job's profile
+  requires;
+- it sent a heartbeat within the last 15 minutes. Its status does not matter: a node that is restarting shows as
+  `offline` for a while. A node whose row was deleted never counts.
+
+While stale-node recovery is on hold on this node (after a start, a database outage or a suspend; see `stale-seconds`
+above), the 15 minutes do not apply. An outage longer than that therefore does not fail the queue on the first node that
+reconnects.
+
+- A pending job under a root that is missing on this node is not claimed here while there is an eligible peer. A root
+  missing on every node is claimed and fails as before. Roots match on path boundaries: `/media` does not cover
+  `/media2`.
 - When a node claims a job whose file is missing anyway (a deleted file, or a root it does not serve), it records
   itself in the job's `unavailable_nodes` (once) and returns the job to pending, keeping its place in the queue. This
   is not a retry: the retry count does not change. The node skips that job while an eligible peer has not tried it.
   The job shows the note `Path not visible on a node; handed to another node` in its error field while it waits;
   the next node to claim it clears that note, and any other error text is left alone.
-- While the only untried peer is paused or draining, the job stays pending until that node resumes or goes stale:
+- While the only eligible peer is paused, draining or restarting, the job stays pending until that node claims again:
   this is intended, so a bad mount cannot fail the queue while the healthy node is being paused, drained or upgraded.
+- When a node leaves for good, the jobs that only it could run wait up to 15 minutes after its last heartbeat. Deleting
+  the node ends the wait at once.
 - When no eligible peer is left, any node may claim the job again. The worker runs it if the file has appeared, or
   fails it with `Path does not exist`. A file missing on every node therefore fails once, after each node has tried
   it, and never loops.

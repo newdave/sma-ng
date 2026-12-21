@@ -285,8 +285,10 @@ class ConversionWorker(threading.Thread):
     media_roots=None,
     stale_seconds=None,
     hardware=None,
+    recovery_on_hold=None,
   ):
     super().__init__(daemon=True)
+    self.recovery_on_hold = recovery_on_hold or (lambda: False)  # see HeartbeatThread.recovery_on_hold
     self.hardware = hardware  # NodeHardware: the backends this node's startup check passed (None = unknown)
     self.stale_seconds = stale_seconds  # the daemon's configured stale limit; None lets the database use its default
     self.media_roots = media_roots  # MediaRootMonitor; its cached missing roots feed claim_next_job
@@ -472,6 +474,7 @@ class ConversionWorker(threading.Thread):
         stale_seconds=self.stale_seconds,
         profile_hardware=profile_hardware,
         hardware_backends=self.hardware.backends() if self.hardware is not None else None,
+        recovery_on_hold=self.recovery_on_hold(),
       )
       if job:
         # Chain-wake: notify the next idle worker before starting heavy
@@ -731,14 +734,14 @@ class ConversionWorker(threading.Thread):
   def _hand_over_missing_path(self, job_id):
     """Give a job whose file this node cannot see to another node; True when nothing is left to do here.
 
-    Only a distributed queue with another eligible node hands over. In every other case (single node,
+    Only a distributed queue with another node that could take the job, now or after a restart, hands over. In every other case (single node,
     SQLite, no peer, a database error) the caller fails the job as before. A lost owner or claim-token
     guard also ends the run: the row is no longer this worker's, so it writes nothing more.
     """
     if not getattr(self.job_db, "is_distributed", False):
       return False
     try:
-      outcome = self.job_db.hand_over_job(job_id, self.node_id, stale_seconds=self.stale_seconds, profile_hardware=self._profile_hardware(), **self._owner_kwargs())
+      outcome = self.job_db.hand_over_job(job_id, self.node_id, recovery_on_hold=self.recovery_on_hold(), profile_hardware=self._profile_hardware(), **self._owner_kwargs())
     except Exception:
       self.log.exception("Job %d: could not hand the missing path to another node" % job_id)
       return False
@@ -1317,9 +1320,11 @@ class WorkerPool:
     media_roots=None,
     stale_seconds=None,
     hardware=None,
+    recovery_on_hold=None,
   ):
     self._workers = []
     self._hardware = hardware
+    self._recovery_on_hold = recovery_on_hold
     self._media_roots = media_roots
     self._stale_seconds = stale_seconds
     self._fallback_counter_callback = fallback_counter_callback
@@ -1368,6 +1373,7 @@ class WorkerPool:
       media_roots=self._media_roots,
       stale_seconds=self._stale_seconds,
       hardware=self._hardware,
+      recovery_on_hold=self._recovery_on_hold,
     )
 
   def _start_workers(self):
