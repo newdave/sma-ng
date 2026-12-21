@@ -1,0 +1,59 @@
+docs/daemon.md
+  s_514e54badbb521::t_f499fdb43a3e21 1334-1349,1351-1360
+  s_514e54badbb521::t_7ca1cf89956dbf 1350
+docs/cluster-operations.md
+  s_514e54badbb521::t_ea03bb26dc6461 166-170,269
+docs/troubleshooting.md
+  s_514e54badbb521::t_ea03bb26dc6461 409-413,415-422
+  s_514e54badbb521::t_7ca1cf89956dbf 414
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_6440b1d7b324d1 277-278,440-441
+  s_514e54badbb521::t_171ce1a7cedf70 553-555
+  s_514e54badbb521::t_a1d19f5a9448a2 37-38,133-134,260-276,279-332,334-343,345-439,442-552,556-688
+  s_514e54badbb521::t_76a3890c774b06 333,344
+docs/openapi.yaml
+  s_514e54badbb521::t_ea03bb26dc6461 512-516,519-524
+resources/daemon/server.py
+  s_514e54badbb521::t_a9429052ab5a32 28,687
+  s_514e54badbb521::t_edb3f8fae9db8f 185-188,204,248
+tests/test_server.py
+  s_514e54badbb521::t_a3356a4973d6f6 955,1102
+resources/daemon/db.py
+  s_514e54badbb521::t_171ce1a7cedf70 645-649,651-653,655-664,965,1137-1140,1358,1818-1821,2048,2052-2057,2131-2132,2134-2146
+  s_514e54badbb521::t_aab8854adec696 650,2335-2372,2848,2851-2853,2868,2873,2888-2889,2891,3229,3246,3303
+  s_514e54badbb521::t_71c6ea0f8efbb1 654,2133
+resources/daemon/media_roots.py
+  s_514e54badbb521::t_bfbd74492ac586 1-29
+resources/daemon/threads.py
+  s_514e54badbb521::t_bfbd74492ac586 38-79
+  s_514e54badbb521::t_f67eed3604ca1b 7,91,94,129
+resources/daemon/worker.py
+  s_514e54badbb521::t_edb3f8fae9db8f 18
+  s_514e54badbb521::t_f67eed3604ca1b 285,288,461,523-524,713-733,1299,1302,1346
+resources/daemon/handler.py
+  s_514e54badbb521::t_edb3f8fae9db8f 333
+tests/test_db_job_kinds.py
+  s_514e54badbb521::t_016ae53ffd2bbf 406-407
+tests/test_threads.py
+  s_514e54badbb521::t_6c00c3f4f93ebc 693
+tests/test_interrupted_requeue.py
+  s_514e54badbb521::t_b1723d617c490d 224
+tests/test_daemon.py
+  s_514e54badbb521::t_a3356a4973d6f6 2096
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9ef8ace936023e6afb55ec2ee3f916599ede6a6b",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
