@@ -33,7 +33,6 @@ from resources.daemon.threads import (
   StorageJanitorThread,
 )
 from resources.daemon.worker import ABORT_CANCELLED, ABORT_SHUTDOWN, WorkerPool, kill_process_tree
-from resources.yamlconfig import cfg_getpath
 
 # Shutdown/restart drain: wait for in-flight conversions for the job timeout
 # plus this grace, or SHUTDOWN_MAX_DRAIN_SECONDS when no job timeout is set.
@@ -145,7 +144,6 @@ class DaemonServer(ThreadingHTTPServer):
     self.auth = AuthSettings(self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts)
     self.stale_seconds = stale_seconds
     self.node_id = resolve_node_id()
-    self.detected_hwaccel: str = ""
     # What the startup hardware check found: unknown (None) until it finishes. The heartbeat and the
     # workers read it live, so a result that arrives after they started still reaches them.
     self.hardware = NodeHardware()
@@ -250,7 +248,6 @@ class DaemonServer(ThreadingHTTPServer):
       logger=logger,
       started_at=self.started_at,
       version=_VERSION,
-      hwaccel=self.detected_hwaccel,
       log_ttl_days=self.path_config_manager.log_ttl_days,
       node_name=self.node_id,
       media_roots=self.media_root_monitor,
@@ -743,6 +740,7 @@ class DaemonServer(ThreadingHTTPServer):
     execv runs, leaving the process stopped instead of restarted. It sets
     ``restart_requested`` and main() calls exec_restart() on the main thread.
     """
+    self.hardware.cancel()
     self.logger.info("Graceful restart — waiting for active conversions to finish...")
     self.restart_requested = True
     self._stop_and_drain("restarting")
@@ -790,7 +788,7 @@ def start_hardware_check(server, path_config_manager, ffmpeg_dir, log, name="har
 
   def run():
     try:
-      server.detected_hwaccel = validate(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
+      validate(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
     except Exception as exc:
       log.warning("Hardware check failed unexpectedly (%s). This node advertises no hardware." % type(exc).__name__)
       server.hardware.complete()

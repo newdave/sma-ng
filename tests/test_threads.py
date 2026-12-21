@@ -674,7 +674,7 @@ class TestHeartbeatThread:
     assert ht.running is False
     assert ht._stop_event.is_set()
 
-  def test_heartbeat_called_with_version_and_hwaccel(self):
+  def test_heartbeat_called_with_version_and_hardware(self):
     db = mock.MagicMock()
     db.is_distributed = True
     db.heartbeat.return_value = None
@@ -692,7 +692,7 @@ class TestHeartbeatThread:
       logger=log,
       started_at=None,
       version="1.2.3",
-      hwaccel="nvenc",
+      hardware=mock.MagicMock(**{"display.return_value": "nvenc", "backends.return_value": ["nvenc"]}),
       log_ttl_days=7,
     )
 
@@ -702,7 +702,9 @@ class TestHeartbeatThread:
 
     ht._stop_event.wait = fake_wait
     ht.run()
-    db.heartbeat.assert_called_once_with("test-node", "127.0.0.1", 2, None, version="1.2.3", hwaccel="nvenc", node_name=None, capabilities="job-kinds-v1", missing_roots=None, hwaccel_backends=None)
+    db.heartbeat.assert_called_once_with(
+      "test-node", "127.0.0.1", 2, None, version="1.2.3", hwaccel="nvenc", node_name=None, capabilities="job-kinds-v1", missing_roots=None, hwaccel_backends=["nvenc"]
+    )
 
   def test_cleanup_old_logs_called_when_log_ttl_days_set(self):
     db = mock.MagicMock()

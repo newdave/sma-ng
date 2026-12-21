@@ -675,9 +675,10 @@ _JOB_PROFILE_SQL = r"""COALESCE(NULLIF(jobs.request_profile, ''), substring(jobs
 # The hardware backend a job needs, from a JSON {profile: backend} parameter; NULL when its profile needs none.
 _JOB_REQUIRED_BACKEND_SQL = "(%s::jsonb ->> " + _JOB_PROFILE_SQL + ")"
 # A peer that can run the job's required backend: it advertises it. A NULL column (an older node) is unknown
-# and does not count; a job that needs nothing is open to every peer. Appended to _ELIGIBLE_PEER_SQL only when
-# some profile requires hardware, with the JSON parameter after the stale seconds.
-_PEER_CAN_RUN_SQL = " AND COALESCE(" + _JOB_REQUIRED_BACKEND_SQL + " = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])), TRUE)"
+# and does not count; a job that needs nothing is open to every peer. That needs its own test, because
+# NULL = ANY('{}') is FALSE, not NULL. Appended to _ELIGIBLE_PEER_SQL only when some profile requires hardware,
+# with the JSON parameter after the stale seconds.
+_PEER_CAN_RUN_SQL = " AND (SELECT q.b IS NULL OR q.b = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])) FROM (SELECT " + _JOB_REQUIRED_BACKEND_SQL + " AS b) q)"
 
 
 def _eligible_peer(node_id, stale_seconds, profile_hardware):

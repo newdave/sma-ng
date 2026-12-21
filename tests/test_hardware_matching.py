@@ -221,7 +221,6 @@ class TestServerWiring:
     server.logger = mock.MagicMock()
     server._cli_ffmpeg_dir = None
     server.worker_pool = mock.MagicMock()
-    server.detected_hwaccel = ""
     return server
 
   def test_a_reload_probes_off_the_calling_thread_and_resolves_the_ffmpeg_directory_when_it_runs(self):
@@ -234,7 +233,6 @@ class TestServerWiring:
       seen["hardware"] = hardware
       seen["ffmpeg_dir"] = ffmpeg_dir() if callable(ffmpeg_dir) else ffmpeg_dir
       ran.set()
-      return "qsv"
 
     with mock.patch("resources.daemon.server._validate_hwaccel", fake_validate):
       server._reprobe_hardware()
@@ -243,7 +241,6 @@ class TestServerWiring:
     assert seen["hardware"] is server.hardware
     assert seen["thread"] is not threading.main_thread()
     assert seen["ffmpeg_dir"] == "/pcm/bin"
-    assert server.detected_hwaccel == "qsv"
     server.worker_pool.notify.assert_called_once()
 
   def test_a_crashing_reload_check_is_caught_logged_once_and_still_wakes_the_workers(self):
@@ -316,15 +313,15 @@ class TestStartupCheckRunsInTheBackground:
     assert order.index(signal.SIGHUP) < order.index("check") or order.index(signal.SIGHUP) < order.index("serve")
     release.set()
 
-  def test_when_the_check_ends_the_result_is_stored_and_the_workers_are_woken(self):
+  def test_when_the_check_ends_the_workers_are_woken(self):
     import daemon as daemon_entry
 
     server = mock.MagicMock()
     server.hardware = NodeHardware()
-    with mock.patch("daemon._validate_hwaccel", return_value="qsv") as check:
+    with mock.patch("daemon._validate_hwaccel") as check:
       daemon_entry._start_hardware_check(server, mock.MagicMock(), None, mock.MagicMock()).join(timeout=5)
     check.assert_called_once()
-    assert server.detected_hwaccel == "qsv"
+    assert check.call_args.kwargs["hardware"] is server.hardware
     server.notify_workers.assert_called_once()
 
   def test_a_crashing_check_still_ends_with_a_known_empty_result_and_wakes_the_workers(self):
@@ -358,16 +355,18 @@ class TestShutdownDuringTheCheck:
     run.assert_called_once()
     assert hw.backends() is None
 
-  def test_the_server_shutdown_cancels_the_check(self):
+  @pytest.mark.parametrize("stop", ["shutdown", "graceful_restart"])
+  def test_stopping_or_restarting_the_server_cancels_the_check_before_the_drain(self, stop):
     from resources.daemon.server import DaemonServer
 
     server = object.__new__(DaemonServer)
     server.hardware = NodeHardware()
     server.logger = mock.MagicMock()
-    server._stop_and_drain = mock.MagicMock()
+    cancelled_at_drain = []
+    server._stop_and_drain = lambda action: cancelled_at_drain.append(server.hardware.cancelled())
     with mock.patch("http.server.HTTPServer.shutdown"):
-      server.shutdown()
-    assert server.hardware.cancelled()
+      getattr(server, stop)()
+    assert cancelled_at_drain == [True]
 
 
 class TestAnOlderCheckCannotOverwriteANewerResult:

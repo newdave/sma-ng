@@ -119,7 +119,6 @@ class HeartbeatThread(_StoppableThread):
     logger,
     started_at,
     version="",
-    hwaccel="",
     log_ttl_days=0,
     node_name=None,
     media_roots=None,
@@ -138,7 +137,6 @@ class HeartbeatThread(_StoppableThread):
     self.log = logger
     self.started_at = started_at
     self.version = version
-    self.hwaccel = hwaccel
     self.hardware = hardware  # NodeHardware filled by the startup check; read at every beat
     self.log_ttl_days = log_ttl_days
     self.node_name = node_name or None
@@ -168,7 +166,7 @@ class HeartbeatThread(_StoppableThread):
           self.worker_count,
           self.started_at,
           version=self.version,
-          hwaccel=self.hardware.display() if self.hardware is not None else self.hwaccel,
+          hwaccel=self.hardware.display() if self.hardware is not None else None,
           hwaccel_backends=self.hardware.backends() if self.hardware is not None else None,
           node_name=self.node_name,
           capabilities=job_kinds.CAPABILITY,

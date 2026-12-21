@@ -903,6 +903,43 @@ class TestPostgresGpuMatching:
     assert {n["node_id"]: n["hwaccel_backends"] for n in pg.get_cluster_nodes()} == {"node-q": ["qsv"]}
 
 
+@pytest.mark.parametrize("backends", [[], None], ids=["no-backends", "unknown-backends"])
+class TestPostgresOrdinaryJobNextToAGpuProfile:
+  """A job that needs no backend is open to every peer, although another profile requires one."""
+
+  def _nodes(self, pg, backends, **peer):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-p", backends, **peer)
+
+  def test_it_is_handed_over_to_the_peer(self, pg, backends):
+    self._nodes(pg, backends)
+    jid = _add(pg, 1, "lq")[0]
+    job = _claim_hw(pg, 1, "node-a", ["qsv"])
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"], profile_hardware=_NEEDS_QSV) == "handed_over"
+
+  def test_a_node_missing_its_root_leaves_it_to_the_peer(self, pg, backends):
+    self._nodes(pg, backends, missing_roots=[])
+    jid = _add(pg, 1, "lq")[0]
+    assert _claim_hw(pg, 1, "node-a", ["qsv"], missing_roots=["/m"]) is None
+    assert _claim_hw(pg, 2, "node-p", backends)["id"] == jid
+
+  def test_a_node_that_tried_it_leaves_it_to_the_peer(self, pg, backends):
+    self._nodes(pg, backends)
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-a")
+    assert _claim_hw(pg, 1, "node-a", ["qsv"]) is None
+    assert _claim_hw(pg, 2, "node-p", backends)["id"] == jid
+
+  def test_a_busy_node_leaves_it_to_the_idle_peer(self, pg, backends):
+    self._nodes(pg, backends)
+    _add(pg, 1, "running")
+    assert _claim_hw(pg, 1, "node-a", ["qsv"])
+    _claimed_ago(pg, "node-p", 1)
+    jid = _add(pg, 1, "lq")[0]
+    assert _claim_hw(pg, 2, "node-a", ["qsv"]) is None
+    assert _claim_hw(pg, 3, "node-p", backends)["id"] == jid
+
+
 class TestPostgresGpuHandover:
   def _handover(self, pg, node, jid):
     job = pg.get_job(jid)

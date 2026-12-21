@@ -1342,6 +1342,7 @@ class TestDaemonServerGracefulRestart:
     mock_pool = MagicMock()
     mock_pool._workers = []
     server.worker_pool = mock_pool
+    server.hardware = MagicMock()
     server.heartbeat_thread = MagicMock()
     server.scanner_thread = MagicMock()
     server.recycle_cleaner_thread = MagicMock()
