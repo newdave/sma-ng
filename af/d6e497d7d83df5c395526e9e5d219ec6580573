@@ -1,0 +1,29 @@
+resources/daemon/db.py
+  s_514e54badbb521::t_b9f17200a2fe9c 2070-2074
+  s_514e54badbb521::t_140523cf582168 2176-2177,2180,2357-2365,2386-2390,2393
+docs/daemon.md
+  s_514e54badbb521::t_8bc36918339e77 1342-1343,1355-1358
+docs/troubleshooting.md
+  s_514e54badbb521::t_8bc36918339e77 423-427
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_9987c8651b3f5e 16,312-342
+tests/test_server.py
+  s_514e54badbb521::t_9987c8651b3f5e 431,469,475-525
+  s_514e54badbb521::t_5f32c5748a8381 526-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "afd6e497d7d83df5c395526e9e5d219ec6580573",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
