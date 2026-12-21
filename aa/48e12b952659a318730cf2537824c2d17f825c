@@ -1,0 +1,76 @@
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_afc008f3049e28 776-970,973-975,977-1010
+  s_514e54badbb521::t_74dabd7bfa2e58 971-972,976
+resources/daemon/threads.py
+  s_514e54badbb521::t_64409a1656699a 91,105,127-128
+daemon.py
+  s_514e54badbb521::t_3c5495591f59a6 330
+setup/sma-ng.yml.sample
+  s_514e54badbb521::t_f67e86c21cff72 390-392
+docs/openapi.yaml
+  s_514e54badbb521::t_8831b57105772f 525-539
+resources/daemon/db.py
+  s_514e54badbb521::t_ae86c0ab69d83d 668-691,2108-2109,2113-2118,2198-2201,2205,2208-2209
+  s_514e54badbb521::t_a401184c697fc8 1005-1006,1032,1034-1036,1184-1193,1414,1878-1879,2216,2221,2411-2435,2440-2441,2458,2460-2461,2956,2962-2966,2981,2986,3002-3003,3005-3017
+  s_514e54badbb521::t_2fc0525f692c2e 1016-1019,1022,1024
+  s_514e54badbb521::t_9421f4ec42fbe6 692
+tests/test_server.py
+  s_514e54badbb521::t_3300994f027ac3 531-538,1242,1248,1253,1256-1258,1265-1275,1277-1278,1281,1283-1284,1287-1288,1291-1299,1304,1306-1307,1309,1311
+  s_514e54badbb521::t_a453961e5ddea9 298,307-308
+  s_514e54badbb521::t_e5de5aa9bf64f0 170-180,184-185,187,189,192,194-195,197,200-201,203,206-215,217-219,221-222,224-225,227-260,263,266,271,273-276,279,281-292,294,296-297,299-300,302,304,306,309
+  s_514e54badbb521::t_f2a1c1508fc918 20-21
+resources/daemon/config.py
+  s_514e54badbb521::t_15cb86b40d009f 559-565
+  s_514e54badbb521::t_a82eaea3915904 15
+tests/test_hardware_matching.py
+  s_514e54badbb521::t_ccf38c69d533e4 199,204,209,212-229
+  s_514e54badbb521::t_687d0548fb3615 1-198,200-203,205-208,210-211
+scripts/generate_sma_ng_sample.py
+  s_514e54badbb521::t_f67e86c21cff72 221-222,225-231
+docs/daemon.md
+  s_514e54badbb521::t_8831b57105772f 1370,1372-1395
+  s_514e54badbb521::t_e8ea6ebb1d699b 1371
+docs/troubleshooting.md
+  s_514e54badbb521::t_e0b3f1d39898b5 335
+  s_514e54badbb521::t_8831b57105772f 334,336-347,356
+docs/hardware-acceleration.md
+  s_514e54badbb521::t_a6e4b1b0f9c716 12
+resources/daemon/hardware.py
+  s_514e54badbb521::t_15cb86b40d009f 1-73
+tests/test_db_job_kinds.py
+  s_514e54badbb521::t_49084f1179008f 406-408
+resources/daemon/handler.py
+  s_514e54badbb521::t_edd80788d8baf8 729-750
+resources/config_schema.py
+  s_514e54badbb521::t_15cb86b40d009f 402-412,729-732,754-764
+  s_514e54badbb521::t_f957d05a2ce42e 765
+docs/configuration.md
+  s_514e54badbb521::t_8831b57105772f 810-830
+tests/test_threads.py
+  s_514e54badbb521::t_49084f1179008f 693
+resources/daemon/worker.py
+  s_514e54badbb521::t_64409a1656699a 287,290,448,450,469-470,484-488,737,1315,1318,1366
+resources/daemon/server.py
+  s_514e54badbb521::t_5b2bd7ca56d482 851
+  s_514e54badbb521::t_64409a1656699a 19-20,148-150,211,256,546-562,588
+  s_514e54badbb521::t_d869cee8514df6 24,769-770,772-777,782,784-785,788-789,792-793,796,807-809,816,818-820,822-850,852-860
+  s_514e54badbb521::t_efc7fb90f0b4a6 805
+docs/cluster-operations.md
+  s_514e54badbb521::t_8831b57105772f 171-176,275-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aa48e12b952659a318730cf2537824c2d17f825c",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
