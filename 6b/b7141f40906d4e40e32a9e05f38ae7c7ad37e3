@@ -1,0 +1,27 @@
+docs/troubleshooting.md
+  s_514e54badbb521::t_a0b1ac58c720de 358-359,367-373
+tests/test_threads.py
+  s_514e54badbb521::t_7b41e414b25de3 7,9-11,1602-1645
+resources/daemon/threads.py
+  s_514e54badbb521::t_a0b1ac58c720de 80-92,101,127
+docs/cluster-operations.md
+  s_514e54badbb521::t_a0b1ac58c720de 267-280,305
+docs/daemon.md
+  s_514e54badbb521::t_a0b1ac58c720de 1356-1365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6bb7141f40906d4e40e32a9e05f38ae7c7ad37e3",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
