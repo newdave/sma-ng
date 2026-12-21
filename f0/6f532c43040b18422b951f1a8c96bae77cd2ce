@@ -1,0 +1,38 @@
+tests/test_server.py
+  s_514e54badbb521::t_22732633cb8781 352,413
+  s_514e54badbb521::t_ab50d1a8e061ee 378
+  s_514e54badbb521::t_6f5b1ddf51aa83 295,343,346,351,362-377,379-412,414-428
+  s_514e54badbb521::t_63640cbd7465c1 429-430
+tests/test_hardware_matching.py
+  s_514e54badbb521::t_6f5b1ddf51aa83 61,192,198,201-206,213,215,220,223-234,349-351,353-354,357-361,363-370,374-375,377-380,382-384,386,391
+  s_514e54badbb521::t_78032d00f936aa 12,59-60,355-356,362,371,376,381,387-389,392-394
+  s_514e54badbb521::t_c998c45da03f4b 352,372-373,385,390,395-396
+daemon.py
+  s_514e54badbb521::t_3cb252f5147d33 47,156-157
+docs/troubleshooting.md
+  s_514e54badbb521::t_ab50d1a8e061ee 341-344
+resources/daemon/hardware.py
+  s_514e54badbb521::t_3cb252f5147d33 6,8,19-21,33,38,72-73,75-83,87-116,153
+docs/daemon.md
+  s_514e54badbb521::t_ab50d1a8e061ee 1372-1384,1387-1391
+resources/daemon/server.py
+  s_514e54badbb521::t_3cb252f5147d33 24,548,550-553,555-561,770-774,779-802,806-816,820-821,823,829-830,833,836,838,840,843-873
+docs/hardware-acceleration.md
+  s_514e54badbb521::t_ab50d1a8e061ee 359-362,365-366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f06f532c43040b18422b951f1a8c96bae77cd2ce",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
