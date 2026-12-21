@@ -1,0 +1,43 @@
+resources/config_schema.py
+  s_514e54badbb521::t_cd74db253fd477 707,719-721
+  s_514e54badbb521::t_3b82b655f3d193 706,713-717
+  s_514e54badbb521::t_dc0b21e8a54d7a 1097-1100
+docs/configuration.md
+  s_514e54badbb521::t_b2b16a89fa1dd9 782,784-787,792-796,812-813,821-823,829-830,862-863,901-903
+docs/daemon.md
+  s_514e54badbb521::t_b2b16a89fa1dd9 1031-1032,1036-1040
+  s_514e54badbb521::t_68b7aead3b77cf 1020-1022,1033
+  s_514e54badbb521::t_99a50f58a146e4 1024-1026
+  s_514e54badbb521::t_172cf5043b9854 1023,1034-1035
+resources/daemon/db.py
+  s_514e54badbb521::t_beff708d3aaafe 406-407,438-478,480,484-487,490-494,499,944,950-952,2018,2026-2029,2031-2034,2080,2083-2085
+resources/daemon/config.py
+  s_514e54badbb521::t_3b82b655f3d193 547-558,563
+resources/daemon/worker.py
+  s_514e54badbb521::t_3b82b655f3d193 438,444,449,454
+scripts/generate_sma_ng_sample.py
+  s_514e54badbb521::t_ce38eaa3822140 53-56
+setup/sma-ng.yml.sample
+  s_514e54badbb521::t_ce38eaa3822140 367
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_8174031d45dd67 10,13,185-232
+  s_514e54badbb521::t_36a4f10988e06f 1-9,11-12,14-184
+docs/cluster-operations.md
+  s_514e54badbb521::t_b2b16a89fa1dd9 238-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c090a7d3c157e5c6efee7d48804bc428583bfb91",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
