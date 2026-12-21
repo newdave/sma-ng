@@ -1,0 +1,70 @@
+resources/daemon/db.py
+  s_514e54badbb521::t_171ce1a7cedf70 645-649,651,664-668,673-677,978,1152-1154,1372,1832-1835,2062,2067,2071-2072,2146-2147,2150-2160
+  s_514e54badbb521::t_aab8854adec696 650,2351-2353,2356-2371,2373-2387,2863,2866-2868,2883,2888,2903-2904,2906,3244,3261,3318
+  s_514e54badbb521::t_fbf16057496e90 652-663,669-672,979,1151,2063,2068-2070,2149,2161,2350,2372
+  s_514e54badbb521::t_71c6ea0f8efbb1 2148
+  s_514e54badbb521::t_0991e09cb73a30 2354-2355
+tests/test_db_job_kinds.py
+  s_514e54badbb521::t_016ae53ffd2bbf 406-407
+tests/test_threads.py
+  s_514e54badbb521::t_6c00c3f4f93ebc 693
+docs/daemon.md
+  s_514e54badbb521::t_f499fdb43a3e21 1334-1342,1348,1351-1353,1358-1365
+  s_514e54badbb521::t_97800cb5d8e93a 1343-1347,1349-1350,1354-1357
+resources/daemon/worker.py
+  s_514e54badbb521::t_0991e09cb73a30 286,289,464,726,1303,1307,1352
+  s_514e54badbb521::t_edb3f8fae9db8f 18
+  s_514e54badbb521::t_f67eed3604ca1b 285,290,463,526-527,716-725,727-736,1302,1306,1351
+tests/test_server.py
+  s_514e54badbb521::t_a3356a4973d6f6 955,1102
+resources/daemon/media_roots.py
+  s_514e54badbb521::t_bfbd74492ac586 1-29
+docs/troubleshooting.md
+  s_514e54badbb521::t_ea03bb26dc6461 409-413,415-416,418,424-425
+  s_514e54badbb521::t_7ca1cf89956dbf 414
+  s_514e54badbb521::t_97800cb5d8e93a 417,419-421
+  s_514e54badbb521::t_cc8bfe547321a8 422-423
+resources/daemon/threads.py
+  s_514e54badbb521::t_f67eed3604ca1b 7,91,94,129
+  s_514e54badbb521::t_bfbd74492ac586 38-79
+tests/test_interrupted_requeue.py
+  s_514e54badbb521::t_b1723d617c490d 224
+resources/daemon/server.py
+  s_514e54badbb521::t_a9429052ab5a32 28,688
+  s_514e54badbb521::t_edb3f8fae9db8f 185-188,204,249
+  s_514e54badbb521::t_0991e09cb73a30 205
+tests/test_daemon.py
+  s_514e54badbb521::t_a3356a4973d6f6 2096
+tests/test_handler.py
+  s_514e54badbb521::t_c576fbf1cd1044 3649-3653,3655-3659
+  s_514e54badbb521::t_cc8bfe547321a8 3654
+docs/openapi.yaml
+  s_514e54badbb521::t_ea03bb26dc6461 512-514,519-524
+  s_514e54badbb521::t_5f2f72557eb799 515-516
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_a1d19f5a9448a2 37-38,133-134,260-276,279-332,334-343,345-388,390,392-400,423-432,443-450,464-483,486-596,600-630,644-745
+  s_514e54badbb521::t_6440b1d7b324d1 277-278,484-485
+  s_514e54badbb521::t_171ce1a7cedf70 597-599
+  s_514e54badbb521::t_2d868403800b10 9,389,391,401-422,433-442,451-463,631-643
+  s_514e54badbb521::t_76a3890c774b06 333,344
+docs/cluster-operations.md
+  s_514e54badbb521::t_ea03bb26dc6461 166-170,269
+resources/daemon/handler.py
+  s_514e54badbb521::t_edb3f8fae9db8f 333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "05a5828d09d81feeef51700cac44a10beb43201f",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
