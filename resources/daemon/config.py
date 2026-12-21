@@ -12,6 +12,7 @@ from resources.config_loader import ConfigError, ConfigLoader
 from resources.config_schema import SmaConfig
 from resources.daemon.constants import DEFAULT_PROCESS_CONFIG, LOGS_DIR
 from resources.daemon.context import JobContextFilter
+from resources.daemon.hardware import profile_requirements
 from resources.log import LOG_BACKUP_COUNT, LOG_MAX_BYTES, JSONFormatter, getLogger
 
 log = getLogger("DAEMON")
@@ -544,11 +545,30 @@ class PathConfigManager:
     Read by ``claim_next_job`` to skip pending jobs whose profile already
     has its cap-many running peers across the cluster.
     """
+    return self._profile_caps("max_concurrent")
+
+  def profile_node_concurrency_caps(self) -> dict[str, int]:
+    """Return ``{profile_name: max_concurrent_per_node}`` for every profile
+    with a positive per-node cap; None / <=0 means unlimited.
+
+    Read by ``claim_next_job`` to skip pending jobs whose profile already
+    has its cap-many running peers on the claiming node.
+    """
+    return self._profile_caps("max_concurrent_per_node")
+
+  def profile_hardware_requirements(self) -> dict[str, str]:
+    """Return ``{profile_name: backend}`` for every profile with ``requires-gpu``; absent means any node.
+
+    Read by ``claim_next_job`` so a node claims such a job only when it advertises the backend.
+    """
+    return profile_requirements(self._cfg) if self._cfg is not None else {}
+
+  def _profile_caps(self, field: str) -> dict[str, int]:
     if self._cfg is None or self._cfg.profiles is None:
       return {}
     caps: dict[str, int] = {}
     for name, overlay in self._cfg.profiles.items():
-      cap = getattr(overlay, "max_concurrent", None)
+      cap = getattr(overlay, field, None)
       if cap and cap > 0:
         caps[name] = int(cap)
     return caps

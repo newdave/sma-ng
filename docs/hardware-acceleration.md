@@ -9,6 +9,7 @@ Everything else is derived from it, so `gpu: qsv` on its own is enough to enable
 | `codec`, `codec-parameters`, `preset`, `global-quality` | `base.video` | Encoder choice and tuning |
 | `qsv:` and `vaapi:` subblocks | `base.video` and `base.hdr` | Encoder-specific options, used only by the matching encoder |
 | `hwaccels`, `hwaccel-decoders`, `hwdevices`, `hwaccel-output-format` | `base.converter` | Hardware decode and device settings |
+| `requires-gpu` | `profiles.<name>` | Optional: the profile's jobs run only on nodes whose startup check of that backend passed; see [Hardware matching](daemon.md#hardware-matching) |
 | `fallback-policy` | `base.converter` | How far a failed hardware encode may fall back; see [below](#fallback-policy-replaces-the-deprecated-boolean-software-fallback) |
 
 When `gpu` is set, SMA-NG fills any of the four `base.converter` hardware settings that you left empty, and it
@@ -354,19 +355,19 @@ bitrate target. On Intel Macs FFmpeg does not support `-q:v`, so SMA-NG always s
 
 ## Startup Validation
 
-The daemon is designed to run a short test encode for each hardware backend that a loaded config uses (the H.264
-encoder of that backend). A failed test logs a warning, and startup continues. This check does not currently run
-for configs written in YAML, so you will not see these lines today; use `GET /health` and the capability probe
-below to check the hardware instead. The messages are:
+The daemon runs a short test encode for each hardware backend that the loaded config uses (the H.264 encoder of that
+backend), with the ffmpeg binary (`converter.ffmpeg`) and the device (`converter.hwdevices`) that conversions use. A
+profile that overrides either is tested with its own values, and the backend is advertised only if every binary and
+device pair passed. A failed test logs one warning with the profiles affected and the first line of ffmpeg's error,
+the node does not advertise that backend, and startup continues. The messages are:
 
 ```text
-Hardware encoder 'h264_qsv' validated OK
-Hardware encoder 'h264_qsv' (from config sma-ng.yml) does not appear to be available. Conversions may fail. Check driver/SDK installation.
+Hardware encoder 'h264_qsv' validated OK for profile(s) base on device '/dev/dri/renderD128'
+Hardware encoder 'h264_qsv' does not appear to be available for profile(s) base, so this node will not advertise qsv. ffmpeg said: ...
 ```
 
-When it does run, the check is synchronous: it starts after the daemon logs that it is ready to accept
-connections and before the server begins serving, with a timeout of 15 seconds per probe, so it can delay the
-first request.
+The check runs on a background thread right after the daemon starts serving, so it never delays the first request.
+A configuration reload tries failed backends again. See [Hardware matching](daemon.md#hardware-matching).
 
 Use `python daemon.py --smoke-test` to verify that every configured `sma-ng.yml` loads and generates options
 before you start the server.

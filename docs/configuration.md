@@ -779,16 +779,21 @@ must restate everything it wants to keep. Sections the profile omits inherit fro
 The `audio.universal-audio` shortcut works inside a profile: `profiles.<name>.audio.universal-audio: false`
 disables the extra stream for that profile even when `base.audio.universal.enabled` is `true`.
 
-### profiles.\<name\>.max-concurrent
+### profiles.\<name\>.max-concurrent and max-concurrent-per-node
 
-Optional cluster-wide cap on the number of jobs with this profile that
-may run simultaneously. Enforced at claim time by the daemon's
-`claim_next_job` against the live `jobs` table — when the cap is reached
-a pending job with this profile is skipped until a running peer finishes.
+Optional caps on the number of jobs with this profile that may run
+simultaneously. Enforced at claim time by the daemon's `claim_next_job`
+against the live `jobs` table — when a cap is reached a pending job with
+this profile is skipped until a running peer finishes.
 
 | Key | Type | Default | Notes |
 | ---------------- | ---- | ----------- | ---------------------------------------------------------------------- |
 | `max-concurrent` | int | unlimited | `null` or `<=0` disables the cap. Counted across every daemon node. |
+| `max-concurrent-per-node` | int | unlimited | `null` or `<=0` disables the cap. Counted only among the jobs running on the claiming node. |
+
+With `max-concurrent: 1` one job of the profile runs across the whole
+cluster; with `max-concurrent-per-node: 1` each node runs one. Both caps
+compose — the tighter wins.
 
 Typical use is the 4K HDR profile (`hq`), where running multiple
 transcodes in parallel saturates the GPU encoder and chews through the
@@ -802,10 +807,31 @@ profiles:
       max-bitrate: 18000
 ```
 
+### profiles.\<name\>.requires-gpu
+
+Optional hardware requirement for a profile. It names one backend (`nvenc`, `qsv`, `vaapi`, `vulkan` or
+`videotoolbox`) and an unknown name is rejected when the config loads. Unset (the default) means any node.
+
+```yaml
+profiles:
+  hq:
+    requires-gpu: qsv
+```
+
+A node claims a job of this profile only when its startup check of that backend passed, so `hq` jobs never run on a
+node without a working QSV encoder. The requirement is never inferred from `video.gpu`: a profile that names no
+hardware keeps its software fallback and runs on every node. The job's profile is its request profile, or the
+`--profile` in its arguments for jobs queued before that column existed.
+
+A pending job that no `online`, approved node with workers can run stays pending: it is not failed, and the
+authenticated `/status` counts it in `pending_unrunnable`. A capable node that is offline, paused or draining leaves
+the job pending and does not count as able to run it. See [Hardware matching](daemon.md#hardware-matching) and
+[Hardware acceleration](hardware-acceleration.md).
+
 ### profiles.\<name\>.concurrency-cost + daemon.concurrency-budget
 
-`max-concurrent` enforces a hard per-profile slot count. Pair it (or
-replace it) with the **weighted-budget scheduler** when you want
+`max-concurrent` and `max-concurrent-per-node` enforce a hard per-profile
+slot count. Pair them (or replace them) with the **weighted-budget scheduler** when you want
 profiles to share a single per-node encoder-capacity ceiling:
 
 | Key | Where | Type | Default | Notes |
@@ -813,15 +839,16 @@ profiles to share a single per-node encoder-capacity ceiling:
 | `concurrency-cost` | per profile | int | `1` | Weight this profile carries against the budget. `<=0` is treated as `1`. |
 | `daemon.concurrency-budget` | per node | int | `daemon.workers` | Per-node ceiling. `null` / `<=0` resolves to `workers` so a zero-config install behaves identically to a no-budget deployment. |
 
-Semantics: every running job's `concurrency-cost` is summed. A new
-claim is refused when `sum + this_job.cost > budget`. The advisory
+Semantics: the `concurrency-cost` of every job running **on the claiming
+node** is summed; jobs on other nodes do not count, so every node has the
+full budget. A new claim is refused when `sum + this_job.cost > budget`. The advisory
 lock that serialises per-profile cap counting (see
 `docs/daemon.md` → "Profile concurrency caps") also serialises the
 cost-sum, so two concurrent claims can't both pass the budget check
 on the same available slot.
 
-Both gates compose — the tighter wins. Use `max-concurrent` for caps
-that are *not* encoder-driven (e.g. "never two hq because the
+Both gates compose — the tighter wins. Use `max-concurrent` (cluster-wide)
+or `max-concurrent-per-node` for caps that are *not* encoder-driven (e.g. "never two hq because the
 output-disk janitor can't keep up"); use `concurrency-cost` +
 `concurrency-budget` for the encoder-bandwidth share. They live side by
 side on the same profile.
@@ -853,8 +880,8 @@ effective daemon concurrency budget (<M>)`).
 
 ### profiles.\<name\>.priority-weight
 
-`max-concurrent` and `concurrency-cost` decide *which* jobs are
-claimable. `priority-weight` decides *what order* the claimable ones
+`max-concurrent`, `max-concurrent-per-node` and `concurrency-cost`
+decide *which* jobs are claimable. `priority-weight` decides *what order* the claimable ones
 get picked up in. Defaults to `0` (no bias); positive values pull a
 profile forward in the queue, negative values push it back.
 
@@ -892,8 +919,9 @@ was bumped to `+20` lands an effective priority of `+10` — beating
 every default-weight peer regardless of profile.
 
 Weight composes only with ordering, never with eligibility. A
-high-weighted profile that is at-cap (`max-concurrent`) or
-over-budget (`concurrency-cost > budget - Σ running`) is still
+high-weighted profile that is at-cap (`max-concurrent` or
+`max-concurrent-per-node`) or over-budget
+(`concurrency-cost > budget - Σ running on this node`) is still
 skipped until a running peer finishes.
 
 ---

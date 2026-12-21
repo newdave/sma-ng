@@ -509,9 +509,43 @@ paths:
                     example: 2e26970
                   cluster:
                     type: array
-                    description: Authenticated only. One entry per known node, including its version and last-seen time
+                    description: >-
+                      Authenticated only. One entry per known node, including its version and last-seen time.
+                      PostgreSQL nodes also carry missing_roots: the scan paths and routing match prefixes the
+                      node cannot see (an empty list when none is missing, including until the node's first
+                      check finishes; null from a node that has not reported).
                     items:
                       type: object
+                      properties:
+                        missing_roots:
+                          type: array
+                          nullable: true
+                          items:
+                            type: string
+                        hwaccel_backends:
+                          type: array
+                          nullable: true
+                          description: >-
+                            PostgreSQL nodes: the hardware backends (nvenc, qsv, vaapi, vulkan, videotoolbox) whose
+                            startup check passed. An empty list means none passed; null means not known yet or a
+                            node on a previous version, which never counts as capable.
+                          items:
+                            type: string
+                        last_claim_attempt:
+                          type: string
+                          format: date-time
+                          nullable: true
+                          description: >-
+                            PostgreSQL nodes: when a worker of the node last tried to claim a job, updated at most
+                            every 5 seconds. Busy nodes leave jobs only to an idle node that tried within the last
+                            30 seconds. The Unix epoch means the node has not tried yet. Null means a node on a
+                            previous version, which counts as claiming.
+                  pending_unrunnable:
+                    type: integer
+                    description: >-
+                      Authenticated only. Pending jobs whose profile sets requires-gpu for a backend no online,
+                      approved node with workers advertises. They stay pending. Omitted when it cannot be read.
+                    example: 0
                   jobs:
                     $ref: "#/components/schemas/JobStats"
 

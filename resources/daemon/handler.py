@@ -330,6 +330,7 @@ def _public_job(job):
   for column in (*JOB_OUTPUT_COLUMNS, "ffmpeg_stderr"):
     job.pop(column, None)
   job.pop("claim_token", None)  # internal ownership state
+  job.pop("unavailable_nodes", None)  # node ids stay out of job responses
   _add_size_change(job)
   return job
 
@@ -725,10 +726,28 @@ class WebhookHandler(BaseHTTPRequestHandler):
     # Top-level version/commit describe the local node answering this request;
     # per-node build info for other cluster members is carried in each
     # `cluster[]` entry via the heartbeat.
-    self.send_json_response(
-      200,
-      {"version": self.server.version, "commit": self.server.commit, "cluster": nodes, "jobs": stats},
-    )
+    payload = {"version": self.server.version, "commit": self.server.commit, "cluster": nodes, "jobs": stats}
+    unrunnable = self._count_pending_unrunnable()
+    if unrunnable is not None:
+      payload["pending_unrunnable"] = unrunnable
+    self.send_json_response(200, payload)
+
+  def _count_pending_unrunnable(self):
+    """Pending jobs that need hardware no online, approved node advertises; None when it cannot be read.
+
+    They stay pending, not failed. A capable node that is offline, paused or draining does not count as able
+    to run them.
+    """
+    try:
+      count = self.server.job_db.count_pending_unrunnable(
+        self.server.path_config_manager.profile_hardware_requirements(),
+        hardware_backends=self.server.hardware.backends(),
+        stale_seconds=self.server.stale_seconds,
+      )
+      return count if isinstance(count, int) else None
+    except Exception:
+      self.server.logger.warning("Could not count the pending jobs no node can run", exc_info=True)
+      return None
 
   def _get_jobs(self, query):
     status = query.get("status", [None])[0]

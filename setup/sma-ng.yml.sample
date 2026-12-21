@@ -385,6 +385,11 @@ profiles:
       max-channels: 2
   hq:
     max-concurrent: 1
+    # Per-node cap: at most this many hq jobs run on each node (uncomment to use; max-concurrent caps the cluster).
+    # max-concurrent-per-node: 1
+    # Run hq jobs only on nodes whose startup check of this backend passed (uncomment to use): nvenc, qsv, vaapi, vulkan
+    # or videotoolbox. Unset means any node. Jobs no online node can run stay pending and are counted in /status.
+    # requires-gpu: qsv
     concurrency-cost: 6
     priority-weight: -10
     video:

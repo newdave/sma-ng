@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -403,7 +404,8 @@ def _effective_profile(row):
 
 def _profiles_at_cap(conn, profile_caps, *, is_sqlite):
   """Return the set of profile names whose running-job count already meets
-  or exceeds the configured ``max_concurrent`` cap.
+  or exceeds the configured ``max_concurrent`` cap. The per-node
+  ``max_concurrent_per_node`` cap is :func:`_profiles_at_node_cap`.
 
   ``profile_caps`` is the ``{profile: cap}`` dict produced by
   ``PathConfigManager.profile_concurrency_caps``. Empty/None → no caps,
@@ -434,36 +436,68 @@ def _profiles_at_cap(conn, profile_caps, *, is_sqlite):
   return {name for name, cap in profile_caps.items() if running.get(name, 0) >= cap}
 
 
-def _budget_exhausted_profiles(conn, profile_costs, budget, *, is_sqlite):
-  """Return the set of profile names whose ``concurrency-cost`` would
-  push the cluster-wide running cost-sum over ``budget`` if claimed now.
+def _running_profile_rows(conn, node_id, *, is_sqlite):
+  """Return ``(request_profile, args)`` for running jobs on *node_id*.
 
-  ``profile_costs`` is the ``{profile: cost}`` dict produced by
-  :meth:`resources.daemon.config.PathConfigManager.profile_concurrency_costs`.
-  ``budget`` is the per-node integer ceiling. Empty/None costs or
-  non-positive budget → no work performed; returns an empty set so the
-  caller can union with ``_profiles_at_cap`` and skip the filter when
-  neither cap mechanism applies.
-
-  Counts every ``status=running`` row's cost using
-  :func:`_effective_profile` so legacy NULL-``request_profile`` rows
-  contribute. Rows whose effective profile isn't in ``profile_costs``
-  count as cost=1 — same as the schema default; matches the operator
-  mental model that "an unweighted job still occupies a slot".
+  Rows with a NULL ``node_id`` have no known owner, so they count for every
+  node (the old cluster-wide behaviour for them). ``node_id=None`` counts
+  every running job.
   """
-  if not profile_costs or not budget or budget <= 0:
-    return set()
   param_q = "?" if is_sqlite else "%s"
   sql = "SELECT request_profile, args FROM jobs WHERE status = " + param_q
   params = [STATUS_RUNNING]
+  if node_id is not None:
+    sql += " AND (node_id = " + param_q + " OR node_id IS NULL)"
+    params.append(node_id)
   if is_sqlite:
-    rows = conn.execute(sql, params).fetchall()
-  else:
-    with conn.cursor() as cur:
-      cur.execute(sql, params)
-      rows = cur.fetchall()
+    return conn.execute(sql, params).fetchall()
+  with conn.cursor() as cur:
+    cur.execute(sql, params)
+    return cur.fetchall()
+
+
+def _profiles_at_node_cap(conn, node_caps, node_id, *, is_sqlite):
+  """Return the set of profile names whose running-job count on *node_id*
+  already meets or exceeds the configured ``max_concurrent_per_node`` cap.
+
+  ``node_caps`` is the ``{profile: cap}`` dict produced by
+  ``PathConfigManager.profile_node_concurrency_caps``. Empty/None → no
+  work performed. Only this node's running jobs count (see
+  :func:`_running_profile_rows`); the cluster-wide ``max_concurrent`` cap
+  is :func:`_profiles_at_cap`.
+  """
+  if not node_caps:
+    return set()
+  running: dict[str, int] = {}
+  for r in _running_profile_rows(conn, node_id, is_sqlite=is_sqlite):
+    prof = _effective_profile(r)
+    if prof in node_caps:
+      running[prof] = running.get(prof, 0) + 1
+  return {name for name, cap in node_caps.items() if running.get(name, 0) >= cap}
+
+
+def _budget_exhausted_profiles(conn, profile_costs, budget, *, is_sqlite, node_id=None):
+  """Return the set of profile names whose ``concurrency-cost`` would
+  push the running cost-sum on *node_id* over ``budget`` if claimed now.
+
+  ``profile_costs`` is the ``{profile: cost}`` dict produced by
+  :meth:`resources.daemon.config.PathConfigManager.profile_concurrency_costs`.
+  ``budget`` is the per-node integer ceiling, so only jobs running on the
+  claiming node count; ``node_id=None`` counts every running job. Empty/None
+  costs or non-positive budget → no work performed; returns an empty set so
+  the caller can union with ``_profiles_at_cap`` and skip the filter when
+  neither cap mechanism applies.
+
+  Counts every running row's cost using :func:`_effective_profile` so
+  legacy NULL-``request_profile`` rows contribute. Rows whose effective
+  profile isn't in ``profile_costs`` count as cost=1 — same as the schema
+  default; matches the operator mental model that "an unweighted job still
+  occupies a slot". Rows with a NULL ``node_id`` count for every node.
+  """
+  if not profile_costs or not budget or budget <= 0:
+    return set()
   running_total = 0
-  for r in rows:
+  for r in _running_profile_rows(conn, node_id, is_sqlite=is_sqlite):
     prof = _effective_profile(r)
     running_total += int(profile_costs.get(prof, 1))
   remaining = int(budget) - running_total
@@ -607,6 +641,87 @@ def _owner_guard(node_id, placeholder, claim_token=None):
     sql += " AND claim_token = %s" % placeholder
     params += (claim_token,)
   return sql, params
+
+
+# Outcomes of hand_over_job: the job went back to pending for another node, no other node can
+# take it (the caller fails it as before), or the row is no longer this run's (write nothing).
+HANDOVER_DONE = "handed_over"
+HANDOVER_NO_PEER = "no_peer"
+HANDOVER_LOST = "lost"
+HANDOVER_REASON = "Path not visible on a node; handed to another node"
+
+# An approved peer with workers. Parameter: this node's id.
+_PEER_SQL = "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0"
+# A peer that is not listed on the job (jobs.unavailable_nodes); no parameters.
+_PEER_NOT_LISTED_SQL = " AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
+# A peer that is up now, for the idle-peer skip: heard from within the stale limit and online, paused or draining.
+# Parameters, in order: this node's id, the stale seconds.
+DEFAULT_STALE_SECONDS = 120
+_LIVE_PEER_SQL = _PEER_SQL + " AND cn.last_seen >= NOW() - make_interval(secs => %s)"
+_ELIGIBLE_PEER_SQL = _LIVE_PEER_SQL + " AND cn.status IN ('online', 'paused', 'draining')" + _PEER_NOT_LISTED_SQL
+# How long a job whose file this node cannot see waits for a peer that stopped reporting (a restart, an outage)
+# but could run it, before any node may claim it and fail it (SMANG-139).
+PEER_RETURN_SECONDS = 15 * 60
+# A node records at most one claim attempt per WRITE seconds. An idle peer holds jobs back from busy nodes only
+# while its last attempt is at most RECENT seconds old; workers poll about every 5 seconds (SMANG-141).
+CLAIM_ATTEMPT_WRITE_SECONDS = 5
+CLAIM_ATTEMPT_RECENT_SECONDS = 30
+# True when jobs.path is a root or lies below it, compared on path boundaries with no LIKE, so
+# a root named /media never covers /media2 and % or _ in a path are ordinary characters.
+_PATH_UNDER_ROOT_SQL = "(jobs.path = r OR left(jobs.path, length(r) + 1) = r || '/')"
+# A peer that does not report the job's root missing. Appended to the eligible-peer test; no parameters.
+_PEER_SEES_PATH_SQL = " AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(cn.missing_roots, ARRAY[]::text[])) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ")"
+
+# The profile a jobs row runs under (SMANG-140): request_profile, else the --profile / -p value inside its args,
+# the same fallback as _effective_profile. A text pattern, not a JSON cast, so a malformed args value gives NULL
+# instead of an error that would stall every claim.
+_JOB_PROFILE_SQL = r"""COALESCE(NULLIF(jobs.request_profile, ''), substring(jobs.args from '"(?:--profile|-p)"\s*,\s*"([^"]+)"'))"""
+# The hardware backend a job needs, from a JSON {profile: backend} parameter; NULL when its profile needs none.
+_JOB_REQUIRED_BACKEND_SQL = "(%s::jsonb ->> " + _JOB_PROFILE_SQL + ")"
+# A peer that can run the job's required backend: it advertises it. A NULL column (an older node) is unknown
+# and does not count; a job that needs nothing is open to every peer. That needs its own test, because
+# NULL = ANY('{}') is FALSE, not NULL. Appended to a peer test only when some profile requires hardware, with
+# the JSON as the last parameter.
+_PEER_CAN_RUN_SQL = " AND (SELECT q.b IS NULL OR q.b = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])) FROM (SELECT " + _JOB_REQUIRED_BACKEND_SQL + " AS b) q)"
+
+
+def _eligible_peer(node_id, stale_seconds, profile_hardware):
+  """Return ``(sql, params)`` for the eligible-peer test: _ELIGIBLE_PEER_SQL plus, when some profile requires
+  hardware, a peer that cannot run the job's required backend does not count (SMANG-140)."""
+  if not profile_hardware:
+    return _ELIGIBLE_PEER_SQL, (node_id, _stale_or_default(stale_seconds))
+  return _ELIGIBLE_PEER_SQL + _PEER_CAN_RUN_SQL, (node_id, _stale_or_default(stale_seconds), json.dumps(profile_hardware, sort_keys=True))
+
+
+def _returning_peer(node_id, recovery_on_hold, profile_hardware):
+  """Return ``(sql, params)`` for a peer worth waiting for when this node cannot see a job's file (SMANG-139).
+
+  It is approved, has workers, is not listed on the job, last reported the job's root as present, can run the
+  required backend and was heard from within PEER_RETURN_SECONDS, whatever its status: a restarting node is
+  offline for a while. While *recovery_on_hold* is true this node's own view of the cluster is not settled
+  (HeartbeatThread.recovery_on_hold), so a peer counts however old its last heartbeat is.
+  """
+  sql, params = _PEER_SQL + _PEER_NOT_LISTED_SQL + _PEER_SEES_PATH_SQL, (node_id,)
+  if not recovery_on_hold:
+    sql, params = sql + " AND cn.last_seen >= NOW() - make_interval(secs => %s)", (*params, PEER_RETURN_SECONDS)
+  if profile_hardware:
+    sql, params = sql + _PEER_CAN_RUN_SQL, (*params, json.dumps(profile_hardware, sort_keys=True))
+  return sql, params
+
+
+def _profiles_without_backend(profile_hardware, hardware_backends):
+  """Profiles whose required backend this node does not advertise. Unknown backends (None) advertise nothing."""
+  have = set(hardware_backends or ())
+  return sorted(name for name, backend in (profile_hardware or {}).items() if backend not in have)
+
+
+def _stale_or_default(stale_seconds):
+  return DEFAULT_STALE_SECONDS if stale_seconds is None else stale_seconds
+
+
+def _normalise_roots(roots):
+  """Return *roots* as a sorted list of unique paths with no trailing slash; empty entries are dropped."""
+  return sorted({str(r).rstrip("/") for r in (roots or ()) if r and str(r).rstrip("/")})
 
 
 # Lifetime job totals (SMANG-45). Every path that deletes finished jobs adds the
@@ -908,19 +1023,30 @@ class SQLiteJobDatabase:
     profile_weights=None,
     concurrency_budget=None,
     kinds=None,
+    profile_node_caps=None,
+    missing_roots=None,
+    stale_seconds=None,
+    profile_hardware=None,
+    hardware_backends=None,
+    recovery_on_hold=False,
   ):
     now = _utc_now()
     claim_token = uuid.uuid4().hex
     with self._conn() as conn:
       over_capped = _profiles_at_cap(conn, profile_caps, is_sqlite=True)
-      over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=True)
-      skip_profiles = over_capped | over_budget
+      over_node_cap = _profiles_at_node_cap(conn, profile_node_caps, node_id, is_sqlite=True)
+      over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=True, node_id=node_id)
+      skip_profiles = over_capped | over_node_cap | over_budget
       priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=True)
+      # A profile whose required backend this node lacks is skipped (SMANG-140). The profile comes from
+      # request_profile or the --profile in args, which only Python can read, so then the candidates are
+      # walked in order; with no such profile the first row is taken as before.
+      lacking = set(_profiles_without_backend(profile_hardware, hardware_backends))
       params = [STATUS_PENDING, now]
       sql = """
-        SELECT id FROM jobs
+        SELECT %s FROM jobs
         WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-      """
+      """ % ("id, request_profile, args" if lacking else "id")
       if skip_profiles:
         placeholders = ", ".join("?" for _ in skip_profiles)
         sql += " AND (request_profile IS NULL OR request_profile NOT IN (%s))" % placeholders
@@ -928,9 +1054,11 @@ class SQLiteJobDatabase:
       if kinds:
         sql += " AND COALESCE(kind, 'convert') IN (%s)" % ", ".join("?" for _ in kinds)
         params.extend(list(kinds))
-      sql += " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1"
+      sql += " ORDER BY " + priority_expr + " DESC, created_at ASC"
       params.extend(priority_params)
-      row = conn.execute(sql, params).fetchone()
+      if not lacking:
+        sql += " LIMIT 1"
+      row = next((r for r in conn.execute(sql, params) if _effective_profile(r) not in lacking), None)
       if row is None:
         return None
       job_id = row["id"]
@@ -1077,6 +1205,19 @@ class SQLiteJobDatabase:
   def nodes_missing_capability(self, capability, online_within_seconds=120):
     """Single-node SQLite deployments have no peers to gate on."""
     return []
+
+  def count_pending_unrunnable(self, profile_hardware, hardware_backends=None, stale_seconds=None):
+    """Count pending jobs whose required backend this single node does not advertise (*hardware_backends*)."""
+    lacking = set(_profiles_without_backend(profile_hardware, hardware_backends))
+    if not lacking:
+      return 0
+    with self._conn() as conn:
+      rows = conn.execute("SELECT request_profile, args FROM jobs WHERE status = ?", (STATUS_PENDING,)).fetchall()
+    return sum(1 for r in rows if _effective_profile(r) in lacking)
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, recovery_on_hold=False, profile_hardware=None):
+    """Single-node backend: there is no peer to hand a job to, so the caller fails it."""
+    return HANDOVER_NO_PEER
 
   def defer_job(self, job_id, delay_seconds, reason=None, node_id=None, claim_token=None):
     """Push a running job back to pending with a delay, without bumping retry_count.
@@ -1295,7 +1436,7 @@ class SQLiteJobDatabase:
     with self._conn() as conn:
       return conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = ? AND config = ?", (STATUS_PENDING, config)).fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None, hwaccel_backends=None):
     now = _utc_now()
     started = started_at.isoformat() if hasattr(started_at, "isoformat") else str(started_at)
     with self._conn() as conn:
@@ -1351,6 +1492,10 @@ class SQLiteJobDatabase:
       node["approval_status"] = "approved"
       node["active_jobs"] = jobs_by_node.get(node["node_id"], [])
     return nodes
+
+  def record_claim_attempt(self, node_id):
+    """No-op: a single node has no peers that wait for it."""
+    return None
 
   def recover_stale_nodes(self, stale_seconds=120):
     return []
@@ -1600,6 +1745,8 @@ class PostgreSQLJobDatabase:
     # ConnectionPool queues getconn() callers itself, but the semaphore keeps
     # the two pool_timeout waits (ours, the pool's) from stacking on exhaustion.
     self._pool_slots = threading.BoundedSemaphore(max_connections)
+    self._claim_attempts = {}  # node id -> time.monotonic() of its last claim-attempt write
+    self._claim_attempts_lock = threading.Lock()
     self._pool = psycopg_pool.ConnectionPool(
       conninfo=db_url,
       min_size=1,
@@ -1755,6 +1902,14 @@ class PostgreSQLJobDatabase:
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ",
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS priority INTEGER DEFAULT 0",
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ffmpeg_stderr TEXT",
+          # Nodes that could not see the file (SMANG-139); NULL until a handover records one.
+          "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS unavailable_nodes TEXT[]",
+          # Media roots this node cannot see, written by its heartbeat; NULL from older nodes.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS missing_roots TEXT[]",
+          # Hardware backends whose startup check passed (SMANG-140); NULL from older nodes means unknown.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS hwaccel_backends TEXT[]",
+          # When a worker of the node last tried to claim (SMANG-141); NULL, as older nodes leave it, counts as claiming.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS last_claim_attempt TIMESTAMPTZ",
         ]:
           cur.execute(col_sql)
         cur.execute("""
@@ -1980,27 +2135,53 @@ class PostgreSQLJobDatabase:
     profile_weights=None,
     concurrency_budget=None,
     kinds=None,
+    profile_node_caps=None,
+    missing_roots=None,
+    stale_seconds=None,
+    profile_hardware=None,
+    hardware_backends=None,
+    recovery_on_hold=False,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
+
+    profile_hardware + hardware_backends (SMANG-140): ``{profile: backend}`` for the profiles that require
+    hardware, and the backends this node advertises (None = unknown, which advertises nothing). A pending job
+    of a profile whose backend this node lacks is never claimed, whatever else is pending, and the skips
+    below count only peers that can run the job's backend. A job's profile is its ``request_profile``, else
+    the ``--profile`` in its args. With no requirements the claim is unchanged.
+
+    missing_roots: media roots this node cannot see. A pending job under one, and a job that
+    lists this node in ``unavailable_nodes``, is skipped while a peer that could take it exists
+    or may come back (_returning_peer). *recovery_on_hold*: this node's own heartbeats have not
+    been unbroken for long enough, so the peers' age is not held against them. Once no such peer
+    is left, any node may claim the job. *stale_seconds* limits only the idle peers. Claiming clears
+    ``error`` when it holds the handover note (HANDOVER_REASON) and leaves any
+    other text alone.
 
     profile_caps: optional ``{profile_name: max_concurrent}`` map. Pending
     jobs whose ``request_profile`` already has cap-many running peers
     (cluster-wide) are skipped.
 
+    profile_node_caps: optional ``{profile_name: max_concurrent_per_node}``
+    map. Same as profile_caps but counting only the jobs running on this
+    node, so each node may run cap-many.
+
     profile_costs + concurrency_budget: optional weighted-capacity gate.
-    Each running job's ``concurrency-cost`` is summed; a candidate is
-    skipped when sum + this_job.cost would exceed ``concurrency_budget``.
-    Independent from profile_caps — both filters compose (tightest wins).
+    Each job running on this node has its ``concurrency-cost`` summed (the
+    budget is per node); a candidate is skipped when sum + this_job.cost
+    would exceed ``concurrency_budget``. Independent from profile_caps and
+    profile_node_caps — the filters compose (tightest wins).
 
     profile_weights: optional ``{profile_name: priority_weight}`` map.
     Adds the weight to each row's ``priority`` column at ORDER BY time,
     biasing claim order without affecting eligibility. Independent from
     caps/costs — a profile at-cap is still skipped regardless of weight.
 
-    Load balancing: if this node already has a running job AND another
-    online+approved peer node has zero running jobs (with at least one
-    worker), this call returns None so the idle peer can claim the job
-    on its next poll instead. With only one node, the check is a no-op.
+    Load balancing (SMANG-141): a node with a running job skips a pending job while an idle peer could take
+    it, and may claim any other job. An idle peer is an eligible peer (as above, able to see the path and to
+    run the backend) that is 'online', has no running job and tried to claim within
+    CLAIM_ATTEMPT_RECENT_SECONDS; a peer on the previous version reports no attempts and counts as claiming.
+    A node with no running job never skips a job for this, so a single node sees no change.
 
     This is the key distributed-safe operation: the SELECT and UPDATE happen in
     a single transaction. Any other node/worker that tries to claim the same row
@@ -2009,26 +2190,30 @@ class PostgreSQLJobDatabase:
     claim_token = uuid.uuid4().hex
     with self._conn() as conn:
       with conn.cursor() as cur:
+        # Load balancing: a node that already runs a job leaves a pending job to an idle peer that
+        # could take it (the idle-peer clause of the claim query). What does not depend on the job is
+        # read once here; whether a peer can take a job is decided per job. A node with no running job
+        # never defers, so two nodes never leave a job for each other.
         cur.execute(
           """
           SELECT
             (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s) AS my_running,
-            EXISTS (
-              SELECT 1 FROM cluster_nodes cn
-              WHERE cn.node_id <> %s
+            ARRAY(
+              SELECT cn.node_id FROM cluster_nodes cn
+              WHERE """
+          + _LIVE_PEER_SQL
+          + """
                 AND cn.status = 'online'
-                AND cn.approval_status = 'approved'
-                AND cn.workers > 0
+                AND (cn.last_claim_attempt IS NULL OR cn.last_claim_attempt >= NOW() - make_interval(secs => %s))
                 AND NOT EXISTS (
                   SELECT 1 FROM jobs WHERE status = 'running' AND node_id = cn.node_id
                 )
-            ) AS idle_peer
+            ) AS idle_peers
           """,
-          (node_id, node_id),
+          (node_id, node_id, _stale_or_default(stale_seconds), CLAIM_ATTEMPT_RECENT_SECONDS),
         )
         balance = cur.fetchone()
-        if balance and balance.get("my_running", 0) > 0 and balance.get("idle_peer"):
-          return None
+        idle_peers = balance.get("idle_peers") if balance and balance.get("my_running", 0) > 0 else None
 
         # When any profile cap is in play, serialise the per-profile
         # count + claim across all workers via a Postgres transaction-
@@ -2036,20 +2221,38 @@ class PostgreSQLJobDatabase:
         # executing claim_next_job both read "0 running hq" and both
         # claim an hq job — exactly the race we hit on sma-master.
         # The lock is released on COMMIT (advisory_xact_lock).
-        if profile_caps or profile_costs or profile_weights:
+        if profile_caps or profile_node_caps or profile_costs or profile_weights:
           cur.execute("SELECT pg_advisory_xact_lock(%s)", (_CAP_ADVISORY_LOCK_KEY,))
         over_capped = _profiles_at_cap(conn, profile_caps, is_sqlite=False)
-        over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=False)
-        skip_profiles = over_capped | over_budget
+        over_node_cap = _profiles_at_node_cap(conn, profile_node_caps, node_id, is_sqlite=False)
+        over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=False, node_id=node_id)
+        skip_profiles = over_capped | over_node_cap | over_budget
         priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=False)
         clauses = ["status = %s", "(next_attempt_at IS NULL OR next_attempt_at <= NOW())"]
         params: list = [STATUS_PENDING]
         if skip_profiles:
           clauses.append("(request_profile IS NULL OR request_profile != ALL(%s))")
           params.append(list(skip_profiles))
+        lacking = _profiles_without_backend(profile_hardware, hardware_backends)
+        if lacking:
+          clauses.append("(" + _JOB_PROFILE_SQL + " IS NULL OR " + _JOB_PROFILE_SQL + " <> ALL(%s))")
+          params.append(lacking)
         if kinds:
           clauses.append("COALESCE(kind, 'convert') = ANY(%s)")
           params.append(list(kinds))
+        # Rows another node should run first (SMANG-139): decided inside the claim query, with the
+        # peers read in the same statement, so a peer that is gone for good never strands a job.
+        peer_sql, peer_params = _returning_peer(node_id, recovery_on_hold, profile_hardware)
+        clauses.append("(NOT (%s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[]))) OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + "))")
+        params.extend([node_id, *peer_params])
+        roots = _normalise_roots(missing_roots)
+        if roots:
+          clauses.append("(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + "))")
+          params.extend([roots, *peer_params])
+        if idle_peers:
+          peer_sql, peer_params = _eligible_peer(node_id, stale_seconds, profile_hardware)
+          clauses.append("NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE cn.node_id = ANY(%s) AND " + peer_sql + _PEER_SEES_PATH_SQL + ")")
+          params.extend([idle_peers, *peer_params])
         sql = "SELECT id, path, config, args FROM jobs WHERE " + " AND ".join(clauses) + " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
         params.extend(priority_params)
         cur.execute(sql, tuple(params))
@@ -2061,10 +2264,11 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     UPDATE jobs
-                    SET status = %s, worker_id = %s, node_id = %s, started_at = NOW(), claim_token = %s
+                    SET status = %s, worker_id = %s, node_id = %s, started_at = NOW(), claim_token = %s,
+                        error = CASE WHEN error = %s THEN NULL ELSE error END
                     WHERE id = %s AND status = %s
                 """,
-          (STATUS_RUNNING, worker_id, node_id, claim_token, job_id, STATUS_PENDING),
+          (STATUS_RUNNING, worker_id, node_id, claim_token, HANDOVER_REASON, job_id, STATUS_PENDING),
         )
         if cur.rowcount == 0:
           return None
@@ -2237,6 +2441,75 @@ class PostgreSQLJobDatabase:
           (online_within_seconds, capability),
         )
         return [row["name"] for row in cur.fetchall()]
+
+  def count_pending_unrunnable(self, profile_hardware, hardware_backends=None, stale_seconds=None):
+    """Count pending jobs whose required backend no online, approved node with workers advertises.
+
+    *profile_hardware* is ``{profile: backend}``; a job's profile is its ``request_profile``, else the
+    ``--profile`` in its args. Such jobs stay pending: nothing fails or moves. A capable node that is offline,
+    paused or draining does not count as able to run them, and neither does a node whose column is NULL.
+    *hardware_backends* is used only by the single-node SQLite backend. Returns 0 with no requirements.
+    """
+    if not profile_hardware:
+      return 0
+    hw = json.dumps(profile_hardware, sort_keys=True)
+    sql = (
+      "SELECT COUNT(*) AS n FROM jobs WHERE status = %s AND "
+      + _JOB_REQUIRED_BACKEND_SQL
+      + " IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE cn.approval_status = 'approved' AND cn.workers > 0"
+      + " AND cn.status = 'online' AND cn.last_seen >= NOW() - make_interval(secs => %s) AND "
+      + _JOB_REQUIRED_BACKEND_SQL
+      + " = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])))"
+    )
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(sql, (STATUS_PENDING, hw, _stale_or_default(stale_seconds), hw))
+        return int(cur.fetchone()["n"])
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, recovery_on_hold=False, profile_hardware=None):
+    """Return a running job to pending for another node because *unavailable_node* cannot see its file.
+
+    One transaction locks the row under the owner and claim-token guard and looks
+    for a peer that could take it, also one that is restarting (_returning_peer; *recovery_on_hold*
+    and *profile_hardware* as in claim_next_job). Only if one exists
+    does it record *unavailable_node* in ``unavailable_nodes`` (once, even if it is
+    already listed) and release the claim, with HANDOVER_REASON in ``error``; the
+    next claim clears that text. retry_count is not touched: the job did not fail.
+    Returns HANDOVER_DONE, HANDOVER_NO_PEER (nothing written; the caller fails the
+    job as before) or HANDOVER_LOST (the row is no longer this run's; nothing
+    written).
+    """
+    owner_sql, owner_params = _owner_guard(node_id, "%s", claim_token)
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(
+          "SELECT id FROM jobs WHERE id = %s AND status = %s" + owner_sql + " FOR UPDATE",
+          (job_id, STATUS_RUNNING, *owner_params),
+        )
+        if cur.fetchone() is None:
+          return HANDOVER_LOST
+        peer_sql, peer_params = _returning_peer(unavailable_node, recovery_on_hold, profile_hardware)
+        cur.execute(
+          "SELECT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + ") AS has_peer FROM jobs WHERE id = %s",
+          (*peer_params, job_id),
+        )
+        if not cur.fetchone()["has_peer"]:
+          return HANDOVER_NO_PEER
+        cur.execute(
+          """
+          UPDATE jobs
+          SET status = %s, error = %s, started_at = NULL, completed_at = NULL, worker_id = NULL, node_id = NULL,
+              claim_token = NULL,
+              unavailable_nodes = CASE
+                WHEN %s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[])) THEN unavailable_nodes
+                ELSE array_append(COALESCE(unavailable_nodes, ARRAY[]::text[]), %s)
+              END
+          WHERE id = %s
+          """,
+          (STATUS_PENDING, HANDOVER_REASON, unavailable_node, unavailable_node, job_id),
+        )
+    self.log.info("Job %d handed to another node: its file is not visible on this one" % job_id)
+    return HANDOVER_DONE
 
   def defer_job(self, job_id, delay_seconds, reason=None, node_id=None, claim_token=None):
     """Push a running job back to pending with a delay, without bumping retry_count.
@@ -2713,8 +2986,19 @@ class PostgreSQLJobDatabase:
         cur.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = %s AND config = %s", (STATUS_PENDING, config))
         return cur.fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None, hwaccel_backends=None):
     """Upsert this node's heartbeat row in cluster_nodes.
+
+    missing_roots is the list of media roots this node cannot see (an empty list
+    clears an earlier report; None stores NULL, as a node that cannot check does).
+
+    hwaccel_backends is the list of hardware backends whose startup check passed
+    (SMANG-140). An empty list means checked and none; None means not known yet and
+    keeps the last report, which is NULL for a node that never sent one (an older
+    node), and a NULL column never counts as capable.
+
+    last_claim_attempt becomes the Unix epoch ("never") when it is NULL, and a real attempt is kept: NULL
+    then only ever means a node on a previous version, which claim_next_job counts as claiming (SMANG-141).
 
     started_at is set on INSERT and never overwritten on UPDATE, so it
     always reflects when this daemon process started. A change in
@@ -2730,12 +3014,13 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     INSERT INTO cluster_nodes (node_id, host, workers, last_seen, started_at,
-                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities)
+                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots, hwaccel_backends,
+                        last_claim_attempt)
                     VALUES (
                         %s, %s, %s, NOW(), %s, 'online',
                         (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s),
                         (SELECT COUNT(*) FROM jobs WHERE status = 'pending'),
-                        %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, 'epoch'
                     )
                     ON CONFLICT (node_id) DO UPDATE SET
                         host         = EXCLUDED.host,
@@ -2750,11 +3035,43 @@ class PostgreSQLJobDatabase:
                         version      = COALESCE(EXCLUDED.version, cluster_nodes.version),
                         hwaccel      = COALESCE(EXCLUDED.hwaccel, cluster_nodes.hwaccel),
                         node_name    = COALESCE(EXCLUDED.node_name, cluster_nodes.node_name),
-                        capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities)
+                        capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities),
+                        missing_roots = EXCLUDED.missing_roots,
+                        hwaccel_backends = COALESCE(EXCLUDED.hwaccel_backends, cluster_nodes.hwaccel_backends),
+                        last_claim_attempt = COALESCE(cluster_nodes.last_claim_attempt, EXCLUDED.last_claim_attempt)
                 """,
-          (node_id, host, workers, started_at, node_id, version, hwaccel, node_name or None, capabilities),
+          (
+            node_id,
+            host,
+            workers,
+            started_at,
+            node_id,
+            version,
+            hwaccel,
+            node_name or None,
+            capabilities,
+            None if missing_roots is None else _normalise_roots(missing_roots),
+            None if hwaccel_backends is None else sorted(set(hwaccel_backends)),
+          ),
         )
     return
+
+  def record_claim_attempt(self, node_id):
+    """Note that a worker of *node_id* is trying to claim, at most one write per CLAIM_ATTEMPT_WRITE_SECONDS.
+
+    Busy peers leave jobs only to idle nodes with a recent attempt (see claim_next_job). Call it before the
+    claim, never inside it: it commits on its own, so it never waits for or holds the claim's advisory lock.
+    A failed write also counts for the limit, so the node's other workers do not repeat it at once.
+    """
+    now = time.monotonic()
+    with self._claim_attempts_lock:
+      last = self._claim_attempts.get(node_id)
+      if last is not None and now - last < CLAIM_ATTEMPT_WRITE_SECONDS:
+        return
+      self._claim_attempts[node_id] = now
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("UPDATE cluster_nodes SET last_claim_attempt = NOW() WHERE node_id = %s", (node_id,))
 
   def is_node_approved(self, node_id):
     """Return True when node approval_status is approved."""
@@ -3090,7 +3407,7 @@ class PostgreSQLJobDatabase:
           """
                     UPDATE jobs
                     SET status = %s, worker_id = NULL, node_id = NULL,
-                        error = NULL, started_at = NULL, completed_at = NULL
+                        error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
                     WHERE id = %s AND status = %s
                 """,
           (STATUS_PENDING, job_id, STATUS_FAILED),
@@ -3107,7 +3424,7 @@ class PostgreSQLJobDatabase:
     sql = """
             UPDATE jobs
             SET status = %s, worker_id = NULL, node_id = NULL,
-                error = NULL, started_at = NULL, completed_at = NULL
+                error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
             WHERE status = %s
         """
     params = [STATUS_PENDING, STATUS_FAILED]
@@ -3164,7 +3481,7 @@ class PostgreSQLJobDatabase:
           """
                     UPDATE jobs
                     SET status = %s, worker_id = NULL, node_id = NULL,
-                        error = NULL, started_at = NULL, completed_at = NULL
+                        error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
                     WHERE status = %s AND id = ANY(%s)
                     RETURNING id
                 """,

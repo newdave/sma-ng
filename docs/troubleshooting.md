@@ -331,6 +331,52 @@ rejected as an invalid source with `Invalid source, its only audio streams are u
 converted [unknown-stream]` instead of producing video-only output. Check the file with `ffprobe -show_streams`;
 usually the FFmpeg build lacks the decoder, or the source is damaged and needs re-downloading.
 
+### Jobs stay pending: "pending_unrunnable" in /status
+
+The authenticated `/status` shows `pending_unrunnable`, the pending jobs of a profile with `requires-gpu` that no
+`online`, approved node with workers can run. They are not failed.
+
+- Check `hwaccel_backends` in the `cluster[]` entries of `/status`. `null` means the node has not finished its startup
+  check or runs a previous version; an empty list means no backend passed.
+- Look in the node's log for `Hardware encoder '...' does not appear to be available`. It names the profiles that
+  use the backend and quotes the first line of ffmpeg's error. A profile can override `converter.ffmpeg` and
+  `converter.hwdevices`, and each distinct pair is tested: one failing pair means the node does not advertise the
+  backend. Fix the driver or the device mount, or set `converter.hwdevices` to the right device.
+- Look for `Hardware check: profile '...' could not be merged`: the backend that profile requires is not advertised.
+- A capable node that is offline, paused or draining does not count: resume it, or bring it back online.
+- The check runs in the background after startup and the node reports `null` until it ends (up to about 15
+  seconds for each distinct binary and device pair of each backend). A configuration reload (`POST /reload`) tries a
+  failed backend again, so after fixing the GPU or the device reload the config; no restart is needed.
+- A node still on the previous version ignores `requires-gpu` and may run the job.
+
+### A busy node runs one job while others wait
+
+A node that is running a job leaves a pending job to an idle node that could take it. Look at the idle node's
+`cluster[]` entry in the authenticated `/status`:
+
+- `last_claim_attempt` is recent: the node is claiming and should take the job within about 5 seconds. If it does not,
+  a concurrency cap may be holding the job back, or a check result in `/status` may be a heartbeat old. The nodes'
+  configs may also differ: see [Keep the job limits the same](cluster-operations.md#keep-the-job-limits-the-same).
+- `last_claim_attempt` is older than 30 seconds: the node no longer holds jobs back, and busy nodes fill their workers.
+- `last_claim_attempt` is the Unix epoch (1970-01-01 UTC): the node has never tried to claim and holds nothing back.
+- `last_claim_attempt` is `null`: the node runs the previous version and counts as claiming. Upgrade it, or pause or
+  drain it to let the other nodes take the work.
+
+### Log says "Stale-node recovery is on hold"
+
+The node has just started, or its heartbeats failed or stalled (a database outage, a blocked connection, or a host that
+was suspended). It does not requeue the jobs of other nodes until its own heartbeats have succeeded for
+`daemon.stale-seconds` without a break, then logs `Stale-node recovery has resumed on this node`. This keeps jobs
+running on nodes that are still reconnecting; nothing needs to be done.
+
+A suspend is noticed on Linux and macOS when the operating system itself goes to sleep. A virtual machine paused from
+outside, by its hypervisor, may not notice the pause, because its own clock can stop too.
+
+While recovery is on hold, jobs whose files this node cannot see also stay pending if another node, however long it has
+been away, last reported their media root as present.
+
+If recovery never resumes, check the log for repeated `Heartbeat error` lines.
+
 ### Hardware acceleration not working
 
 - Set `base.video.gpu` (`qsv`, `vaapi`, `nvenc` or `videotoolbox`). It fills `hwaccels`, `hwaccel-decoders`,
@@ -339,7 +385,7 @@ usually the FFmpeg build lacks the decoder, or the source is damaged and needs r
   and `hwaccel-output-format: {qsv: qsv}`.
 - Check that the FFmpeg build supports the hwaccel: `ffmpeg -hwaccels`
 - Check that the render device exists: `ls /dev/dri/renderD128`
-- Check the startup log for `Hardware encoder '...' does not appear to be available`, and `GET /health` for
+- Check the startup log for `Hardware encoder '...' does not appear to be available` (one warning per failed backend; the node then does not advertise it), and `GET /health` for
   `gpu_status` (see [Hardware Acceleration](hardware-acceleration.md))
 - On Intel SR-IOV guests, verify the guest exposes the Intel VF as a matching `card*` and `renderD*` pair under `/dev/dri`
 - If `vainfo` still fails, verify the container has both the host `render` and `video` group IDs
@@ -405,6 +451,29 @@ nothing is queued. A path that does not exist fails with `400` (`Path does not e
   sends container paths (for example `/tv`) that differ from the daemon's paths.
 - Check for a symlink that leads outside the root: the check uses the target of the link.
 - A daemon with no routing, scan paths or rewrites at all accepts any path.
+
+### Node log says "Media roots missing on this node"
+
+A node cannot see a scan path or routing match prefix, usually an unmounted or stale network share. The same roots
+appear in `missing_roots` for that node in the authenticated `/status` `cluster[]` list. With PostgreSQL, the node
+leaves jobs under a missing root to a node that has it, and hands back any job whose file it cannot open, so other
+nodes pick them up instead of failing them. The job is not retried: its retry count stays the same.
+
+- Remount the share on the node. It logs `All media roots are visible on this node again` and resumes those jobs.
+- A job that fails with `Path does not exist` after being handed over is missing on every eligible node:
+  check the mount on each node, then requeue the job.
+- A job that stays pending waits for a node that could take it and has not tried it. While that node is paused or
+  draining the job waits for it to resume, which is intended. A node that is offline may only be restarting, so the job
+  waits up to 15 minutes after its last heartbeat. Bring that node back or mount the root here. If the node is gone for
+  good, delete it to end the wait; any node may then claim the job, and it fails with `Path does not exist` where the
+  file is not visible.
+- A handed-over job shows the error `Path not visible on a node; handed to another node` while it waits as pending.
+  The next node that claims the job clears the text, so a job another node completes ends with no error. If it fails
+  there, the failure text replaces it.
+- A hung mount (a share that stops answering instead of failing) blocks the root check. The node keeps using the last
+  known answer and logs nothing, so the log and `missing_roots` can lag behind a share that has just hung. Restore or
+  unmount the share on that node.
+- A node still on the previous version does not hand jobs over and fails a missing file as before.
 
 ### Sonarr webhook rejected with 400 "this looks like a Sonarr match error"
 

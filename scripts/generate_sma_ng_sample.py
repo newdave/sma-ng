@@ -218,6 +218,20 @@ def build_sample_yaml() -> bytes:
     ordered[key] = _to_commented(data[key])
     ordered.yaml_set_comment_before_after_key(key, before=_SECTION_COMMENTS[key])
 
+  # Commented-out, so no active value changes: the per-node counterpart of hq's cluster-wide max-concurrent,
+  # and the optional hardware requirement. One call: a second one on the same key would replace the first.
+  ordered["profiles"]["hq"].yaml_set_comment_before_after_key(
+    "concurrency-cost",
+    before=(
+      "Per-node cap: at most this many hq jobs run on each node (uncomment to use; max-concurrent caps the cluster).\n"
+      "max-concurrent-per-node: 1\n"
+      "Run hq jobs only on nodes whose startup check of this backend passed (uncomment to use): nvenc, qsv, vaapi, vulkan\n"
+      "or videotoolbox. Unset means any node. Jobs no online node can run stay pending and are counted in /status.\n"
+      "requires-gpu: qsv"
+    ),
+    indent=4,
+  )
+
   yaml = YAML(typ="rt")
   yaml.default_flow_style = False
   yaml.width = 120

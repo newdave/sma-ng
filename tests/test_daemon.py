@@ -1328,7 +1328,7 @@ class TestPostgreSQLJobDatabase:
     cur = MagicMock()
     # balance probe → fetchall (running count) → fetchall (cost-sum count)
     # → fetchone for the SELECT → not needed (returns None below).
-    cur.fetchone.side_effect = [{"my_running": 0, "idle_peer": False}, None]
+    cur.fetchone.side_effect = [{"my_running": 0, "idle_peers": []}, None]
     cur.fetchall.return_value = []
     db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
     db.claim_next_job(
@@ -1347,7 +1347,7 @@ class TestPostgreSQLJobDatabase:
     from unittest.mock import MagicMock
 
     cur = MagicMock()
-    cur.fetchone.side_effect = [{"my_running": 0, "idle_peer": False}, None]
+    cur.fetchone.side_effect = [{"my_running": 0, "idle_peers": []}, None]
     cur.fetchall.return_value = []
     db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
     db.claim_next_job(
@@ -1365,7 +1365,7 @@ class TestPostgreSQLJobDatabase:
     from unittest.mock import MagicMock
 
     cur = MagicMock()
-    cur.fetchone.side_effect = [{"my_running": 0, "idle_peer": False}, None]
+    cur.fetchone.side_effect = [{"my_running": 0, "idle_peers": []}, None]
     cur.fetchall.return_value = []
     db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
     db.claim_next_job(
@@ -1383,7 +1383,7 @@ class TestPostgreSQLJobDatabase:
     from unittest.mock import MagicMock
 
     cur = MagicMock()
-    cur.fetchone.side_effect = [{"my_running": 0, "idle_peer": False}, None]
+    cur.fetchone.side_effect = [{"my_running": 0, "idle_peers": []}, None]
     cur.fetchall.return_value = []
     db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
     db.claim_next_job(
@@ -2093,6 +2093,8 @@ class TestDaemonServerShutdownLifecycle:
     server.config_watcher_thread = MagicMock()
     server.library_audit_thread = MagicMock()
     server.library_audit_worker_thread = MagicMock()
+    server.media_root_monitor = MagicMock()
+    server.hardware = MagicMock()
     server.job_db = MagicMock()
     server.job_db.is_distributed = True
     return server

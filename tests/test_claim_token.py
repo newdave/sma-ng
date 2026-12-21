@@ -112,7 +112,7 @@ class TestSQLiteClaimToken:
 
 class TestPostgresClaimToken:
   def _claim(self, rowcount):
-    cur, modules = _pg(fetchone={"id": 7, "my_running": 0, "idle_peer": False})
+    cur, modules = _pg(fetchone={"id": 7, "my_running": 0, "idle_peers": []})
     cur.rowcount = rowcount
     db = _pg_db(cur, modules)
     with mock.patch.object(db, "get_job", return_value={"id": 7}) as get_job:
@@ -131,7 +131,7 @@ class TestPostgresClaimToken:
     get_job.assert_called_once_with(7)
 
   def test_claim_returns_the_generated_token_not_the_reread(self):
-    cur, modules = _pg(fetchone={"id": 7, "my_running": 0, "idle_peer": False})
+    cur, modules = _pg(fetchone={"id": 7, "my_running": 0, "idle_peers": []})
     cur.rowcount = 1
     db = _pg_db(cur, modules)
     with mock.patch.object(db, "get_job", return_value={"id": 7, "claim_token": "someone-else"}):

@@ -44,7 +44,7 @@ from resources.daemon import (
 )
 from resources.daemon.constants import LOGS_DIR, SCRIPT_DIR
 from resources.daemon.db import redact_db_url
-from resources.daemon.server import _validate_hwaccel
+from resources.daemon.server import _validate_hwaccel, start_hardware_check
 from resources.log import getLogger
 from resources.version import version_string
 
@@ -150,6 +150,11 @@ def run_smoke_test(path_config_manager, ffmpeg_dir, logger):
     sys.exit(1)
 
   logger.info("Smoke test passed.")
+
+
+def _start_hardware_check(server, path_config_manager, ffmpeg_dir, log):
+  """Start the startup hardware check on a daemon thread (see ``start_hardware_check``)."""
+  return start_hardware_check(server, path_config_manager, ffmpeg_dir, log, validate=_validate_hwaccel)
 
 
 def main():
@@ -327,8 +332,6 @@ def main():
     log.debug("  POST /restart      - Graceful restart (drains workers, then re-execs)")
     log.info("Ready to accept connections.")
 
-    server.detected_hwaccel = _validate_hwaccel(path_config_manager, ffmpeg_dir, log)
-
     def _shutdown(signum, frame):
       log.info("Received signal %d, shutting down..." % signum)
       # shutdown() is blocking — run in a thread so the signal handler returns
@@ -342,6 +345,9 @@ def main():
       threading.Thread(target=server.graceful_restart, daemon=True).start()
 
     signal.signal(signal.SIGHUP, _restart)
+
+    # After the signal handlers, so a stop request during the check is honoured; serving does not wait for it.
+    _start_hardware_check(server, path_config_manager, ffmpeg_dir, log)
 
     server.serve_forever()
 

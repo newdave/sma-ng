@@ -163,6 +163,34 @@ The shipped compose file does not mount `/downloads`. A download client in anoth
 Sonarr or Radarr webhooks come from another host, when one machine uses local disks and another NFS or SMB, and when
 containers see different paths than the host.
 
+Nodes check their media roots in the background and report the ones they cannot see (`missing_roots` in the
+authenticated `/status` cluster entries). A job whose file one node cannot see is handed to a node that can, instead
+of failing on the node with the missing mount. Such a job also waits for a node that is restarting, up to 15 minutes
+after that node's last heartbeat. See "Files a node cannot see" in [daemon.md](daemon.md). Nodes still on the previous
+version fail such a job as before, so finish a rolling upgrade before relying on it.
+
+Nodes also check which GPU backends work and advertise them (`hwaccel_backends` in the authenticated `/status`
+cluster entries). A profile with `requires-gpu` runs only on nodes advertising that backend; jobs no `online`,
+approved node can run stay pending and show in `pending_unrunnable` in `/status`. A node on the previous version
+ignores the requirement and may claim such a job, so finish a rolling upgrade before relying on it. See
+[Hardware matching](daemon.md#hardware-matching).
+
+A busy node leaves a job to an idle node that is claiming and could run it. See
+[Balancing between nodes](daemon.md#balancing-between-nodes).
+
+During a rolling upgrade:
+
+- A node on the previous version reports no claim attempts (`last_claim_attempt` is `null` in `/status`), so upgraded
+  nodes keep treating it as claiming. It still leaves every job to any idle node, as before.
+- A node on the previous version has no grace period after a database outage: if it reconnects first it can still
+  requeue jobs that are running on other nodes. Finish the upgrade on every node before relying on the grace period.
+- A node that is downgraded keeps its last `last_claim_attempt`, because the previous version does not update it. After
+  30 seconds, upgraded nodes no longer leave jobs to it. It still claims jobs itself, and counts as claiming again once
+  it is upgraded.
+- A node that is downgraded to a version without these fields also keeps its last `missing_roots` and
+  `hwaccel_backends`. Upgraded nodes then judge it on old data: they can wait for it although it lost a mount or a GPU
+  since, or pass it over although it has them again. Finish the rollback or the upgrade on every node soon.
+
 ### One host, multiple instances
 
 Give each instance its own `sma-ng.yml`, port, logs directory and container name (and `daemon.env` for containers):
@@ -235,7 +263,24 @@ Each daemon has its own worker pool (`daemon.workers`, or `--workers`). Three ho
 concurrent conversions cluster-wide, and one host with two instances of three workers allows six on that host. More
 workers do not always mean more throughput, because software encodes compete for CPU, QSV instances share one
 iGPU, and NVENC sessions share one card. Start with one or two workers per host or GPU, and raise the number only
-while throughput improves. Set a per-host value with `workers:` under `hosts.<host>` in `setup/local.yml`.
+while throughput improves. `daemon.concurrency-budget` is per node as well: each node sums the
+`concurrency-cost` of its own running jobs only, so two nodes with a budget of 3 run six cost-1 jobs at once. Use
+`profiles.<name>.max-concurrent` to cap a profile across the whole cluster, or `max-concurrent-per-node` to cap it on
+each node. Set a per-host value with `workers:` under `hosts.<host>` in `setup/local.yml`.
+
+### Keep the job limits the same
+
+Give every node the same `max-concurrent`, `max-concurrent-per-node`, `concurrency-cost` and `requires-gpu` for each
+profile. Each node applies its own config when it claims, and a busy node judges with its own config whether an idle node
+could take a job.
+
+If `max-concurrent` or `requires-gpu` differs, an idle node can keep trying to claim, refuse the job by its own config,
+and still count as able to take it. The busy node then leaves the job pending until it has finished its running jobs.
+The job is delayed, not lost. This can also happen while a config change is rolled out, until every node has the new
+config.
+
+A different `concurrency-cost`, `max-concurrent-per-node` or `daemon.concurrency-budget` does not hold a job back this
+way, because an idle node has no running jobs to count. The budget can therefore follow each host's capacity.
 
 ### Job history and node rows
 
@@ -250,7 +295,8 @@ After bringing nodes up:
 1. `GET /health` succeeds on each node.
 2. `GET /status` lists every node in `cluster`.
 3. Submit one job and confirm that exactly one node claims it.
-4. Stop one node during a job and confirm that stale recovery requeues the job after `stale-seconds`.
+4. Stop one node during a job and confirm that stale recovery requeues the job after `stale-seconds`. The remaining
+   nodes must have been running for at least `stale-seconds`.
 5. Check `/logs` and `/jobs/<id>` on each instance.
 
 ### Common failure modes
@@ -258,7 +304,9 @@ After bringing nodes up:
 | Symptom | Likely causes |
 | --- | --- |
 | Jobs are never picked up | `daemon.db-url` is not set or not shared; PostgreSQL is unreachable; the node is still pending approval; no workers are available |
-| Jobs fail only on some nodes | Mismatched mount paths; missing FFmpeg or GPU access on one host; a stale config or image version |
+| Jobs fail only on some nodes | Mismatched mount paths (check `missing_roots` in `/status`); missing FFmpeg or GPU access on one host (check `hwaccel_backends`); a stale config or image version |
+| Jobs stay pending although nodes are idle | A profile sets `requires-gpu` and no `online` node advertises that backend (see `pending_unrunnable` in `/status`) |
+| A busy node leaves a job pending and the idle node does not take it | `max-concurrent` or `requires-gpu` differs between the nodes; see [Keep the job limits the same](#keep-the-job-limits-the-same) |
 | The same webhook works on one node only | Inconsistent `daemon.path-rewrites`; different container bind mounts |
 | The dashboard shows only one node | The instance uses SQLite; heartbeats do not reach the database; several containers share a `node-id`; nodes use different `db-url` values |
 
@@ -419,7 +467,9 @@ while you investigate a slow job.
 ## Runbook: recover from a crashed or unreachable node
 
 When a node misses heartbeats for `daemon.stale-seconds` (default `120`), the next heartbeat of any live node runs
-stale-node recovery. In a single transaction, it:
+stale-node recovery. A node that has just started, or whose own heartbeats failed or stalled, first waits until they
+have succeeded for `stale-seconds` without a break. After a database outage, a node that stays away is therefore
+recovered about `stale-seconds` after the first other node reconnects. In a single transaction, recovery:
 
 - locks the stale `cluster_nodes` rows with `FOR UPDATE SKIP LOCKED`, so two live nodes never recover the same node;
 - requeues every job that the node had marked `running`, so another node can claim it;
@@ -429,8 +479,10 @@ The daemon log shows `Recovered N jobs from M stale node(s)`; node IDs are not l
 partitioned and comes back, its workers notice that their jobs were requeued, stop the local FFmpeg and discard the
 results instead of overwriting the new owner's row.
 
-If the node never comes back, its row stays unless `daemon.node-expiry-days` is set (default `0` = keep forever). To remove it,
-the delete call works only while the node is offline:
+If the node never comes back, its row stays unless `daemon.node-expiry-days` is set (default `0` = keep forever). Jobs
+whose files only that node could see stay pending for up to 15 minutes after its last heartbeat. Then another node
+claims them and they fail with `Path does not exist`. Removing the node ends the wait at once, so mount the files on
+another node first if you want to keep the jobs. To remove it, the delete call works only while the node is offline:
 
 ```bash
 curl -sf -X POST -H "X-API-Key: $SMA_DAEMON_API_KEY" http://<master>:8585/admin/nodes/sma-slave2/delete

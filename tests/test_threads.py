@@ -4,7 +4,11 @@ import logging
 import os
 import time
 import unittest.mock as mock
+from types import SimpleNamespace
 
+import pytest
+
+from resources.daemon import threads
 from resources.daemon.threads import HeartbeatThread, RecycleBinCleanerThread, ScannerThread, StorageJanitorThread
 
 # ---------------------------------------------------------------------------
@@ -540,6 +544,13 @@ def _make_heartbeat(job_db=None, server=None, interval=5, stale_seconds=60):
   )
 
 
+def _past_the_grace(ht):
+  """Let the thread behave as an established node: its heartbeats have been unbroken for stale_seconds."""
+  ht._last_beat = ht._clock()
+  ht._healthy_since = ht._last_beat - ht.stale_seconds
+  return ht
+
+
 class TestHeartbeatThread:
   def test_run_only_sweeps_when_not_distributed(self):
     db = mock.MagicMock()
@@ -608,7 +619,7 @@ class TestHeartbeatThread:
     db.heartbeat.return_value = None
     db.recover_stale_nodes.return_value = [("stale-node", 3)]
     server = mock.MagicMock()
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
 
     call_count = [0]
 
@@ -627,7 +638,7 @@ class TestHeartbeatThread:
     db.heartbeat.return_value = None
     db.recover_stale_nodes.return_value = [("old-node", 0)]
     server = mock.MagicMock()
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
 
     call_count = [0]
 
@@ -638,6 +649,7 @@ class TestHeartbeatThread:
 
     ht._stop_event.wait = fake_wait
     ht.run()
+    db.recover_stale_nodes.assert_called_once()
     server.notify_workers.assert_not_called()
 
   def test_run_catches_heartbeat_exception(self):
@@ -662,7 +674,7 @@ class TestHeartbeatThread:
     assert ht.running is False
     assert ht._stop_event.is_set()
 
-  def test_heartbeat_called_with_version_and_hwaccel(self):
+  def test_heartbeat_called_with_version_and_hardware(self):
     db = mock.MagicMock()
     db.is_distributed = True
     db.heartbeat.return_value = None
@@ -680,7 +692,7 @@ class TestHeartbeatThread:
       logger=log,
       started_at=None,
       version="1.2.3",
-      hwaccel="nvenc",
+      hardware=mock.MagicMock(**{"display.return_value": "nvenc", "backends.return_value": ["nvenc"]}),
       log_ttl_days=7,
     )
 
@@ -690,7 +702,9 @@ class TestHeartbeatThread:
 
     ht._stop_event.wait = fake_wait
     ht.run()
-    db.heartbeat.assert_called_once_with("test-node", "127.0.0.1", 2, None, version="1.2.3", hwaccel="nvenc", node_name=None, capabilities="job-kinds-v1")
+    db.heartbeat.assert_called_once_with(
+      "test-node", "127.0.0.1", 2, None, version="1.2.3", hwaccel="nvenc", node_name=None, capabilities="job-kinds-v1", missing_roots=None, hwaccel_backends=["nvenc"]
+    )
 
   def test_cleanup_old_logs_called_when_log_ttl_days_set(self):
     db = mock.MagicMock()
@@ -1020,7 +1034,7 @@ class TestHeartbeatDistributedExtras:
     server.path_config_manager.node_expiry_days = 0
     server.path_config_manager.log_archive_dir = None
     server.path_config_manager.log_archive_after_days = 0
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
     ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
     ht.run()
     server.notify_workers.assert_called_once()
@@ -1035,9 +1049,10 @@ class TestHeartbeatDistributedExtras:
     server.path_config_manager.node_expiry_days = 0
     server.path_config_manager.log_archive_dir = None
     server.path_config_manager.log_archive_after_days = 0
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
     ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
     ht.run()
+    db.recover_stale_nodes.assert_called_once()
     server.notify_workers.assert_not_called()
 
   def test_cleanup_old_logs_called_when_ttl_set(self):
@@ -1309,7 +1324,7 @@ class TestHeartbeatMaintenanceThrottle:
     db.poll_node_command.return_value = None
     db.recover_stale_nodes.return_value = []
     db.expire_offline_nodes.return_value = []
-    ht = self._ht(db)
+    ht = _past_the_grace(self._ht(db))
     with mock.patch("resources.daemon.threads.LogArchiver") as archiver_cls:
       self._run_ticks(ht, 5)
     assert db.heartbeat.call_count == 5
@@ -1388,7 +1403,7 @@ class TestHeartbeatMaintenanceThrottle:
     db.is_distributed = True
     db.poll_node_command.return_value = None
     db.recover_stale_nodes.return_value = [("secret-node-a", 2), ("secret-node-b", 1)]
-    ht = self._ht(db)
+    ht = _past_the_grace(self._ht(db))
     with caplog.at_level(logging.DEBUG, logger="test.heartbeat"), mock.patch("resources.daemon.threads.LogArchiver"):
       self._run_ticks(ht, 1)
     text = " ".join(r.getMessage() for r in caplog.records)
@@ -1586,3 +1601,47 @@ class TestScannerStopsPromptly:
     db.add_job.side_effect = _add_job
     assert scanner._scan({"path": str(tmp_path)}) == 1
     assert db.add_job.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# HeartbeatThread: the grace period's clock (SMANG-141)
+# ---------------------------------------------------------------------------
+
+
+def _fake_time(*clocks):
+  """A stand-in for the time module that has only *clocks*; each clock reads a different value."""
+  ids = {"CLOCK_BOOTTIME": 7, "CLOCK_MONOTONIC": 1}
+  fake = SimpleNamespace(readings={7: 700.0, 1: 100.0}, monotonic=lambda: 10.0)
+  for name in clocks:
+    setattr(fake, name, ids[name])
+  if clocks:
+    fake.clock_gettime = lambda clock_id: fake.readings[clock_id]
+  return fake
+
+
+@pytest.mark.parametrize(
+  ("clocks", "expected"),
+  [
+    pytest.param(("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"), 700.0, id="linux"),
+    pytest.param(("CLOCK_MONOTONIC",), 100.0, id="macos"),
+    pytest.param((), 10.0, id="neither"),
+  ],
+)
+def test_the_suspend_aware_clock_is_the_best_one_available(clocks, expected):
+  with mock.patch.object(threads, "time", _fake_time(*clocks)):
+    assert threads._suspend_aware_clock() == expected
+
+
+def test_a_host_suspend_restarts_the_grace_period_by_default():
+  """While a host is suspended time.monotonic() stands still, so only the suspend-aware clock shows the gap."""
+  fake = _fake_time("CLOCK_BOOTTIME", "CLOCK_MONOTONIC")
+  ht = _make_heartbeat(interval=30, stale_seconds=120)
+  with mock.patch.object(threads, "time", fake):
+    ht._note_heartbeat()
+    for _ in range(4):
+      fake.readings[7] += 30
+      ht._note_heartbeat()
+    assert ht._may_recover_peers()
+    fake.readings[7] += 3600
+    ht._note_heartbeat()
+    assert not ht._may_recover_peers()

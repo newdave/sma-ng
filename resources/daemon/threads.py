@@ -4,6 +4,7 @@ import threading
 import time
 
 from resources.daemon import job_kinds, metrics_prom, storage
+from resources.daemon import media_roots as media_roots_mod
 from resources.daemon.db import NO_CLAIM_TOKEN
 from resources.daemon.log_archiver import LogArchiver
 from resources.daemon.queueing import PROFILE_LOOKUP_FAILED, QUEUED, REFUSED, SKIP_RECENTLY_COMPLETED, SKIP_SAME_EXTENSION, SKIPPED, queue_media_path
@@ -34,9 +35,70 @@ class _StoppableThread(threading.Thread):
     self._stop_event.set()
 
 
+class MediaRootMonitor(_StoppableThread):
+  """Checks, off every other thread, which media roots this node cannot see and caches the answer.
+
+  A hung network mount can block os.path calls for minutes, so the heartbeat and the claim query only
+  read missing_roots(); this thread alone touches the filesystem. A change is logged once, on one line.
+  """
+
+  def __init__(self, path_config_manager, logger, interval=30):
+    super().__init__()
+    self.path_config_manager = path_config_manager
+    self.log = logger
+    self.interval = interval
+    self._missing = ()
+    self._lock = threading.Lock()
+
+  def run(self):
+    while self.running:
+      try:
+        self.refresh()
+      except Exception:
+        self.log.exception("Media root check error")
+      self._stop_event.wait(timeout=self.interval)
+
+  def refresh(self):
+    """Re-check every root now (blocks as long as the filesystem does) and log a change once."""
+    missing = tuple(media_roots_mod.missing_media_roots(media_roots_mod.media_roots(self.path_config_manager)))
+    with self._lock:
+      changed = missing != self._missing
+      self._missing = missing
+    if not changed:
+      return
+    if missing:
+      self.log.warning("Media roots missing on this node: %r" % (list(missing),))
+    else:
+      self.log.info("All media roots are visible on this node again")
+
+  def missing_roots(self):
+    """Return the cached missing roots as a tuple, without touching the filesystem."""
+    with self._lock:
+      return self._missing
+
+
+def _suspend_aware_clock():
+  """Monotonic seconds that also count the time the operating system was suspended, where the platform can.
+
+  time.monotonic() stands still during a suspend on Linux and macOS. CLOCK_BOOTTIME (Linux) includes it, and
+  so does CLOCK_MONOTONIC on macOS, but not on Linux. Without either, a suspend goes unnoticed.
+  """
+  for name in ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"):
+    clock_id = getattr(time, name, None)
+    if clock_id is not None:
+      return time.clock_gettime(clock_id)
+  return time.monotonic()
+
+
 class HeartbeatThread(_StoppableThread):
   """Periodically updates this node's heartbeat in the cluster_nodes table
   and recovers jobs from nodes that have gone stale.
+
+  Recovery waits until this node's own heartbeats have succeeded without a break for stale_seconds
+  (SMANG-141). After a database outage every peer looks stale to the first node that reconnects, although
+  its jobs are still running; the wait gives the peers time to report again. A break is a failed heartbeat,
+  the thread's start, or too long between two successful heartbeats (_break_after): a blocked connection
+  or a suspended host raises no error. _suspend_aware_clock says when a suspend shows as such a gap.
 
   On every backend it also sweeps this node's orphaned running rows (no local
   worker holds them, e.g. a lost terminal write) back to pending.
@@ -45,9 +107,27 @@ class HeartbeatThread(_StoppableThread):
   # Housekeeping (log TTL, offline-node expiry, log archival) cadence.
   MAINTENANCE_INTERVAL_SECONDS = 3600
 
-  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None):
+  def __init__(
+    self,
+    job_db,
+    node_id,
+    host,
+    worker_count,
+    server,
+    interval,
+    stale_seconds,
+    logger,
+    started_at,
+    version="",
+    log_ttl_days=0,
+    node_name=None,
+    media_roots=None,
+    hardware=None,
+    clock=_suspend_aware_clock,
+  ):
     super().__init__()
     self.job_db = job_db
+    self.media_roots = media_roots  # MediaRootMonitor whose cached answer the heartbeat reports
     self.node_id = node_id
     self.host = host
     self.worker_count = worker_count
@@ -57,10 +137,16 @@ class HeartbeatThread(_StoppableThread):
     self.log = logger
     self.started_at = started_at
     self.version = version
-    self.hwaccel = hwaccel
+    self.hardware = hardware  # NodeHardware filled by the startup check; read at every beat
     self.log_ttl_days = log_ttl_days
     self.node_name = node_name or None
     self._last_maintenance = None
+    self._clock = clock  # monotonic seconds; tests move it by hand
+    # Half the stale limit, but always more than the thread's own rhythm, so a long interval is not a break.
+    self._break_after = max(stale_seconds / 2, 1.5 * interval)
+    self._healthy_since = None  # first heartbeat of the current unbroken run; None after a failure
+    self._last_beat = None  # last successful heartbeat
+    self._recovery_held = False
 
   def run(self):
     # Heartbeat and stale-node recovery only mean something for the shared PG
@@ -72,6 +158,7 @@ class HeartbeatThread(_StoppableThread):
         self._maybe_run_maintenance()
         self._stop_event.wait(timeout=self.interval)
         continue
+      beat_ok = False
       try:
         self.job_db.heartbeat(
           self.node_id,
@@ -79,10 +166,14 @@ class HeartbeatThread(_StoppableThread):
           self.worker_count,
           self.started_at,
           version=self.version,
-          hwaccel=self.hwaccel,
+          hwaccel=self.hardware.display() if self.hardware is not None else None,
+          hwaccel_backends=self.hardware.backends() if self.hardware is not None else None,
           node_name=self.node_name,
           capabilities=job_kinds.CAPABILITY,
+          missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,
         )
+        beat_ok = True
+        self._note_heartbeat()
         cmd = None
         if self.job_db.is_distributed:
           cmd = self.job_db.poll_node_command(self.node_id)
@@ -90,17 +181,49 @@ class HeartbeatThread(_StoppableThread):
           should_exit = self._execute_command(cmd)
           if should_exit:
             return
-        recovered = self.job_db.recover_stale_nodes(self.stale_seconds)
+        recovered = self.job_db.recover_stale_nodes(self.stale_seconds) if self._may_recover_peers() else []
         recovered_jobs = sum(job_count for _, job_count in recovered)
         if recovered:
           self.log.warning("Recovered %d jobs from %d stale node(s)" % (recovered_jobs, len(recovered)))
         if recovered_jobs > 0:
           self.server.notify_workers()  # Wake workers to pick up requeued jobs
       except Exception:
+        if not beat_ok:
+          self._healthy_since = None
         self.log.exception("Heartbeat error")
       self.sweep_orphaned_jobs()
       self._maybe_run_maintenance()
       self._stop_event.wait(timeout=self.interval)
+
+  def _note_heartbeat(self):
+    """Record a successful heartbeat; it starts a new unbroken run after a break."""
+    now = self._clock()
+    if self._healthy_since is None or now - self._last_beat > self._break_after:
+      self._healthy_since = now
+    self._last_beat = now
+
+  def recovery_on_hold(self):
+    """True until this node's heartbeats have been unbroken for stale_seconds: its view of the peers may be old.
+
+    The clock is read on every call, so a break shows before the next heartbeat. The workers call this from
+    their own threads; _last_beat is read first because _note_heartbeat writes it last.
+    """
+    last_beat, healthy_since = self._last_beat, self._healthy_since
+    if last_beat is None or healthy_since is None:
+      return True
+    now = self._clock()
+    return now - healthy_since < self.stale_seconds or now - last_beat > self._break_after
+
+  def _may_recover_peers(self):
+    """The opposite of recovery_on_hold, logging each change once."""
+    allowed = not self.recovery_on_hold()
+    if allowed == self._recovery_held:
+      self._recovery_held = not allowed
+      if allowed:
+        self.log.info("Stale-node recovery has resumed on this node")
+      else:
+        self.log.info("Stale-node recovery is on hold until this node's heartbeats have succeeded for %d seconds without a break" % self.stale_seconds)
+    return allowed
 
   def sweep_orphaned_jobs(self):
     """Requeue this node's running rows that no live local worker holds; return the count.

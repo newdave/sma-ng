@@ -1017,20 +1017,27 @@ The result is logged as a single-line `{"event":"storage.clear_on_start","output
 
 ## Profile concurrency caps and the claim-time advisory lock
 
-When any profile carries `max-concurrent: N` **or** `concurrency-cost > 1` (weighted-budget scheduler active)
-**or** `priority-weight ≠ 0` (priority-bias ordering active), `claim_next_job` takes a Postgres transaction-scoped
-`pg_advisory_xact_lock` before counting running jobs per profile, summing their costs, and computing the
-priority-weighted ORDER BY. Without the lock two workers calling claim concurrently both see "0 running" and both
-claim a capped job — exactly the race that broke the `hq` cap on sma-master before this guard landed. SQLite does
-not need the lock because its connection serialises writers via a process-wide threading lock.
+When any profile carries `max-concurrent: N` **or** `max-concurrent-per-node: N` **or** `concurrency-cost > 1`
+(weighted-budget scheduler active) **or** `priority-weight ≠ 0` (priority-bias ordering active), `claim_next_job`
+takes a Postgres transaction-scoped `pg_advisory_xact_lock` before counting running jobs per profile, summing their
+costs, and computing the priority-weighted ORDER BY. Without the lock two workers calling claim concurrently both
+see "0 running" and both claim a capped job — exactly the race that broke the `hq` cap on sma-master before this
+guard landed. The lock is cluster-wide, so claims from different nodes queue behind it too. SQLite does not need the
+lock because its connection serialises writers via a process-wide threading lock.
 
 ### Weighted-budget scheduler
 
 `profiles.<name>.concurrency-cost` (default `1`) and `daemon.concurrency-budget` (default `daemon.workers`) layer
-a *shared* per-node encoder-capacity ceiling on top of the per-profile `max-concurrent` cap. Every running job
-contributes its `concurrency-cost`; a candidate claim is refused when the sum + the candidate's cost would exceed
-the budget. Both gates compose — the tighter wins — so an operator can keep `hq.max-concurrent: 1` (output-disk
-saturation reason) alongside `hq.concurrency-cost: 6` (encoder-bandwidth reason) without redundancy.
+a *shared* per-node encoder-capacity ceiling on top of the per-profile `max-concurrent` cap. Every job running on
+the claiming node contributes its `concurrency-cost`; jobs on other nodes do not count. A candidate claim is refused
+when that node's sum + the candidate's cost would exceed the budget. Both gates compose — the tighter wins — so an
+operator can keep `hq.max-concurrent: 1` (output-disk saturation reason) alongside `hq.concurrency-cost: 6`
+(encoder-bandwidth reason) without redundancy.
+
+`max-concurrent` counts running jobs across every node. `profiles.<name>.max-concurrent-per-node` counts only the
+jobs running on the claiming node, so `max-concurrent-per-node: 1` lets each node run one job of that profile. Rows
+with no recorded node count for every node. Nodes that predate `max-concurrent-per-node` warn about the unknown key
+and ignore it, and during a rolling upgrade they still sum the budget cluster-wide, which only makes them stricter.
 
 `docs/configuration.md` carries the full key reference and a worked sma-master example. Misconfiguration where any
 profile's `concurrency-cost` exceeds the effective budget is rejected at config-validation time so a queue can't
@@ -1171,6 +1178,14 @@ daemon:
 Stale-node recovery locks the stale `cluster_nodes` rows (`FOR UPDATE SKIP LOCKED`), requeues their
 running jobs and marks them offline in a single transaction, so concurrent nodes never recover the same
 node twice.
+
+A node recovers other nodes only after its own heartbeats have succeeded for `stale-seconds` without a break. After a
+database outage every node looks stale to the first one that reconnects, although its jobs are still running; the wait
+lets the others report again and keep their jobs. A failed heartbeat and a start of the daemon are breaks, and so is
+too long a gap between two successful heartbeats: more than half of `stale-seconds` or 1.5 times `heartbeat-interval`,
+whichever is larger (60 seconds with the defaults). The node logs one line when recovery goes on hold and one when it
+resumes. Heartbeats, node commands, the orphan sweep and maintenance do not wait. A node with no break recovers a dead
+node after `stale-seconds`, as before.
 
 **Cluster status:** The authenticated `/status` endpoint returns all nodes with their active jobs, worker count, uptime, and last-seen time. The dashboard shows this as a Cluster Nodes panel.
 
@@ -1323,6 +1338,119 @@ Whichever value is resolved is used as the cluster identity.
 All nodes pointing at the same PostgreSQL instance share a single job queue. Workers claim
 jobs using `SELECT FOR UPDATE SKIP LOCKED`, which prevents two nodes from ever processing
 the same file simultaneously.
+
+### Balancing between nodes
+
+With PostgreSQL, a node that is already running a job leaves a pending job to an idle node that could take it, and
+claims any other job as usual, in the normal order. The decision is made per job. A node with no running job never
+leaves a job for another, so a single node fills all its workers.
+
+Another node counts as idle for a job when all of these hold:
+
+- it is `online`, approved, has workers, has no running job and sent a heartbeat within `daemon.stale-seconds`;
+- one of its workers tried to claim within the last 30 seconds (`last_claim_attempt` in the authenticated `/status`
+  `cluster[]` entries);
+- it can run the job: it does not report the job's media root missing, it has not already handed the job back, and it
+  advertises the backend the job's profile requires.
+
+A node that is paused, draining or waiting for approval holds nothing back, and one whose workers have stopped trying to
+claim holds work back for at most 30 seconds. Workers poll about every 5 seconds, and a node writes its attempt at most
+once every 5 seconds. A node that has not tried to claim yet shows the Unix epoch (1970-01-01 UTC) and does not count as
+idle.
+
+The 30 seconds do not limit two kinds of idle node:
+
+- A node on the previous version leaves the field `null` and always counts as claiming, as before.
+- A node that keeps trying, but whose own config refuses the job, can hold it back until the busy node has finished its
+  running jobs. See [Keep the job limits the same](cluster-operations.md#keep-the-job-limits-the-same).
+
+### Files a node cannot see
+
+Each node checks, on a background thread every 30 seconds, that every media root it serves is a directory: the
+enabled `daemon.scan-paths` entries and the `daemon.routing[].match` prefixes, as this node sees them. The `from`
+side of `daemon.path-rewrites` is never checked, because it is the remote spelling of a path. When the set of
+missing roots changes, the node logs one line, `Media roots missing on this node: [...]` or
+`All media roots are visible on this node again`. The heartbeat writes the missing roots to the node's
+`missing_roots` field, which the authenticated `/status` shows in `cluster[]`; the unauthenticated view never does.
+A hung mount (a network share that stops answering) blocks the check itself: the node keeps using the last known
+answer and logs nothing until the mount answers or fails.
+
+With PostgreSQL, a node whose file is missing hands the job to another node instead of failing it. Another node counts
+as able to take the job (an "eligible peer") when all of these hold:
+
+- it is approved, has workers and has not already tried the job;
+- it did not report the job's root missing in its last heartbeat, and it advertises the backend the job's profile
+  requires;
+- it sent a heartbeat within the last 15 minutes. Its status does not matter: a node that is restarting shows as
+  `offline` for a while. A node whose row was deleted never counts.
+
+While stale-node recovery is on hold on this node (after a start, a database outage or a suspend; see `stale-seconds`
+above), the 15 minutes do not apply. An outage longer than that therefore does not fail the queue on the first node that
+reconnects.
+
+- A pending job under a root that is missing on this node is not claimed here while there is an eligible peer. A root
+  missing on every node is claimed and fails as before. Roots match on path boundaries: `/media` does not cover
+  `/media2`.
+- When a node claims a job whose file is missing anyway (a deleted file, or a root it does not serve), it records
+  itself in the job's `unavailable_nodes` (once) and returns the job to pending, keeping its place in the queue. This
+  is not a retry: the retry count does not change. The node skips that job while an eligible peer has not tried it.
+  The job shows the note `Path not visible on a node; handed to another node` in its error field while it waits;
+  the next node to claim it clears that note, and any other error text is left alone.
+- While the only eligible peer is paused, draining or restarting, the job stays pending until that node claims again:
+  this is intended, so a bad mount cannot fail the queue while the healthy node is being paused, drained or upgraded.
+- When a node leaves for good, the jobs that only it could run wait up to 15 minutes after its last heartbeat. Deleting
+  the node ends the wait at once.
+- When no eligible peer is left, any node may claim the job again. The worker runs it if the file has appeared, or
+  fails it with `Path does not exist`. A file missing on every node therefore fails once, after each node has tried
+  it, and never loops.
+- Requeueing failed jobs from the admin page or API clears `unavailable_nodes`; automatic retries and stale-node
+  recovery keep it.
+- A single node and SQLite fail a missing file at once, as before. A node still on the previous version ignores the
+  new columns and fails a missing file as before, so during a rolling upgrade the handover applies only between
+  upgraded nodes.
+
+### Hardware matching
+
+After startup the daemon reads `sma-ng.yml` through the config loader and test-encodes every hardware backend the
+config uses. Base uses a backend through `video.gpu` or a hardware codec name in `video.codec` (for example
+`h265_nvenc`). A profile uses it through `requires-gpu`, or through those same settings in the profile merged onto
+base, so a profile that inherits `gpu: qsv` from base uses QSV too.
+
+Each user is tested with its own settings, because conversions apply a profile's overrides: the ffmpeg binary
+(`converter.ffmpeg`, with `--ffmpeg-dir` first on the `PATH`) and the device (`converter.hwdevices`) of its merged
+config. Without a configured device QSV uses `/dev/dri/renderD128`, VAAPI uses the same render node conversions
+pick, Vulkan uses device `0`, and NVENC and VideoToolbox use none. Users that end up with the same binary and device
+share one test, so a profile that changes neither costs nothing. A backend is advertised only when every distinct
+binary and device pair passed. A failed pair logs one warning that names the backend, the profiles that use it and
+the first line of ffmpeg's error; the node then does not advertise the backend. A config that cannot be loaded logs
+one warning and the node advertises nothing. A profile that cannot be merged logs one warning that names it, the
+other profiles are still tested, and a backend that profile requires through `requires-gpu` is not advertised.
+
+A configuration reload checks again in the background: a backend that failed is tried again, a backend that passed
+is not tested again unless one of its binaries, devices or the `--ffmpeg-dir` changed, and a backend newly used by a
+profile is tested for the first time. The check reads the configuration after any check still running has finished,
+so a reload never leaves an older result in place of a newer one. Until a new result arrives the previous one
+stands, and a backend never tested is not advertised, so the jobs that need it stay pending. The workers are woken
+when a check finishes, and a check that crashes logs one warning and leaves the node advertising nothing new.
+
+The node's heartbeat reports the passing backends (`hwaccel_backends` in `cluster[]`; `hwaccel` shows them
+comma-joined). Until the first check finishes the value is `null`, meaning unknown, and an older node that never
+reports it stays `null`: neither counts as capable. With PostgreSQL a node never claims a pending job whose profile
+sets `requires-gpu` for a backend it does not advertise, and the handover above counts only peers that can run the
+job's backend, so a job is never handed to a node that cannot claim it. If no peer can run it, the node fails the
+job as before. A node on the previous version ignores the requirement and may claim such a job during a rolling
+upgrade. SQLite uses the single node's own result.
+
+The authenticated `/status` reports `pending_unrunnable`: the pending jobs that no `online`, approved node with
+workers can run. They stay pending; a capable node that is offline, paused or draining leaves them pending and is
+not counted as able to run them.
+
+**Startup cost:** the check runs on a background thread, so the daemon serves and handles signals at once. Until it
+finishes the node's backends are unknown (`hwaccel_backends` is `null`): it claims jobs of profiles that name no
+hardware as usual and nothing that requires hardware, and it wakes its workers when the check ends. Each distinct
+binary and device pair of a backend takes one ffmpeg run with a 15 second timeout. A node whose config gives one
+backend and one pair knows its result within about 15 seconds; every further backend or pair can add up to about 15
+seconds when its probe hangs. A shutdown during the check stops it before its next probe.
 
 ### Node Management
 
