@@ -1,0 +1,39 @@
+resources/daemon/threads.py
+  s_514e54badbb521::t_1a25fcf3e83678 205-206,208-209,211-213,215-219
+resources/daemon/server.py
+  s_514e54badbb521::t_1a25fcf3e83678 211,735-738
+  s_514e54badbb521::t_84ac39522f46fe 739
+docs/daemon.md
+  s_514e54badbb521::t_88e540e5d2569e 1381-1393,1399,1401-1402
+  s_514e54badbb521::t_4e8126dd5a7ef1 1378-1379
+  s_514e54badbb521::t_1442c890d7ce66 1380
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_a66d68209b6f8b 288-291,295,344,347,391,396,398,403,408,427-428,430,440-441,449,465,470,483-484,486,632,644,660,671-702,1423-1555
+  s_514e54badbb521::t_f6e9d62e5183d1 1556-1557
+docs/cluster-operations.md
+  s_514e54badbb521::t_88e540e5d2569e 168,190-192,482-485
+  s_514e54badbb521::t_fa2d0026e3b0ba 169-170
+resources/daemon/worker.py
+  s_514e54badbb521::t_1a25fcf3e83678 288,291,477,737,744,1323,1327,1376
+resources/daemon/db.py
+  s_514e54badbb521::t_1a25fcf3e83678 653-658,660-664,683-684,696-711,1031,1218,2143,2153-2157,2244-2245,2250,2253,2469,2473-2474,2491
+docs/troubleshooting.md
+  s_514e54badbb521::t_4e8126dd5a7ef1 465-469
+  s_514e54badbb521::t_88e540e5d2569e 375-377
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7c12c07d8ca0efe177dee74b25fe02ca780749ef",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
