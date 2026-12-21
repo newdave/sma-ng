@@ -455,6 +455,10 @@ class ConversionWorker(threading.Thread):
         budget = self.path_config_manager.concurrency_budget
       except Exception:
         self.log.debug("profile cap/node-cap/cost/weight/budget unavailable; ignoring", exc_info=True)
+      try:
+        self.job_db.record_claim_attempt(self.node_id)
+      except Exception as exc:
+        self.log.warning("Worker %d could not record its claim attempt (%s); claiming anyway" % (self.worker_id, type(exc).__name__))
       job = self.job_db.claim_next_job(
         self.worker_id,
         self.node_id,

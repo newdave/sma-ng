@@ -81,6 +81,12 @@ class HeartbeatThread(_StoppableThread):
   """Periodically updates this node's heartbeat in the cluster_nodes table
   and recovers jobs from nodes that have gone stale.
 
+  Recovery waits until this node's own heartbeats have succeeded without a break for stale_seconds
+  (SMANG-141). After a database outage every peer looks stale to the first node that reconnects, although
+  its jobs are still running; the wait gives the peers time to report again. A break is a failed heartbeat,
+  the thread's start, or too long between two successful heartbeats (_break_after): a blocked connection
+  or a suspended host raises no error.
+
   On every backend it also sweeps this node's orphaned running rows (no local
   worker holds them, e.g. a lost terminal write) back to pending.
   """
@@ -88,7 +94,25 @@ class HeartbeatThread(_StoppableThread):
   # Housekeeping (log TTL, offline-node expiry, log archival) cadence.
   MAINTENANCE_INTERVAL_SECONDS = 3600
 
-  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None, media_roots=None, hardware=None):
+  def __init__(
+    self,
+    job_db,
+    node_id,
+    host,
+    worker_count,
+    server,
+    interval,
+    stale_seconds,
+    logger,
+    started_at,
+    version="",
+    hwaccel="",
+    log_ttl_days=0,
+    node_name=None,
+    media_roots=None,
+    hardware=None,
+    clock=time.monotonic,
+  ):
     super().__init__()
     self.job_db = job_db
     self.media_roots = media_roots  # MediaRootMonitor whose cached answer the heartbeat reports
@@ -106,6 +130,12 @@ class HeartbeatThread(_StoppableThread):
     self.log_ttl_days = log_ttl_days
     self.node_name = node_name or None
     self._last_maintenance = None
+    self._clock = clock  # monotonic seconds; tests move it by hand
+    # Half the stale limit, but always more than the thread's own rhythm, so a long interval is not a break.
+    self._break_after = max(stale_seconds / 2, 1.5 * interval)
+    self._healthy_since = None  # first heartbeat of the current unbroken run; None after a failure
+    self._last_beat = None  # last successful heartbeat
+    self._recovery_held = False
 
   def run(self):
     # Heartbeat and stale-node recovery only mean something for the shared PG
@@ -117,6 +147,7 @@ class HeartbeatThread(_StoppableThread):
         self._maybe_run_maintenance()
         self._stop_event.wait(timeout=self.interval)
         continue
+      beat_ok = False
       try:
         self.job_db.heartbeat(
           self.node_id,
@@ -130,6 +161,8 @@ class HeartbeatThread(_StoppableThread):
           capabilities=job_kinds.CAPABILITY,
           missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,
         )
+        beat_ok = True
+        self._note_heartbeat()
         cmd = None
         if self.job_db.is_distributed:
           cmd = self.job_db.poll_node_command(self.node_id)
@@ -137,17 +170,41 @@ class HeartbeatThread(_StoppableThread):
           should_exit = self._execute_command(cmd)
           if should_exit:
             return
-        recovered = self.job_db.recover_stale_nodes(self.stale_seconds)
+        recovered = self.job_db.recover_stale_nodes(self.stale_seconds) if self._may_recover_peers() else []
         recovered_jobs = sum(job_count for _, job_count in recovered)
         if recovered:
           self.log.warning("Recovered %d jobs from %d stale node(s)" % (recovered_jobs, len(recovered)))
         if recovered_jobs > 0:
           self.server.notify_workers()  # Wake workers to pick up requeued jobs
       except Exception:
+        if not beat_ok:
+          self._healthy_since = None
         self.log.exception("Heartbeat error")
       self.sweep_orphaned_jobs()
       self._maybe_run_maintenance()
       self._stop_event.wait(timeout=self.interval)
+
+  def _note_heartbeat(self):
+    """Record a successful heartbeat; it starts a new unbroken run after a break."""
+    now = self._clock()
+    if self._healthy_since is None or now - self._last_beat > self._break_after:
+      self._healthy_since = now
+    self._last_beat = now
+
+  def _may_recover_peers(self):
+    """True once this node's heartbeats have been unbroken for stale_seconds; logs each change once.
+
+    The clock is read again, so a call that blocked since the heartbeat also holds recovery back.
+    """
+    now = self._clock()
+    allowed = now - self._healthy_since >= self.stale_seconds and now - self._last_beat <= self._break_after
+    if allowed == self._recovery_held:
+      self._recovery_held = not allowed
+      if allowed:
+        self.log.info("Stale-node recovery has resumed on this node")
+      else:
+        self.log.info("Stale-node recovery is on hold until this node's heartbeats have succeeded for %d seconds without a break" % self.stale_seconds)
+    return allowed
 
   def sweep_orphaned_jobs(self):
     """Requeue this node's running rows that no live local worker holds; return the count.

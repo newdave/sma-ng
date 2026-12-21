@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -653,17 +654,19 @@ HANDOVER_REASON = "Path not visible on a node; handed to another node"
 # (jobs.unavailable_nodes), alive in the cluster (online, or paused or draining, which only stop
 # claiming for a while) and heard from within the stale limit. Offline, deleted and stale rows do
 # not count, so a job never waits for a dead node. Parameters, in order: this node's id, the stale
-# seconds. The one fragment serves the listed-node skip, the missing-root skip and the handover.
+# seconds. The one fragment serves the listed-node skip, the missing-root skip, the idle-peer skip and the handover.
 DEFAULT_STALE_SECONDS = 120
-_ELIGIBLE_PEER_SQL = (
-  "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0"
-  " AND cn.status IN ('online', 'paused', 'draining')"
-  " AND cn.last_seen >= NOW() - make_interval(secs => %s)"
-  " AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
-)
+_LIVE_PEER_SQL = "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0 AND cn.last_seen >= NOW() - make_interval(secs => %s)"
+_ELIGIBLE_PEER_SQL = _LIVE_PEER_SQL + " AND cn.status IN ('online', 'paused', 'draining') AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
+# A node records at most one claim attempt per WRITE seconds. An idle peer holds jobs back from busy nodes only
+# while its last attempt is at most RECENT seconds old; workers poll about every 5 seconds (SMANG-141).
+CLAIM_ATTEMPT_WRITE_SECONDS = 5
+CLAIM_ATTEMPT_RECENT_SECONDS = 30
 # True when jobs.path is a root or lies below it, compared on path boundaries with no LIKE, so
 # a root named /media never covers /media2 and % or _ in a path are ordinary characters.
 _PATH_UNDER_ROOT_SQL = "(jobs.path = r OR left(jobs.path, length(r) + 1) = r || '/')"
+# A peer that does not report the job's root missing. Appended to the eligible-peer test; no parameters.
+_PEER_SEES_PATH_SQL = " AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(cn.missing_roots, ARRAY[]::text[])) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ")"
 
 # The profile a jobs row runs under (SMANG-140): request_profile, else the --profile / -p value inside its args,
 # the same fallback as _effective_profile. A text pattern, not a JSON cast, so a malformed args value gives NULL
@@ -1468,6 +1471,10 @@ class SQLiteJobDatabase:
       node["active_jobs"] = jobs_by_node.get(node["node_id"], [])
     return nodes
 
+  def record_claim_attempt(self, node_id):
+    """No-op: a single node has no peers that wait for it."""
+    return None
+
   def recover_stale_nodes(self, stale_seconds=120):
     return []
 
@@ -1716,6 +1723,8 @@ class PostgreSQLJobDatabase:
     # ConnectionPool queues getconn() callers itself, but the semaphore keeps
     # the two pool_timeout waits (ours, the pool's) from stacking on exhaustion.
     self._pool_slots = threading.BoundedSemaphore(max_connections)
+    self._claim_attempts = {}  # node id -> time.monotonic() of its last claim-attempt write
+    self._claim_attempts_lock = threading.Lock()
     self._pool = psycopg_pool.ConnectionPool(
       conninfo=db_url,
       min_size=1,
@@ -1877,6 +1886,8 @@ class PostgreSQLJobDatabase:
           "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS missing_roots TEXT[]",
           # Hardware backends whose startup check passed (SMANG-140); NULL from older nodes means unknown.
           "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS hwaccel_backends TEXT[]",
+          # When a worker of the node last tried to claim (SMANG-141); NULL, as older nodes leave it, counts as claiming.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS last_claim_attempt TIMESTAMPTZ",
         ]:
           cur.execute(col_sql)
         cur.execute("""
@@ -2144,10 +2155,11 @@ class PostgreSQLJobDatabase:
     biasing claim order without affecting eligibility. Independent from
     caps/costs — a profile at-cap is still skipped regardless of weight.
 
-    Load balancing: if this node already has a running job AND another
-    online+approved peer node has zero running jobs (with at least one
-    worker), this call returns None so the idle peer can claim the job
-    on its next poll instead. With only one node, the check is a no-op.
+    Load balancing (SMANG-141): a node with a running job skips a pending job while an idle peer could take
+    it, and may claim any other job. An idle peer is an eligible peer (as above, able to see the path and to
+    run the backend) that is 'online', has no running job and tried to claim within
+    CLAIM_ATTEMPT_RECENT_SECONDS; a peer on the previous version reports no attempts and counts as claiming.
+    A node with no running job never skips a job for this, so a single node sees no change.
 
     This is the key distributed-safe operation: the SELECT and UPDATE happen in
     a single transaction. Any other node/worker that tries to claim the same row
@@ -2156,26 +2168,30 @@ class PostgreSQLJobDatabase:
     claim_token = uuid.uuid4().hex
     with self._conn() as conn:
       with conn.cursor() as cur:
+        # Load balancing: a node that already runs a job leaves a pending job to an idle peer that
+        # could take it (the idle-peer clause of the claim query). What does not depend on the job is
+        # read once here; whether a peer can take a job is decided per job. A node with no running job
+        # never defers, so two nodes never leave a job for each other.
         cur.execute(
           """
           SELECT
             (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s) AS my_running,
-            EXISTS (
-              SELECT 1 FROM cluster_nodes cn
-              WHERE cn.node_id <> %s
+            ARRAY(
+              SELECT cn.node_id FROM cluster_nodes cn
+              WHERE """
+          + _LIVE_PEER_SQL
+          + """
                 AND cn.status = 'online'
-                AND cn.approval_status = 'approved'
-                AND cn.workers > 0
+                AND (cn.last_claim_attempt IS NULL OR cn.last_claim_attempt >= NOW() - make_interval(secs => %s))
                 AND NOT EXISTS (
                   SELECT 1 FROM jobs WHERE status = 'running' AND node_id = cn.node_id
                 )
-            ) AS idle_peer
+            ) AS idle_peers
           """,
-          (node_id, node_id),
+          (node_id, node_id, _stale_or_default(stale_seconds), CLAIM_ATTEMPT_RECENT_SECONDS),
         )
         balance = cur.fetchone()
-        if balance and balance.get("my_running", 0) > 0 and balance.get("idle_peer"):
-          return None
+        idle_peers = balance.get("idle_peers") if balance and balance.get("my_running", 0) > 0 else None
 
         # When any profile cap is in play, serialise the per-profile
         # count + claim across all workers via a Postgres transaction-
@@ -2210,15 +2226,12 @@ class PostgreSQLJobDatabase:
         roots = _normalise_roots(missing_roots)
         if roots:
           clauses.append(
-            "(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE "
-            + _PATH_UNDER_ROOT_SQL
-            + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE "
-            + peer_sql
-            + " AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(cn.missing_roots, ARRAY[]::text[])) AS r WHERE "
-            + _PATH_UNDER_ROOT_SQL
-            + ")))"
+            "(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE " + _PATH_UNDER_ROOT_SQL + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + _PEER_SEES_PATH_SQL + "))"
           )
           params.extend([roots, *peer_params])
+        if idle_peers:
+          clauses.append("NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE cn.node_id = ANY(%s) AND " + peer_sql + _PEER_SEES_PATH_SQL + ")")
+          params.extend([idle_peers, *peer_params])
         sql = "SELECT id, path, config, args FROM jobs WHERE " + " AND ".join(clauses) + " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
         params.extend(priority_params)
         cur.execute(sql, tuple(params))
@@ -2964,6 +2977,9 @@ class PostgreSQLJobDatabase:
     keeps the last report, which is NULL for a node that never sent one (an older
     node), and a NULL column never counts as capable.
 
+    last_claim_attempt becomes the Unix epoch ("never") when it is NULL, and a real attempt is kept: NULL
+    then only ever means a node on a previous version, which claim_next_job counts as claiming (SMANG-141).
+
     started_at is set on INSERT and never overwritten on UPDATE, so it
     always reflects when this daemon process started. A change in
     started_at between heartbeats indicates the node was restarted.
@@ -2978,12 +2994,13 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     INSERT INTO cluster_nodes (node_id, host, workers, last_seen, started_at,
-                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots, hwaccel_backends)
+                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots, hwaccel_backends,
+                        last_claim_attempt)
                     VALUES (
                         %s, %s, %s, NOW(), %s, 'online',
                         (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s),
                         (SELECT COUNT(*) FROM jobs WHERE status = 'pending'),
-                        %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, 'epoch'
                     )
                     ON CONFLICT (node_id) DO UPDATE SET
                         host         = EXCLUDED.host,
@@ -3000,7 +3017,8 @@ class PostgreSQLJobDatabase:
                         node_name    = COALESCE(EXCLUDED.node_name, cluster_nodes.node_name),
                         capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities),
                         missing_roots = EXCLUDED.missing_roots,
-                        hwaccel_backends = COALESCE(EXCLUDED.hwaccel_backends, cluster_nodes.hwaccel_backends)
+                        hwaccel_backends = COALESCE(EXCLUDED.hwaccel_backends, cluster_nodes.hwaccel_backends),
+                        last_claim_attempt = COALESCE(cluster_nodes.last_claim_attempt, EXCLUDED.last_claim_attempt)
                 """,
           (
             node_id,
@@ -3017,6 +3035,23 @@ class PostgreSQLJobDatabase:
           ),
         )
     return
+
+  def record_claim_attempt(self, node_id):
+    """Note that a worker of *node_id* is trying to claim, at most one write per CLAIM_ATTEMPT_WRITE_SECONDS.
+
+    Busy peers leave jobs only to idle nodes with a recent attempt (see claim_next_job). Call it before the
+    claim, never inside it: it commits on its own, so it never waits for or holds the claim's advisory lock.
+    A failed write also counts for the limit, so the node's other workers do not repeat it at once.
+    """
+    now = time.monotonic()
+    with self._claim_attempts_lock:
+      last = self._claim_attempts.get(node_id)
+      if last is not None and now - last < CLAIM_ATTEMPT_WRITE_SECONDS:
+        return
+      self._claim_attempts[node_id] = now
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute("UPDATE cluster_nodes SET last_claim_attempt = NOW() WHERE node_id = %s", (node_id,))
 
   def is_node_approved(self, node_id):
     """Return True when node approval_status is approved."""

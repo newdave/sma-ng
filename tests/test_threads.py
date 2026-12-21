@@ -540,6 +540,13 @@ def _make_heartbeat(job_db=None, server=None, interval=5, stale_seconds=60):
   )
 
 
+def _past_the_grace(ht):
+  """Let the thread behave as an established node: its heartbeats have been unbroken for stale_seconds."""
+  ht._last_beat = ht._clock()
+  ht._healthy_since = ht._last_beat - ht.stale_seconds
+  return ht
+
+
 class TestHeartbeatThread:
   def test_run_only_sweeps_when_not_distributed(self):
     db = mock.MagicMock()
@@ -608,7 +615,7 @@ class TestHeartbeatThread:
     db.heartbeat.return_value = None
     db.recover_stale_nodes.return_value = [("stale-node", 3)]
     server = mock.MagicMock()
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
 
     call_count = [0]
 
@@ -627,7 +634,7 @@ class TestHeartbeatThread:
     db.heartbeat.return_value = None
     db.recover_stale_nodes.return_value = [("old-node", 0)]
     server = mock.MagicMock()
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
 
     call_count = [0]
 
@@ -638,6 +645,7 @@ class TestHeartbeatThread:
 
     ht._stop_event.wait = fake_wait
     ht.run()
+    db.recover_stale_nodes.assert_called_once()
     server.notify_workers.assert_not_called()
 
   def test_run_catches_heartbeat_exception(self):
@@ -1020,7 +1028,7 @@ class TestHeartbeatDistributedExtras:
     server.path_config_manager.node_expiry_days = 0
     server.path_config_manager.log_archive_dir = None
     server.path_config_manager.log_archive_after_days = 0
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
     ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
     ht.run()
     server.notify_workers.assert_called_once()
@@ -1035,9 +1043,10 @@ class TestHeartbeatDistributedExtras:
     server.path_config_manager.node_expiry_days = 0
     server.path_config_manager.log_archive_dir = None
     server.path_config_manager.log_archive_after_days = 0
-    ht = _make_heartbeat(job_db=db, server=server)
+    ht = _past_the_grace(_make_heartbeat(job_db=db, server=server))
     ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
     ht.run()
+    db.recover_stale_nodes.assert_called_once()
     server.notify_workers.assert_not_called()
 
   def test_cleanup_old_logs_called_when_ttl_set(self):
@@ -1309,7 +1318,7 @@ class TestHeartbeatMaintenanceThrottle:
     db.poll_node_command.return_value = None
     db.recover_stale_nodes.return_value = []
     db.expire_offline_nodes.return_value = []
-    ht = self._ht(db)
+    ht = _past_the_grace(self._ht(db))
     with mock.patch("resources.daemon.threads.LogArchiver") as archiver_cls:
       self._run_ticks(ht, 5)
     assert db.heartbeat.call_count == 5
@@ -1388,7 +1397,7 @@ class TestHeartbeatMaintenanceThrottle:
     db.is_distributed = True
     db.poll_node_command.return_value = None
     db.recover_stale_nodes.return_value = [("secret-node-a", 2), ("secret-node-b", 1)]
-    ht = self._ht(db)
+    ht = _past_the_grace(self._ht(db))
     with caplog.at_level(logging.DEBUG, logger="test.heartbeat"), mock.patch("resources.daemon.threads.LogArchiver"):
       self._run_ticks(ht, 1)
     text = " ".join(r.getMessage() for r in caplog.records)

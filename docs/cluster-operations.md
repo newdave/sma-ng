@@ -174,6 +174,19 @@ approved node can run stay pending and show in `pending_unrunnable` in `/status`
 ignores the requirement and may claim such a job, so finish a rolling upgrade before relying on it. See
 [Hardware matching](daemon.md#hardware-matching).
 
+A busy node leaves a job to an idle node that is claiming and could run it. See
+[Balancing between nodes](daemon.md#balancing-between-nodes).
+
+During a rolling upgrade:
+
+- A node on the previous version reports no claim attempts (`last_claim_attempt` is `null` in `/status`), so upgraded
+  nodes keep treating it as claiming. It still leaves every job to any idle node, as before.
+- A node on the previous version has no grace period after a database outage: if it reconnects first it can still
+  requeue jobs that are running on other nodes. Finish the upgrade on every node before relying on the grace period.
+- A node that is downgraded keeps its last `last_claim_attempt`, because the previous version does not update it. After
+  30 seconds, upgraded nodes no longer leave jobs to it. It still claims jobs itself, and counts as claiming again once
+  it is upgraded.
+
 ### One host, multiple instances
 
 Give each instance its own `sma-ng.yml`, port, logs directory and container name (and `daemon.env` for containers):
@@ -264,7 +277,8 @@ After bringing nodes up:
 1. `GET /health` succeeds on each node.
 2. `GET /status` lists every node in `cluster`.
 3. Submit one job and confirm that exactly one node claims it.
-4. Stop one node during a job and confirm that stale recovery requeues the job after `stale-seconds`.
+4. Stop one node during a job and confirm that stale recovery requeues the job after `stale-seconds`. The remaining
+   nodes must have been running for at least `stale-seconds`.
 5. Check `/logs` and `/jobs/<id>` on each instance.
 
 ### Common failure modes
@@ -434,7 +448,9 @@ while you investigate a slow job.
 ## Runbook: recover from a crashed or unreachable node
 
 When a node misses heartbeats for `daemon.stale-seconds` (default `120`), the next heartbeat of any live node runs
-stale-node recovery. In a single transaction, it:
+stale-node recovery. A node that has just started, or whose own heartbeats failed or stalled, first waits until they
+have succeeded for `stale-seconds` without a break. After a database outage, a node that stays away is therefore
+recovered about `stale-seconds` after the first other node reconnects. In a single transaction, recovery:
 
 - locks the stale `cluster_nodes` rows with `FOR UPDATE SKIP LOCKED`, so two live nodes never recover the same node;
 - requeues every job that the node had marked `running`, so another node can claim it;

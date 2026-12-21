@@ -531,6 +531,15 @@ paths:
                             node on a previous version, which never counts as capable.
                           items:
                             type: string
+                        last_claim_attempt:
+                          type: string
+                          format: date-time
+                          nullable: true
+                          description: >-
+                            PostgreSQL nodes: when a worker of the node last tried to claim a job, updated at most
+                            every 5 seconds. Busy nodes leave jobs only to an idle node that tried within the last
+                            30 seconds. The Unix epoch means the node has not tried yet. Null means a node on a
+                            previous version, which counts as claiming.
                   pending_unrunnable:
                     type: integer
                     description: >-

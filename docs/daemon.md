@@ -1179,6 +1179,14 @@ Stale-node recovery locks the stale `cluster_nodes` rows (`FOR UPDATE SKIP LOCKE
 running jobs and marks them offline in a single transaction, so concurrent nodes never recover the same
 node twice.
 
+A node recovers other nodes only after its own heartbeats have succeeded for `stale-seconds` without a break. After a
+database outage every node looks stale to the first one that reconnects, although its jobs are still running; the wait
+lets the others report again and keep their jobs. A failed heartbeat and a start of the daemon are breaks, and so is
+too long a gap between two successful heartbeats: more than half of `stale-seconds` or 1.5 times `heartbeat-interval`,
+whichever is larger (60 seconds with the defaults). The node logs one line when recovery goes on hold and one when it
+resumes. Heartbeats, node commands, the orphan sweep and maintenance do not wait. A node with no break recovers a dead
+node after `stale-seconds`, as before.
+
 **Cluster status:** The authenticated `/status` endpoint returns all nodes with their active jobs, worker count, uptime, and last-seen time. The dashboard shows this as a Cluster Nodes panel.
 
 ### Node approval
@@ -1330,6 +1338,25 @@ Whichever value is resolved is used as the cluster identity.
 All nodes pointing at the same PostgreSQL instance share a single job queue. Workers claim
 jobs using `SELECT FOR UPDATE SKIP LOCKED`, which prevents two nodes from ever processing
 the same file simultaneously.
+
+### Balancing between nodes
+
+With PostgreSQL, a node that is already running a job leaves a pending job to an idle node that could take it, and
+claims any other job as usual, in the normal order. The decision is made per job. A node with no running job never
+leaves a job for another, so a single node fills all its workers.
+
+Another node counts as idle for a job when all of these hold:
+
+- it is `online`, approved, has workers, has no running job and sent a heartbeat within `daemon.stale-seconds`;
+- one of its workers tried to claim within the last 30 seconds (`last_claim_attempt` in the authenticated `/status`
+  `cluster[]` entries);
+- it can run the job: it does not report the job's media root missing, it has not already handed the job back, and it
+  advertises the backend the job's profile requires.
+
+A node that is paused, draining, waiting for approval or stuck therefore does not hold work back for longer than 30
+seconds. Workers poll about every 5 seconds, and a node writes its attempt at most once every 5 seconds. A node that
+has not tried to claim yet shows the Unix epoch (1970-01-01 UTC) and does not count as idle. A node on the previous
+version leaves the field `null` and counts as claiming, as before.
 
 ### Files a node cannot see
 

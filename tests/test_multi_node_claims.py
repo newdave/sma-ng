@@ -1,12 +1,15 @@
 """Per-node budget and per-node profile cap across a shared job queue (SMANG-138).
 
-PostgreSQL cases skip without TEST_DB_URL. Claims from the two nodes are interleaved: claim_next_job
-returns None for a node that is running a job while an online, approved peer has none.
+PostgreSQL cases skip without TEST_DB_URL. Claims from the two nodes are interleaved: a node that is running
+a job leaves a pending job that an idle, claiming peer could take.
 """
 
+import json
+import logging
 import os
 import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -14,6 +17,7 @@ import yaml
 
 from resources.daemon.constants import STATUS_RUNNING
 from resources.daemon.db import HANDOVER_REASON, SQLiteJobDatabase, _budget_exhausted_profiles, _profiles_at_node_cap
+from resources.daemon.threads import HeartbeatThread
 
 from .conftest import reset_pg_database
 
@@ -249,7 +253,7 @@ class TestWiring:
     from .test_daemon import _make_db_with_mock_pool
 
     cur = mock.MagicMock()
-    cur.fetchone.side_effect = [{"my_running": 0, "idle_peer": False}, None]
+    cur.fetchone.side_effect = [{"my_running": 0, "idle_peers": []}, None]
     cur.fetchall.return_value = []
     db, _, _, _ = _make_db_with_mock_pool(mock_cursor=cur)
     db.claim_next_job(worker_id=1, node_id="node1", profile_node_caps={"hq": 1})
@@ -1008,3 +1012,471 @@ class TestSQLiteGpuMatching:
 
   def test_heartbeat_accepts_the_new_argument(self, db):
     db.heartbeat("n", "h", 1, _STARTED_AT, hwaccel_backends=["qsv"])
+
+
+# ---------------------------------------------------------------------------
+# Balancing towards idle peers and the outage grace (SMANG-141)
+# ---------------------------------------------------------------------------
+
+
+_NEVER = datetime(1970, 1, 1, tzinfo=UTC)  # an upgraded node that has not tried to claim yet
+
+
+def _attempt_of(db, node_id):
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("SELECT last_claim_attempt FROM cluster_nodes WHERE node_id = %s", (node_id,))
+    return cur.fetchone()["last_claim_attempt"]
+
+
+def _claimed_ago(db, node_id, seconds):
+  """Set the node's last claim attempt to *seconds* ago."""
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("UPDATE cluster_nodes SET last_claim_attempt = NOW() - make_interval(secs => %s) WHERE node_id = %s", (seconds, node_id))
+
+
+def _unseen_for(db, node_id, seconds):
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("UPDATE cluster_nodes SET last_seen = NOW() - make_interval(secs => %s) WHERE node_id = %s", (seconds, node_id))
+
+
+def _busy_a_and_claiming_b(db, **peer):
+  """node-a runs one job; node-b is idle and tried to claim a moment ago."""
+  _register(db, "node-a", hwaccel_backends=["qsv"])
+  _add(db, 1, "running")
+  assert _claim(db, 1, "node-a")
+  _register(db, "node-b", **{"hwaccel_backends": ["qsv"], **peer})
+  _claimed_ago(db, "node-b", 1)
+
+
+class TestPostgresIdlePeer:
+  def test_a_busy_node_leaves_the_job_to_a_claiming_peer(self, pg):
+    _busy_a_and_claiming_b(pg)
+    jid = _add(pg, 1, "lq")[0]
+    assert _claim(pg, 2, "node-a") is None
+    assert _claim(pg, 1, "node-b")["id"] == jid
+
+  def test_a_busy_node_fills_its_workers_when_the_peer_stopped_claiming(self, pg):
+    _busy_a_and_claiming_b(pg)
+    _add(pg, 2, "lq")
+    _claimed_ago(pg, "node-b", 25)
+    assert _claim(pg, 2, "node-a") is None, "an attempt within 30 seconds is recent"
+    _claimed_ago(pg, "node-b", 31)
+    assert _claim(pg, 2, "node-a") and _claim(pg, 3, "node-a")
+
+  def test_an_upgraded_peer_that_heartbeats_and_never_claims_holds_nothing_back(self, pg):
+    _register(pg, "node-a")
+    _add(pg, 3, "lq")
+    _register(pg, "node-b")
+    assert all(_claim(pg, w, "node-a") for w in (1, 2, 3))
+
+  def test_a_node_on_the_previous_version_counts_as_claiming(self, pg):
+    _busy_a_and_claiming_b(pg)
+    _add(pg, 1, "lq")
+    _set_node(pg, "node-b", last_claim_attempt=None)
+    assert _claim(pg, 2, "node-a") is None
+    assert _claim(pg, 1, "node-b")
+
+  @pytest.mark.parametrize(
+    "columns",
+    [
+      {"status": "paused"},
+      {"status": "draining"},
+      {"status": "offline"},
+      {"approval_status": "pending"},
+      {"workers": 0},
+      {"missing_roots": ["/m"]},
+      {"hwaccel_backends": ["nvenc"]},
+      {"hwaccel_backends": None},
+    ],
+    ids=lambda c: "-".join("%s-%s" % kv for kv in c.items()),
+  )
+  def test_a_busy_node_claims_what_the_idle_peer_cannot_take(self, pg, columns):
+    _busy_a_and_claiming_b(pg)
+    _add(pg, 2, "hq")
+    assert _claim_hw(pg, 2, "node-a", ["qsv"]) is None, "node-b can take it"
+    _set_node(pg, "node-b", **columns)
+    assert _claim_hw(pg, 2, "node-a", ["qsv"]) and _claim_hw(pg, 3, "node-a", ["qsv"])
+
+  def test_a_job_that_lists_the_idle_peer_as_unavailable_is_claimed(self, pg):
+    _busy_a_and_claiming_b(pg)
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-b")
+    assert _claim(pg, 2, "node-a")["id"] == jid
+
+  def test_a_stale_peer_is_not_an_idle_peer(self, pg):
+    _busy_a_and_claiming_b(pg)
+    _add(pg, 1, "lq")
+    _unseen_for(pg, "node-b", 61)
+    assert _claim(pg, 2, "node-a", stale_seconds=120) is None
+    assert _claim(pg, 2, "node-a", stale_seconds=60)
+
+  def test_the_decision_is_per_job_and_keeps_the_priority_order(self, pg):
+    _busy_a_and_claiming_b(pg)
+    ids = {}
+    for name, priority in (("left-for-b", 9), ("a-low", 1), ("a-high", 5)):
+      ids[name] = pg.add_job("/%s/x.mkv" % name, "/c.yml", [])
+      pg.set_job_priority(ids[name], priority)
+    for name in ("a-low", "a-high"):
+      _mark_unavailable(pg, ids[name], "node-b")
+    assert _claim(pg, 2, "node-a")["id"] == ids["a-high"]
+    assert _claim(pg, 3, "node-a")["id"] == ids["a-low"]
+    assert _claim(pg, 4, "node-a") is None
+    assert _claim(pg, 1, "node-b")["id"] == ids["left-for-b"]
+
+  def test_a_row_locked_by_another_claim_is_skipped_while_deferring(self, pg):
+    _busy_a_and_claiming_b(pg)
+    first, second = _add(pg, 2, "lq")
+    for jid in (first, second):
+      _mark_unavailable(pg, jid, "node-b")
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("SELECT id FROM jobs WHERE id = %s FOR UPDATE", (first,))
+      assert _claim(pg, 2, "node-a")["id"] == second
+
+  def test_one_able_peer_among_several_is_enough(self, pg):
+    _busy_a_and_claiming_b(pg, missing_roots=["/m"])
+    _add(pg, 1, "lq")
+    _register(pg, "node-c")
+    _claimed_ago(pg, "node-c", 1)
+    assert _claim(pg, 2, "node-a") is None
+    assert _claim(pg, 1, "node-b", missing_roots=["/m"]) is None, "node-b misses the root and node-c has it"
+    assert _claim(pg, 1, "node-c")
+
+  def test_a_node_with_no_running_job_never_defers(self, pg):
+    for node in ("node-a", "node-b"):
+      _register(pg, node)
+      _claimed_ago(pg, node, 1)
+    _add(pg, 2, "lq")
+    assert _claim(pg, 1, "node-a")
+    assert _claim(pg, 1, "node-b")
+
+  def test_a_single_node_fills_its_workers(self, pg):
+    _register(pg, "node-a")
+    _claimed_ago(pg, "node-a", 1)
+    _add(pg, 3, "lq")
+    assert all(_claim(pg, w, "node-a") for w in (1, 2, 3))
+
+  def test_mixed_nodes_never_leave_a_job_that_someone_could_take(self, pg):
+    """Every node polls in turn: each round claims something until the queue is empty."""
+    _register(pg, "node-a", hwaccel_backends=["qsv"], missing_roots=["/m2"])
+    _register(pg, "node-b", hwaccel_backends=[])
+    _register(pg, "node-c", hwaccel_backends=["qsv"])
+    roots = {"node-a": ["/m2"]}
+    backends = {"node-a": ["qsv"], "node-b": [], "node-c": ["qsv"]}
+    for i in range(12):
+      profile = ("hq", "lq")[i % 2]
+      jid = pg.add_job("/m%d/%d.mkv" % (i % 3, i), "/c.yml", [], request_profile=profile)
+      if i % 4 == 0:
+        _mark_unavailable(pg, jid, "node-c")
+    left = 12
+    for _ in range(12):
+      claimed = 0
+      for node in ("node-a", "node-b", "node-c"):
+        _claimed_ago(pg, node, 0)
+        claimed += bool(_claim_hw(pg, 1, node, backends[node], missing_roots=roots.get(node)))
+      left -= claimed
+      if not left:
+        return
+      assert claimed, "%d jobs are left and every node deferred" % left
+    raise AssertionError("%d jobs were never claimed" % left)
+
+
+class TestPostgresClaimAttempt:
+  def test_the_column_is_nullable_and_adding_it_twice_is_harmless(self, pg):
+    from daemon import PostgreSQLJobDatabase
+
+    _register(pg, "node-a")
+    pg.record_claim_attempt("node-a")
+    attempt = _attempt_of(pg, "node-a")
+    PostgreSQLJobDatabase(os.environ["TEST_DB_URL"], workers=2).close()
+    assert _attempt_of(pg, "node-a") == attempt
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("SELECT is_nullable, data_type FROM information_schema.columns WHERE table_name = 'cluster_nodes' AND column_name = 'last_claim_attempt'")
+      assert dict(cur.fetchone()) == {"is_nullable": "YES", "data_type": "timestamp with time zone"}
+
+  def test_a_heartbeat_replaces_null_with_never_and_keeps_a_real_attempt(self, pg):
+    _register(pg, "node-a")
+    assert _attempt_of(pg, "node-a") == _NEVER, "a new row"
+    _set_node(pg, "node-a", last_claim_attempt=None)  # the row of a node that was just upgraded
+    pg.heartbeat("node-a", "localhost", 3, _STARTED_AT)
+    assert _attempt_of(pg, "node-a") == _NEVER
+    pg.record_claim_attempt("node-a")
+    attempt = _attempt_of(pg, "node-a")
+    assert attempt > _NEVER
+    pg.heartbeat("node-a", "localhost", 3, _STARTED_AT)
+    assert _attempt_of(pg, "node-a") == attempt
+
+  def test_the_attempt_is_written_at_most_every_five_seconds_per_node(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    with mock.patch("resources.daemon.db.time") as clock:
+      clock.monotonic.return_value = 1000.0
+      pg.record_claim_attempt("node-a")
+      first = _attempt_of(pg, "node-a")
+      assert first > _NEVER
+      clock.monotonic.return_value = 1004.9
+      pg.record_claim_attempt("node-a")
+      pg.record_claim_attempt("node-b")
+      assert _attempt_of(pg, "node-a") == first and _attempt_of(pg, "node-b") > _NEVER
+      clock.monotonic.return_value = 1005.0
+      pg.record_claim_attempt("node-a")
+      assert _attempt_of(pg, "node-a") > first
+
+  def _worker(self, db):
+    from .test_worker import _make_worker
+
+    worker = _make_worker(job_db=db)
+    worker.node_id = "node-a"
+    pcm = worker.path_config_manager
+    pcm.profile_hardware_requirements.return_value = {}
+    pcm.profile_concurrency_caps.return_value = {"lq": 5}
+    pcm.profile_node_concurrency_caps.return_value = {}
+    pcm.profile_concurrency_costs.return_value = {}
+    pcm.profile_priority_weights.return_value = {}
+    pcm.concurrency_budget = 0
+    worker.process_job = mock.MagicMock(side_effect=lambda job: setattr(worker, "running", False))
+    worker.job_event.set()
+    return worker
+
+  def test_a_worker_records_its_attempt_outside_the_advisory_lock(self, pg):
+    import psycopg
+
+    from resources.daemon.db import _CAP_ADVISORY_LOCK_KEY
+
+    _register(pg, "node-a")
+    _add(pg, 1, "lq")
+    worker = self._worker(pg)
+    with psycopg.connect(os.environ["TEST_DB_URL"]) as holder:
+      holder.execute("SELECT pg_advisory_xact_lock(%s)", (_CAP_ADVISORY_LOCK_KEY,))
+      claimer = threading.Thread(target=worker._run_once)
+      claimer.start()
+      claimer.join(timeout=1.5)
+      assert claimer.is_alive(), "the claim did not wait for the lock"
+      assert _attempt_of(pg, "node-a") > _NEVER
+      holder.rollback()
+      claimer.join(timeout=10)
+    worker.process_job.assert_called_once()
+
+  @pytest.mark.parametrize("gate", ["approval", "pause", "drain"])
+  def test_a_gated_worker_records_nothing(self, pg, gate):
+    _register(pg, "node-a")
+    pg.set_node_approval("node-a", gate != "approval")
+    _add(pg, 1, "lq")
+    worker = self._worker(pg)
+    worker.pool = SimpleNamespace(_pause_mode=threading.Event(), _drain_mode=threading.Event(), notify_one=lambda: None)
+    if gate != "approval":
+      getattr(worker.pool, "_%s_mode" % gate).set()
+    worker._run_once()
+    assert _attempt_of(pg, "node-a") == _NEVER
+    worker.process_job.assert_not_called()
+
+  def test_a_failed_write_does_not_stop_the_claim(self, pg, caplog):
+    _register(pg, "node-a")
+    _add(pg, 1, "lq")
+    worker = self._worker(pg)
+    with mock.patch.object(pg, "record_claim_attempt", side_effect=RuntimeError("host=db.example")), caplog.at_level(logging.WARNING):
+      worker._run_once()
+    worker.process_job.assert_called_once()
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "claim attempt" in text and "db.example" not in text and "node-a" not in text
+
+  def test_status_can_serialise_the_new_field(self, pg):
+    from resources.daemon.handler import _json_default
+
+    _register(pg, "node-a")
+    pg.record_claim_attempt("node-a")
+    assert json.loads(json.dumps(pg.get_cluster_nodes(), default=_json_default))[0]["last_claim_attempt"]
+
+  def test_sqlite_accepts_the_call_and_does_nothing(self, tmp_path):
+    db = SQLiteJobDatabase("sqlite:///%s" % (tmp_path / "x.db"))
+    assert db.record_claim_attempt("n1") is None
+    db.close()
+
+
+class _Outage:
+  """The real job database behind a switch: while ``down`` every call fails, as in a PostgreSQL outage."""
+
+  def __init__(self, db):
+    self._db = db
+    self.down = False
+
+  def __getattr__(self, name):
+    attr = getattr(self._db, name)
+
+    def call(*args, **kwargs):
+      if self.down:
+        raise ConnectionError("database unreachable")
+      return attr(*args, **kwargs)
+
+    return call if callable(attr) else attr
+
+
+class _Cluster:
+  """One HeartbeatThread run by its real loop on a clock the test moves.
+
+  ``advance`` moves the clock and ages every node's last_seen by the same amount, so the database and the
+  thread agree on how much time has passed without anyone sleeping.
+  """
+
+  INTERVAL = 30
+  STALE = 120
+
+  def __init__(self, db, node_id="node-a", interval=INTERVAL):
+    self.pg = db
+    self.db = _Outage(db)
+    self.now = 5000.0
+    self.log = mock.MagicMock()
+    pcm = SimpleNamespace(node_expiry_days=0, log_archive_dir=None, log_archive_after_days=0, log_delete_after_days=0, job_retention_days=0)
+    self.server = mock.MagicMock(path_config_manager=pcm, worker_pool=None)
+    self.thread = HeartbeatThread(
+      job_db=self.db,
+      node_id=node_id,
+      host="localhost",
+      worker_count=3,
+      server=self.server,
+      interval=interval,
+      stale_seconds=self.STALE,
+      logger=self.log,
+      started_at=_STARTED_AT,
+      clock=lambda: self.now,
+    )
+
+  def advance(self, seconds):
+    self.now += seconds
+    with self.pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("UPDATE cluster_nodes SET last_seen = last_seen - make_interval(secs => %s)", (seconds,))
+
+  def beat(self, count=1, peers=(), gap=INTERVAL):
+    """Run *count* turns of the loop, *gap* seconds apart; each node in *peers* heartbeats just before."""
+    for _ in range(count):
+      self.advance(gap)
+      for peer in peers:
+        self.pg.heartbeat(peer, "localhost", 3, _STARTED_AT)
+      self.thread.running = True
+      self.thread._stop_event.wait = lambda timeout=None: setattr(self.thread, "running", False)
+      self.thread.run()
+
+  def lines(self, level, text):
+    return [c.args[0] for c in getattr(self.log, level).call_args_list if text in c.args[0]]
+
+
+class TestPostgresOutageGrace:
+  @pytest.fixture
+  def cluster(self, pg):
+    """node-a runs the loop; node-b is alive and runs one job. node-a has been healthy for a full window."""
+    cluster = _Cluster(pg)
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    cluster.job = _add(pg, 1, "lq")[0]
+    assert _claim(pg, 1, "node-b")["id"] == cluster.job
+    cluster.beat(5, peers=["node-b"])
+    return cluster
+
+  def _status(self, cluster):
+    return _row(cluster.pg, cluster.job)["status"]
+
+  def _outage(self, cluster, beats=10):
+    cluster.db.down = True
+    cluster.beat(beats)
+    cluster.db.down = False
+
+  def test_the_first_node_back_does_not_requeue_a_peer_that_returns_within_the_grace(self, cluster):
+    before = _row(cluster.pg, cluster.job)
+    self._outage(cluster)
+    cluster.beat(4)  # node-b is still reconnecting: silent for more than six minutes by now
+    cluster.beat(6, peers=["node-b"])
+    after = _row(cluster.pg, cluster.job)
+    assert (after["status"], after["node_id"], after["claim_token"]) == (STATUS_RUNNING, "node-b", before["claim_token"])
+    assert not cluster.lines("warning", "Recovered")
+
+  def test_a_peer_that_stays_away_is_recovered_once_after_the_grace(self, cluster):
+    self._outage(cluster)
+    cluster.beat(4)  # the first beat back starts the window: 90 seconds so far
+    assert self._status(cluster) == STATUS_RUNNING
+    cluster.beat(1)  # 120 seconds
+    assert self._status(cluster) == "pending"
+    cluster.beat(5)
+    assert len(cluster.lines("warning", "Recovered 1 jobs from 1 stale node(s)")) == 1
+
+  def test_without_an_outage_a_dead_node_is_recovered_after_stale_seconds(self, cluster):
+    cluster.beat(3)  # node-b has been silent for 90 seconds
+    assert self._status(cluster) == STATUS_RUNNING
+    cluster.beat(1)
+    assert self._status(cluster) == "pending"
+
+  def test_a_node_that_just_started_waits_one_window(self, cluster):
+    restarted = _Cluster(cluster.pg)
+    _unseen_for(cluster.pg, "node-b", 600)
+    restarted.beat(4)
+    assert self._status(cluster) == STATUS_RUNNING
+    restarted.beat(1)
+    assert self._status(cluster) == "pending"
+
+  def test_a_silent_gap_of_more_than_half_the_limit_is_a_break(self, cluster):
+    cluster.beat(1, gap=61)
+    cluster.beat(3)
+    assert self._status(cluster) == STATUS_RUNNING
+    cluster.beat(1)
+    assert self._status(cluster) == "pending"
+
+  def test_a_gap_of_half_the_limit_is_not_a_break(self, cluster):
+    cluster.beat(2, gap=60)
+    assert self._status(cluster) == "pending"
+
+  def test_a_long_heartbeat_interval_still_recovers_a_dead_peer(self, cluster):
+    """60/120 is valid: the 60 second rhythm itself, late by up to half an interval, is not a break."""
+    slow = _Cluster(cluster.pg, interval=60)
+    _unseen_for(cluster.pg, "node-b", 600)
+    slow.beat(1, gap=60)
+    slow.beat(1, gap=61)
+    assert self._status(cluster) == STATUS_RUNNING
+    slow.beat(1, gap=90)
+    assert self._status(cluster) == "pending"
+
+  def test_a_long_heartbeat_interval_restarts_the_grace_after_a_gap_above_its_limit(self, cluster):
+    slow = _Cluster(cluster.pg, interval=60)
+    slow.beat(4, peers=["node-b"], gap=60)
+    _unseen_for(cluster.pg, "node-b", 600)
+    slow.beat(1, gap=91)
+    slow.beat(1, gap=60)
+    assert self._status(cluster) == STATUS_RUNNING
+    slow.beat(1, gap=60)
+    assert self._status(cluster) == "pending"
+
+  def test_a_block_after_the_heartbeat_holds_recovery_on_that_same_beat(self, cluster):
+    poll = cluster.pg.poll_node_command
+
+    def blocked(node_id):
+      cluster.advance(300)
+      return poll(node_id)
+
+    with mock.patch.object(cluster.pg, "poll_node_command", side_effect=blocked):
+      cluster.beat(1)
+    assert self._status(cluster) == STATUS_RUNNING
+    cluster.beat(4)
+    assert self._status(cluster) == STATUS_RUNNING
+
+  def test_only_peer_recovery_waits(self, cluster):
+    self._outage(cluster)
+    cluster.pg.send_node_command("node-a", "pause")
+    cluster.thread.sweep_orphaned_jobs = mock.MagicMock()
+    cluster.thread._maybe_run_maintenance = mock.MagicMock()
+    cluster.beat(1)
+    assert self._status(cluster) == STATUS_RUNNING
+    cluster.thread.sweep_orphaned_jobs.assert_called_once()
+    cluster.thread._maybe_run_maintenance.assert_called_once()
+    with cluster.pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("SELECT status FROM node_commands")
+      assert cur.fetchone()["status"] != "pending", "the command was not picked up"
+      cur.execute("SELECT last_seen > NOW() - interval '10 seconds' AS fresh FROM cluster_nodes WHERE node_id = 'node-a'")
+      assert cur.fetchone()["fresh"]
+
+  def test_holding_and_resuming_are_each_logged_once(self, cluster):
+    cluster.log.reset_mock()
+    cluster.beat(3, peers=["node-b"])
+    assert not cluster.lines("info", "recovery")
+    self._outage(cluster)
+    cluster.beat(4, peers=["node-b"])
+    assert len(cluster.lines("info", "recovery is on hold")) == 1 and not cluster.lines("info", "recovery has resumed")
+    cluster.beat(4, peers=["node-b"])
+    lines = cluster.lines("info", "recovery")
+    assert len(lines) == 2 and not any("\n" in line or "node-a" in line or "node-b" in line for line in lines)
