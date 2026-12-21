@@ -522,6 +522,21 @@ paths:
                           nullable: true
                           items:
                             type: string
+                        hwaccel_backends:
+                          type: array
+                          nullable: true
+                          description: >-
+                            PostgreSQL nodes: the hardware backends (nvenc, qsv, vaapi, vulkan, videotoolbox) whose
+                            startup check passed. An empty list means none passed; null means not known yet or a
+                            node on a previous version, which never counts as capable.
+                          items:
+                            type: string
+                  pending_unrunnable:
+                    type: integer
+                    description: >-
+                      Authenticated only. Pending jobs whose profile sets requires-gpu for a backend no online,
+                      approved node with workers advertises. They stay pending. Omitted when it cannot be read.
+                    example: 0
                   jobs:
                     $ref: "#/components/schemas/JobStats"
 

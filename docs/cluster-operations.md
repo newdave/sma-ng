@@ -168,6 +168,12 @@ authenticated `/status` cluster entries). A job whose file one node cannot see i
 of failing on the node with the missing mount. See "Files a node cannot see" in [daemon.md](daemon.md). Nodes still
 on the previous version fail such a job as before, so finish a rolling upgrade before relying on it.
 
+Nodes also check which GPU backends work and advertise them (`hwaccel_backends` in the authenticated `/status`
+cluster entries). A profile with `requires-gpu` runs only on nodes advertising that backend; jobs no `online`,
+approved node can run stay pending and show in `pending_unrunnable` in `/status`. A node on the previous version
+ignores the requirement and may claim such a job, so finish a rolling upgrade before relying on it. See
+[Hardware matching](daemon.md#hardware-matching).
+
 ### One host, multiple instances
 
 Give each instance its own `sma-ng.yml`, port, logs directory and container name (and `daemon.env` for containers):
@@ -266,7 +272,8 @@ After bringing nodes up:
 | Symptom | Likely causes |
 | --- | --- |
 | Jobs are never picked up | `daemon.db-url` is not set or not shared; PostgreSQL is unreachable; the node is still pending approval; no workers are available |
-| Jobs fail only on some nodes | Mismatched mount paths (check `missing_roots` in `/status`); missing FFmpeg or GPU access on one host; a stale config or image version |
+| Jobs fail only on some nodes | Mismatched mount paths (check `missing_roots` in `/status`); missing FFmpeg or GPU access on one host (check `hwaccel_backends`); a stale config or image version |
+| Jobs stay pending although nodes are idle | A profile sets `requires-gpu` and no `online` node advertises that backend (see `pending_unrunnable` in `/status`) |
 | The same webhook works on one node only | Inconsistent `daemon.path-rewrites`; different container bind mounts |
 | The dashboard shows only one node | The instance uses SQLite; heartbeats do not reach the database; several containers share a `node-id`; nodes use different `db-url` values |
 

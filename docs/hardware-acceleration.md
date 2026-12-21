@@ -9,6 +9,7 @@ Everything else is derived from it, so `gpu: qsv` on its own is enough to enable
 | `codec`, `codec-parameters`, `preset`, `global-quality` | `base.video` | Encoder choice and tuning |
 | `qsv:` and `vaapi:` subblocks | `base.video` and `base.hdr` | Encoder-specific options, used only by the matching encoder |
 | `hwaccels`, `hwaccel-decoders`, `hwdevices`, `hwaccel-output-format` | `base.converter` | Hardware decode and device settings |
+| `requires-gpu` | `profiles.<name>` | Optional: the profile's jobs run only on nodes whose startup check of that backend passed; see [Hardware matching](daemon.md#hardware-matching) |
 | `fallback-policy` | `base.converter` | How far a failed hardware encode may fall back; see [below](#fallback-policy-replaces-the-deprecated-boolean-software-fallback) |
 
 When `gpu` is set, SMA-NG fills any of the four `base.converter` hardware settings that you left empty, and it

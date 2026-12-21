@@ -773,3 +773,238 @@ class TestMediaRootMonitor:
     ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
     ht.run()
     assert db.heartbeat.call_args.kwargs["missing_roots"] == ["/media"]
+
+
+# ---------------------------------------------------------------------------
+# GPU matching (SMANG-140)
+# ---------------------------------------------------------------------------
+
+_NEEDS_QSV = {"hq": "qsv"}
+
+
+def _gpu_node(db, node_id, backends, **kwargs):
+  """Register an approved node that advertises *backends* (None leaves the column NULL, as an older node does)."""
+  _register(db, node_id, hwaccel_backends=backends, **kwargs)
+
+
+def _claim_hw(db, worker, node, backends, requirements=None, **kwargs):
+  return db.claim_next_job(worker_id=worker, node_id=node, profile_hardware=_NEEDS_QSV if requirements is None else requirements, hardware_backends=backends, **kwargs)
+
+
+def _backends_of(db, node_id):
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("SELECT hwaccel_backends FROM cluster_nodes WHERE node_id = %s", (node_id,))
+    return cur.fetchone()["hwaccel_backends"]
+
+
+class TestPostgresGpuMatching:
+  def test_a_qsv_job_goes_to_the_qsv_node_and_never_to_the_plain_node(self, pg):
+    _gpu_node(pg, "node-q", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    jobs = _add(pg, 3, "hq")
+    claimed = {"node-q": [], "node-p": []}
+    worker = 0
+    for _ in range(4):
+      for node, backends in (("node-p", []), ("node-q", ["qsv"])):
+        worker += 1
+        job = _claim_hw(pg, worker, node, backends)
+        if job:
+          claimed[node].append(job["id"])
+          pg.complete_job(job["id"], node_id=node, claim_token=job["claim_token"])
+    assert claimed["node-p"] == []
+    assert claimed["node-q"] == [j for j in jobs]
+
+  def test_profiles_that_name_no_hardware_behave_as_before(self, pg):
+    _gpu_node(pg, "node-q", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    _add(pg, 4, "lq")
+    claimed = _interleave(pg, ["node-q", "node-p"], 2, profile_hardware=_NEEDS_QSV, hardware_backends=[])
+    assert len(claimed["node-q"]) + len(claimed["node-p"]) >= 2
+    assert claimed["node-p"], "a node with no GPU still takes software jobs"
+
+  def test_a_node_whose_backends_are_unknown_never_takes_a_qsv_job(self, pg):
+    _gpu_node(pg, "node-old", None)
+    jid = _add(pg, 1, "hq")[0]
+    assert _claim_hw(pg, 1, "node-old", None) is None
+    assert _row(pg, jid)["status"] == "pending"
+
+  def test_a_legacy_row_with_no_request_profile_and_profile_in_args_is_matched(self, pg):
+    _gpu_node(pg, "node-q", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/legacy.mkv', '/c.yml', %s) RETURNING id", ('["-i", "x", "--profile", "hq"]',))
+      jid = cur.fetchone()["id"]
+    assert _claim_hw(pg, 1, "node-p", []) is None
+    claimed = _claim_hw(pg, 2, "node-q", ["qsv"])
+    assert claimed is not None and claimed["id"] == jid
+
+  def test_a_row_with_malformed_args_does_not_break_the_claim(self, pg):
+    _gpu_node(pg, "node-p", [])
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/odd.mkv', '/c.yml', 'not json')")
+    assert _claim_hw(pg, 1, "node-p", []) is not None
+
+  def test_a_job_no_online_node_can_run_stays_pending_and_is_counted(self, pg):
+    _gpu_node(pg, "node-p", [])
+    jid = _add(pg, 1, "hq")[0]
+    assert _claim_hw(pg, 1, "node-p", []) is None
+    assert _row(pg, jid)["status"] == "pending"
+    assert pg.count_pending_unrunnable(_NEEDS_QSV) == 1
+
+  def test_the_count_is_zero_while_an_online_approved_capable_node_exists(self, pg):
+    _gpu_node(pg, "node-q", ["qsv"])
+    _add(pg, 2, "hq")
+    assert pg.count_pending_unrunnable(_NEEDS_QSV) == 0
+
+  @pytest.mark.parametrize("column", [{"status": "paused"}, {"status": "draining"}, {"status": "offline"}, {"approval_status": "pending"}, {"workers": 0}])
+  def test_a_capable_node_that_is_not_online_and_approved_leaves_the_job_pending_and_counted(self, pg, column):
+    _gpu_node(pg, "node-q", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    jid = _add(pg, 1, "hq")[0]
+    _set_node(pg, "node-q", **column)
+    assert _claim_hw(pg, 1, "node-p", []) is None
+    assert _row(pg, jid)["status"] == "pending"
+    assert pg.count_pending_unrunnable(_NEEDS_QSV) == 1
+
+  def test_a_node_with_an_unknown_column_does_not_count_as_capable(self, pg):
+    _gpu_node(pg, "node-old", None)
+    _add(pg, 1, "hq")
+    assert pg.count_pending_unrunnable(_NEEDS_QSV) == 1
+
+  def test_the_count_resolves_a_legacy_row_by_its_args(self, pg):
+    _gpu_node(pg, "node-p", [])
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/l.mkv', '/c.yml', %s)", ('["--profile", "hq"]',))
+    assert pg.count_pending_unrunnable(_NEEDS_QSV) == 1
+
+  def test_no_requirements_means_nothing_is_unrunnable(self, pg):
+    _gpu_node(pg, "node-p", [])
+    _add(pg, 2, "hq")
+    assert pg.count_pending_unrunnable({}) == 0
+
+  def test_a_heartbeat_without_backends_keeps_the_last_report_and_one_with_an_empty_list_replaces_it(self, pg):
+    _gpu_node(pg, "node-q", ["qsv", "vaapi"])
+    assert sorted(_backends_of(pg, "node-q")) == ["qsv", "vaapi"]
+    pg.heartbeat("node-q", "localhost", 3, _STARTED_AT)
+    assert sorted(_backends_of(pg, "node-q")) == ["qsv", "vaapi"]
+    pg.heartbeat("node-q", "localhost", 3, _STARTED_AT, hwaccel_backends=[])
+    assert _backends_of(pg, "node-q") == []
+
+  def test_a_node_that_never_reported_has_a_null_column(self, pg):
+    pg.heartbeat("node-old", "localhost", 1, _STARTED_AT)
+    assert _backends_of(pg, "node-old") is None
+
+  def test_the_cluster_listing_shows_the_advertised_backends(self, pg):
+    _gpu_node(pg, "node-q", ["qsv"])
+    assert {n["node_id"]: n["hwaccel_backends"] for n in pg.get_cluster_nodes()} == {"node-q": ["qsv"]}
+
+
+class TestPostgresGpuHandover:
+  def _handover(self, pg, node, jid):
+    job = pg.get_job(jid)
+    return pg.hand_over_job(jid, node, node_id=node, claim_token=job["claim_token"], profile_hardware=_NEEDS_QSV)
+
+  def test_a_capable_node_hands_a_job_to_another_capable_node(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-c", ["qsv"])
+    jid = _add(pg, 1, "hq")[0]
+    assert _claim_hw(pg, 1, "node-a", ["qsv"]) is not None
+    assert self._handover(pg, "node-a", jid) == "handed_over"
+    assert _claim_hw(pg, 2, "node-a", ["qsv"]) is None
+    assert _claim_hw(pg, 3, "node-c", ["qsv"])["id"] == jid
+
+  def test_a_job_handed_over_by_a_capable_node_with_only_an_incapable_peer_is_not_stranded(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    jid = _add(pg, 1, "hq")[0]
+    assert _claim_hw(pg, 1, "node-a", ["qsv"]) is not None
+    assert self._handover(pg, "node-a", jid) == "no_peer"
+    row = _row(pg, jid)
+    assert row["status"] == "running" and row["unavailable_nodes"] is None
+
+  def test_an_older_node_with_a_null_column_is_not_a_handover_target(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-old", None)
+    jid = _add(pg, 1, "hq")[0]
+    assert _claim_hw(pg, 1, "node-a", ["qsv"]) is not None
+    assert self._handover(pg, "node-a", jid) == "no_peer"
+
+  def test_a_legacy_row_is_resolved_by_its_args_for_the_handover(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/l.mkv', '/c.yml', %s) RETURNING id", ('["--profile", "hq"]',))
+      jid = cur.fetchone()["id"]
+    assert _claim_hw(pg, 1, "node-a", ["qsv"]) is not None
+    assert self._handover(pg, "node-a", jid) == "no_peer"
+
+  def test_the_listed_node_skip_waits_only_for_a_peer_that_can_run_the_job(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-p", [])
+    jid = _add(pg, 1, "hq")[0]
+    _mark_unavailable(pg, jid, "node-a")
+    claimed = _claim_hw(pg, 1, "node-a", ["qsv"])
+    assert claimed is not None and claimed["id"] == jid, "the incapable peer cannot take it, so A must not wait for it"
+
+  def test_a_missing_root_skip_ignores_an_incapable_peer(self, pg):
+    _gpu_node(pg, "node-a", ["qsv"])
+    _gpu_node(pg, "node-p", [], missing_roots=[])
+    jid = _add(pg, 1, "hq")[0]
+    claimed = _claim_hw(pg, 1, "node-a", ["qsv"], missing_roots=["/m"])
+    assert claimed is not None and claimed["id"] == jid
+
+
+class TestPostgresGpuSchema:
+  def test_the_new_column_is_added_twice_without_error_and_stays_nullable(self, pg):
+    from daemon import PostgreSQLJobDatabase
+
+    second = PostgreSQLJobDatabase(os.environ["TEST_DB_URL"], workers=2)
+    try:
+      with second._conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT is_nullable, data_type FROM information_schema.columns WHERE table_name = 'cluster_nodes' AND column_name = 'hwaccel_backends'")
+        assert dict(cur.fetchone()) == {"is_nullable": "YES", "data_type": "ARRAY"}
+    finally:
+      second.close()
+
+  def test_job_history_is_untouched_by_the_migration(self, pg):
+    jid = _add(pg, 1, "hq")[0]
+    job = _claim(pg, 1, "node-a")
+    assert pg.complete_job(jid, node_id="node-a", claim_token=job["claim_token"])
+    from daemon import PostgreSQLJobDatabase
+
+    PostgreSQLJobDatabase(os.environ["TEST_DB_URL"], workers=2).close()
+    assert _row(pg, jid)["status"] == "completed"
+
+
+class TestSQLiteGpuMatching:
+  @pytest.fixture
+  def db(self, tmp_path):
+    db = SQLiteJobDatabase("sqlite:///%s" % (tmp_path / "x.db"))
+    yield db
+    db.close()
+
+  def test_a_node_without_the_backend_leaves_the_job_pending_and_it_is_counted(self, db):
+    jid = db.add_job("/m/a.mkv", "/c.yml", ["--profile", "hq"], request_profile="hq")
+    assert db.claim_next_job(1, "n", profile_hardware=_NEEDS_QSV, hardware_backends=[]) is None
+    assert db.claim_next_job(1, "n", profile_hardware=_NEEDS_QSV, hardware_backends=None) is None
+    assert db.count_pending_unrunnable(_NEEDS_QSV, hardware_backends=[]) == 1
+    assert db.get_job(jid)["status"] == "pending"
+
+  def test_a_node_with_the_backend_claims_it(self, db):
+    jid = db.add_job("/m/a.mkv", "/c.yml", ["--profile", "hq"], request_profile="hq")
+    assert db.count_pending_unrunnable(_NEEDS_QSV, hardware_backends=["qsv"]) == 0
+    assert db.claim_next_job(1, "n", profile_hardware=_NEEDS_QSV, hardware_backends=["qsv"])["id"] == jid
+
+  def test_a_legacy_row_is_resolved_by_its_args_and_other_jobs_are_not_blocked_behind_it(self, db):
+    with db._conn() as conn:
+      conn.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/l.mkv', '/c.yml', ?)", ('["--profile", "hq"]',))
+    other = db.add_job("/m/b.mkv", "/c.yml", [], request_profile="lq")
+    assert db.claim_next_job(1, "n", profile_hardware=_NEEDS_QSV, hardware_backends=[])["id"] == other
+    assert db.claim_next_job(2, "n", profile_hardware=_NEEDS_QSV, hardware_backends=[]) is None
+
+  def test_no_requirements_leaves_the_claim_as_before(self, db):
+    jid = db.add_job("/m/a.mkv", "/c.yml", ["--profile", "hq"], request_profile="hq")
+    assert db.claim_next_job(1, "n")["id"] == jid
+
+  def test_heartbeat_accepts_the_new_argument(self, db):
+    db.heartbeat("n", "h", 1, _STARTED_AT, hwaccel_backends=["qsv"])

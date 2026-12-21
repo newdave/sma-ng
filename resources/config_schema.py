@@ -399,6 +399,17 @@ class VAAPISettings(_Base):
   codec_parameters: CodecParameters = ""
 
 
+# Hardware backend -> the FFmpeg encoder the daemon test-encodes at startup. The keys are the names
+# a profile may require (``requires-gpu``); the daemon probes each backend a config mentions.
+HWACCEL_ENCODERS = {
+  "nvenc": "h264_nvenc",
+  "qsv": "h264_qsv",
+  "vaapi": "h264_vaapi",
+  "vulkan": "h264_vulkan",
+  "videotoolbox": "h264_videotoolbox",
+}
+
+
 class VideoSettings(_Base):
   gpu: str = ""
   codec: list[str] = Field(default_factory=lambda: ["h265"])
@@ -715,6 +726,10 @@ class ProfileOverlay(_Base):
   # that node. None / <=0 means unlimited. Composes with ``max-concurrent``
   # (the cluster-wide cap) — the tighter wins.
   max_concurrent_per_node: int | None = None
+  # Hardware this profile needs: one backend name (nvenc, qsv, vaapi, vulkan or videotoolbox). A node
+  # takes the profile's jobs only when its startup check of that backend passed; unset means any node.
+  # It is never inferred from ``video.gpu``, so a profile that names nothing keeps its software fallback.
+  requires_gpu: str | None = None
   # Weight this profile carries against ``daemon.concurrency-budget``.
   # The cost of the jobs running on the claiming node is summed; a new
   # claim is refused when the sum + this_job.cost would exceed that node's
@@ -735,6 +750,18 @@ class ProfileOverlay(_Base):
   # caps/budget — a profile that is at-cap or over-budget is skipped
   # regardless of weight.
   priority_weight: int = 0
+
+  @field_validator("requires_gpu", mode="before")
+  @classmethod
+  def _check_requires_gpu(cls, value):
+    if value is None:
+      return None
+    name = str(value).strip().lower()
+    if not name:
+      return None
+    if name not in HWACCEL_ENCODERS:
+      raise ValueError("requires-gpu must be one of %s, got %r" % (", ".join(HWACCEL_ENCODERS), value))
+    return name
 
 
 # ---------------------------------------------------------------------------

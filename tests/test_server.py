@@ -17,6 +17,8 @@ def _dump_daemon_yaml(path: str, daemon_data: dict) -> None:
     y.dump({"daemon": daemon_data}, f)
 
 
+from resources.daemon.config import PathConfigManager
+from resources.daemon.hardware import NodeHardware
 from resources.daemon.server import DaemonServer, _validate_hwaccel
 from resources.daemon.worker import WorkerPool
 
@@ -165,124 +167,146 @@ def _make_pool(worker_count=3):
 # ---------------------------------------------------------------------------
 
 
+def _yaml_pcm(tmp_path, text):
+  """A real PathConfigManager over a real sma-ng.yml, so the real loader parses it."""
+  cfg = tmp_path / "sma-ng.yml"
+  cfg.write_text(text)
+  return PathConfigManager(str(cfg), persist_node_id=False)
+
+
+_OK = Mock(returncode=0, stdout="", stderr="")
+_BAD = Mock(returncode=1, stdout="", stderr="no device")
+
+
 class TestValidateHwaccel:
   """Tests for _validate_hwaccel()."""
 
-  def test_does_nothing_when_no_configs(self):
-    pcm = _make_pcm([])
+  def test_does_nothing_when_there_is_no_config_file(self, tmp_path):
+    pcm = PathConfigManager(str(tmp_path / "missing.yml"), persist_node_id=False)
     logger = MagicMock()
+    hardware = NodeHardware()
     with patch("subprocess.run") as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+      assert _validate_hwaccel(pcm, None, logger, hardware=hardware) == ""
     mock_run.assert_not_called()
     logger.warning.assert_not_called()
+    assert hardware.backends() == []
 
-  def test_does_nothing_when_no_video_section(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Converter]\ndelete-original = False\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
+  def test_does_nothing_for_a_software_only_config(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    codec: [h265]\n")
     with patch("subprocess.run") as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+      assert _validate_hwaccel(pcm, None, MagicMock()) == ""
     mock_run.assert_not_called()
 
-  def test_does_nothing_when_no_video_codec_key(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nsome-other-key = value\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
+  def test_skips_copy_codec(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    codec: [copy]\n")
     with patch("subprocess.run") as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+      _validate_hwaccel(pcm, None, MagicMock())
     mock_run.assert_not_called()
 
-  def test_warns_when_ffmpeg_returns_nonzero(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
+  def test_a_yaml_config_with_gpu_qsv_and_a_working_encoder_advertises_qsv(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\n")
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_OK):
+      shown = _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+    assert shown == "qsv"
+    assert hardware.backends() == ["qsv"]
+
+  def test_a_failed_encoder_check_logs_one_warning_and_is_not_advertised(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\n")
     logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=1)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    mock_run.assert_called_once()
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_BAD):
+      shown = _validate_hwaccel(pcm, None, logger, hardware=hardware)
     logger.warning.assert_called_once()
-    assert "h264_nvenc" in logger.warning.call_args[0][0]
+    assert "h264_qsv" in logger.warning.call_args[0][0]
+    assert shown == "" and hardware.backends() == []
 
-  def test_logs_info_validated_ok_when_ffmpeg_returns_zero(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
+  def test_qsv_needs_the_device_self_check_too_and_a_failure_there_warns_once(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  converter:\n    hwdevices: {qsv: /dev/dri/renderD129}\n  video:\n    gpu: qsv\n")
     logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)):
-      _validate_hwaccel(pcm, None, logger)
-    info_msgs = [str(c) for c in logger.info.call_args_list]
-    assert any("validated OK" in m for m in info_msgs)
+    hardware = NodeHardware()
+    with patch("subprocess.run", side_effect=[_OK, _BAD]) as mock_run:
+      _validate_hwaccel(pcm, None, logger, hardware=hardware)
+    assert "/dev/dri/renderD129" in mock_run.call_args_list[1][0][0]
+    logger.warning.assert_called_once()
+    assert hardware.backends() == []
+
+  def test_a_hardware_codec_name_is_probed(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    codec: [h265_nvenc]\n")
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+    mock_run.assert_called_once()
+    assert hardware.backends() == ["nvenc"]
+
+  def test_profile_gpu_codec_and_requirement_are_all_probed_once_each(self, tmp_path):
+    pcm = _yaml_pcm(
+      tmp_path,
+      "base:\n  video:\n    gpu: qsv\nprofiles:\n  a:\n    video:\n      gpu: vaapi\n  b:\n    video:\n      codec: [h265qsv]\n  c:\n    requires-gpu: nvenc\n",
+    )
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+    encoders = [c[0][0][c[0][0].index("-c:v") + 1] for c in mock_run.call_args_list if "-c:v" in c[0][0]]
+    assert sorted(encoders) == ["h264_nvenc", "h264_qsv", "h264_qsv", "h264_vaapi"]  # qsv: encoder check and device self-check
+    assert sorted(hardware.backends()) == ["nvenc", "qsv", "vaapi"]
+
+  def test_a_required_backend_the_node_lacks_is_tested_and_not_advertised(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "profiles:\n  hq:\n    requires-gpu: qsv\n")
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_BAD) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+    mock_run.assert_called()
+    assert hardware.backends() == [] and hardware.probed() == {"qsv": False}
 
   def test_handles_file_not_found_gracefully(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
     logger = MagicMock()
     with patch("subprocess.run", side_effect=FileNotFoundError):
-      _validate_hwaccel(pcm, None, logger)  # must not raise
+      _validate_hwaccel(pcm, None, logger)
     logger.warning.assert_called_once()
     assert "not found" in logger.warning.call_args[0][0]
 
   def test_handles_timeout_expired_gracefully(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
     logger = MagicMock()
-    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=15)):
-      _validate_hwaccel(pcm, None, logger)  # must not raise
+    hardware = NodeHardware()
+    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=15)) as mock_run:
+      _validate_hwaccel(pcm, None, logger, hardware=hardware)
+    assert mock_run.call_args.kwargs["timeout"] == 15
     logger.warning.assert_called_once()
     assert "timed out" in logger.warning.call_args[0][0]
-
-  def test_only_validates_each_encoder_once(self, tmp_path):
-    cfg1 = tmp_path / "a.ini"
-    cfg2 = tmp_path / "b.ini"
-    for c in [cfg1, cfg2]:
-      c.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg1), str(cfg2)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    mock_run.assert_called_once()
+    assert hardware.backends() == []
 
   def test_appends_ffmpeg_dir_to_path_env(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, "/custom/ffmpeg/bin", logger)
-    _, kwargs = mock_run.call_args
-    assert kwargs["env"]["PATH"].startswith("/custom/ffmpeg/bin")
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, "/custom/ffmpeg/bin", MagicMock())
+    assert mock_run.call_args.kwargs["env"]["PATH"].startswith("/custom/ffmpeg/bin")
 
-  def test_skips_software_codec(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = h264\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run") as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    mock_run.assert_not_called()
-
-  def test_skips_copy_codec(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\ncodec = copy\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run") as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    mock_run.assert_not_called()
-
-  def test_legacy_video_codec_key_still_supported_with_warning(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+  def test_a_backend_already_tested_is_not_probed_again(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
     mock_run.assert_called_once()
-    logger.warning.assert_called()
+    assert hardware.backends() == ["nvenc"]
+
+  def test_a_config_that_cannot_be_loaded_logs_one_warning_and_the_node_advertises_nothing(self, tmp_path):
+    bad = tmp_path / "sma-ng.yml"
+    bad.write_text("base: [not, a, mapping\nsecret-token: hunter2\n")
+    pcm = MagicMock(spec=["get_all_configs"])
+    pcm.get_all_configs.return_value = [str(bad)]
+    logger = MagicMock()
+    hardware = NodeHardware()
+    with patch("subprocess.run") as mock_run:
+      assert _validate_hwaccel(pcm, None, logger, hardware=hardware) == ""
+    mock_run.assert_not_called()
+    logger.warning.assert_called_once()
+    message = logger.warning.call_args.args[0]
+    assert "\n" not in message and "hunter2" not in message and str(bad) not in message
+    assert hardware.backends() == []
 
 
 # ---------------------------------------------------------------------------
@@ -504,6 +528,14 @@ class TestMediaRootAndStaleWiring:
     assert MockPool.call_args.kwargs["media_roots"] is server.media_root_monitor
     assert MockPool.call_args.kwargs["stale_seconds"] == 77
     assert MockHB.call_args.kwargs["media_roots"] is server.media_root_monitor
+    # The startup hardware check reaches the workers and the heartbeat through one live holder.
+    assert MockPool.call_args.kwargs["hardware"] is server.hardware
+    assert MockHB.call_args.kwargs["hardware"] is server.hardware
+
+  def test_extra_server_keywords_reach_the_server(self):
+    server, *_ = _make_full_server(stale_seconds=45)
+    server.media_root_monitor.stop()
+    assert server.stale_seconds == 45
 
   def test_the_pool_gives_each_worker_the_monitor_and_the_stale_limit(self):
     from resources.daemon.worker import WorkerPool
@@ -1207,108 +1239,76 @@ class TestDaemonServerGracefulRestart:
 
 
 # ---------------------------------------------------------------------------
-# TestValidateHwaccel — additional edge cases
+# TestValidateHwaccel — per-backend details
 # ---------------------------------------------------------------------------
 
 
 class TestValidateHwaccelExtra:
   def test_handles_generic_exception_gracefully(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, nvenc\n")
-    pcm = _make_pcm([str(cfg)])
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
     logger = MagicMock()
     with patch("subprocess.run", side_effect=ValueError("unexpected")):
       _validate_hwaccel(pcm, None, logger)  # must not raise
     messages = [call.args[0] for call in logger.warning.call_args_list]
-    assert any("failed" in message for message in messages)
+    assert len(messages) == 1 and "failed" in messages[0]
 
   def test_validates_vulkan_encoder_with_device_upload(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h265vulkan\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    codec: [h265vulkan]\n")
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock())
     called_args = mock_run.call_args[0][0]
     assert "h264_vulkan" in called_args
     assert called_args[called_args.index("-init_hw_device") + 1] == "vulkan=vk0:0"
     assert called_args[called_args.index("-vf") + 1] == "format=nv12,hwupload"
     assert called_args.index("-vf") < called_args.index("-c:v")
 
-  def test_validates_vaapi_encoder(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, vaapi\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    called_args = mock_run.call_args[0][0]
-    assert "h264_vaapi" in called_args
+  @pytest.mark.parametrize("backend", ["vaapi", "videotoolbox", "nvenc"])
+  def test_validates_each_encoder(self, tmp_path, backend):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: %s\n" % backend)
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock())
+    assert "h264_%s" % backend in mock_run.call_args[0][0]
 
-  def test_validates_qsv_encoder(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, qsv\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
+  def test_validates_qsv_encoder_and_device(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\n")
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock())
     all_calls = [call[0][0] for call in mock_run.call_args_list]
-    assert any("h264_qsv" in cmd for cmd in all_calls)
+    assert any("h264_qsv" in cmd and "-qsv_device" not in cmd for cmd in all_calls)
+    assert any("-qsv_device" in cmd and "/dev/dri/renderD128" in cmd for cmd in all_calls)
 
   def test_logs_qsv_init_failure_details(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, qsv\n")
-    pcm = _make_pcm([str(cfg)])
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\n")
     logger = MagicMock()
-
-    # First run validates encoder OK, second run is QSV init self-check and fails.
-    run_results = [Mock(returncode=0), Mock(returncode=1, stderr="No VA display found")]
-    with patch("subprocess.run", side_effect=run_results):
+    # The encoder check passes, then the QSV device self-check fails.
+    with patch("subprocess.run", side_effect=[_OK, Mock(returncode=1, stderr="No VA display found", stdout="")]):
       _validate_hwaccel(pcm, None, logger)
-
     warnings = [str(c) for c in logger.warning.call_args_list]
-    assert any("QSV initialization self-check failed" in w for w in warnings)
-    assert any("No VA display found" in w for w in warnings)
+    assert len(warnings) == 1
+    assert "QSV initialization self-check failed" in warnings[0] and "No VA display found" in warnings[0]
 
   def test_qsv_init_uses_hwdevices_override(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Converter]\nhwdevices = qsv:/dev/dri/renderD129\n[Video]\nvideo-codec = h264, qsv\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
+    pcm = _yaml_pcm(tmp_path, "base:\n  converter:\n    hwdevices: {qsv: /dev/dri/renderD129}\n  video:\n    gpu: qsv\n")
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock())
+    qsv_init_calls = [c[0][0] for c in mock_run.call_args_list if "-qsv_device" in c[0][0]]
+    assert qsv_init_calls and "/dev/dri/renderD129" in qsv_init_calls[0]
 
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-
-    all_calls = [call[0][0] for call in mock_run.call_args_list]
-    qsv_init_calls = [cmd for cmd in all_calls if "-qsv_device" in cmd]
-    assert qsv_init_calls
-    assert "/dev/dri/renderD129" in qsv_init_calls[0]
-
-  def test_validates_videotoolbox_encoder(self, tmp_path):
-    cfg = tmp_path / "sma-ng.yml"
-    cfg.write_text("[Video]\nvideo-codec = h264, videotoolbox\n")
-    pcm = _make_pcm([str(cfg)])
-    logger = MagicMock()
-    with patch("subprocess.run", return_value=Mock(returncode=0)) as mock_run:
-      _validate_hwaccel(pcm, None, logger)
-    called_args = mock_run.call_args[0][0]
-    assert "h264_videotoolbox" in called_args
-
-  def test_skips_nonexistent_config_files(self, tmp_path):
-    pcm = _make_pcm(["/nonexistent/config.ini"])
+  def test_skips_a_config_file_that_does_not_exist(self):
+    pcm = MagicMock(spec=["get_all_configs"])
+    pcm.get_all_configs.return_value = ["/nonexistent/config.yml"]
     logger = MagicMock()
     with patch("subprocess.run") as mock_run:
       _validate_hwaccel(pcm, None, logger)
     mock_run.assert_not_called()
+    logger.warning.assert_not_called()
 
-  def test_skips_unreadable_config_gracefully(self, tmp_path):
-    cfg = tmp_path / "bad.ini"
-    cfg.write_text("not valid ini [[[")
-    pcm = _make_pcm([str(cfg)])
+  def test_the_loader_warns_once_about_an_unknown_key_it_does_not_repeat(self, tmp_path):
+    pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n    not-a-key: 1\n")
     logger = MagicMock()
-    with patch("subprocess.run") as mock_run:
+    with patch("subprocess.run", return_value=_OK):
       _validate_hwaccel(pcm, None, logger)
-    mock_run.assert_not_called()
+    logger.warning.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

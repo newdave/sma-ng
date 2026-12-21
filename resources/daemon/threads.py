@@ -88,7 +88,7 @@ class HeartbeatThread(_StoppableThread):
   # Housekeeping (log TTL, offline-node expiry, log archival) cadence.
   MAINTENANCE_INTERVAL_SECONDS = 3600
 
-  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None, media_roots=None):
+  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None, media_roots=None, hardware=None):
     super().__init__()
     self.job_db = job_db
     self.media_roots = media_roots  # MediaRootMonitor whose cached answer the heartbeat reports
@@ -102,6 +102,7 @@ class HeartbeatThread(_StoppableThread):
     self.started_at = started_at
     self.version = version
     self.hwaccel = hwaccel
+    self.hardware = hardware  # NodeHardware filled by the startup check; read at every beat
     self.log_ttl_days = log_ttl_days
     self.node_name = node_name or None
     self._last_maintenance = None
@@ -123,7 +124,8 @@ class HeartbeatThread(_StoppableThread):
           self.worker_count,
           self.started_at,
           version=self.version,
-          hwaccel=self.hwaccel,
+          hwaccel=self.hardware.display() if self.hardware is not None else self.hwaccel,
+          hwaccel_backends=self.hardware.backends() if self.hardware is not None else None,
           node_name=self.node_name,
           capabilities=job_kinds.CAPABILITY,
           missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,

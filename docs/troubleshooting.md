@@ -331,6 +331,20 @@ rejected as an invalid source with `Invalid source, its only audio streams are u
 converted [unknown-stream]` instead of producing video-only output. Check the file with `ffprobe -show_streams`;
 usually the FFmpeg build lacks the decoder, or the source is damaged and needs re-downloading.
 
+### Jobs stay pending: "pending_unrunnable" in /status
+
+The authenticated `/status` shows `pending_unrunnable`, the pending jobs of a profile with `requires-gpu` that no
+`online`, approved node with workers can run. They are not failed.
+
+- Check `hwaccel_backends` in the `cluster[]` entries of `/status`. `null` means the node has not finished its startup
+  check or runs a previous version; an empty list means no backend passed.
+- Look in the node's startup log for `Hardware encoder '...' does not appear to be available` or
+  `QSV initialization self-check failed`, and fix the driver or device mount.
+- A capable node that is offline, paused or draining does not count: resume it, or bring it back online.
+- The check runs at startup; after fixing the GPU, restart the node. A reload probes a newly required backend in the
+  background.
+- A node still on the previous version ignores `requires-gpu` and may run the job.
+
 ### Hardware acceleration not working
 
 - Set `base.video.gpu` (`qsv`, `vaapi`, `nvenc` or `videotoolbox`). It fills `hwaccels`, `hwaccel-decoders`,
@@ -339,7 +353,7 @@ usually the FFmpeg build lacks the decoder, or the source is damaged and needs r
   and `hwaccel-output-format: {qsv: qsv}`.
 - Check that the FFmpeg build supports the hwaccel: `ffmpeg -hwaccels`
 - Check that the render device exists: `ls /dev/dri/renderD128`
-- Check the startup log for `Hardware encoder '...' does not appear to be available`, and `GET /health` for
+- Check the startup log for `Hardware encoder '...' does not appear to be available` (one warning per failed backend; the node then does not advertise it), and `GET /health` for
   `gpu_status` (see [Hardware Acceleration](hardware-acceleration.md))
 - On Intel SR-IOV guests, verify the guest exposes the Intel VF as a matching `card*` and `renderD*` pair under `/dev/dri`
 - If `vainfo` still fails, verify the container has both the host `render` and `video` group IDs

@@ -403,8 +403,9 @@ class TestPostgreSQL:
     db = _pg_db(cur, modules)
     db.heartbeat("n", "h", 1, "2026-01-01", capabilities="job-kinds-v1")
     call = cur.execute.call_args_list[-1]
-    assert "capabilities" in call.args[0] and call.args[1][-2] == "job-kinds-v1"
-    assert call.args[1][-1] is None, "no missing_roots given: the column is written NULL"
+    assert "capabilities" in call.args[0] and call.args[1][-3] == "job-kinds-v1"
+    assert call.args[1][-2] is None, "no missing_roots given: the column is written NULL"
+    assert call.args[1][-1] is None, "no hwaccel_backends given: the column keeps its last report"
 
 
 @pytest.mark.parametrize("status", [STATUS_PENDING])

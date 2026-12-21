@@ -1,4 +1,3 @@
-import configparser
 import ipaddress
 import json
 import logging
@@ -17,9 +16,12 @@ from resources.version import get_commit, get_version
 _VERSION = get_version()
 _COMMIT = get_commit()
 
+from resources.config_loader import ConfigLoader
+from resources.config_schema import HWACCEL_ENCODERS
 from resources.daemon import metrics_prom, storage
 from resources.daemon.constants import resolve_node_id
 from resources.daemon.handler import AuthSettings
+from resources.daemon.hardware import NodeHardware, hardware_to_probe
 from resources.daemon.threads import (
   ConfigWatcherThread,
   HeartbeatThread,
@@ -143,6 +145,9 @@ class DaemonServer(ThreadingHTTPServer):
     self.stale_seconds = stale_seconds
     self.node_id = resolve_node_id()
     self.detected_hwaccel: str = ""
+    # What the startup hardware check found: unknown (None) until it finishes. The heartbeat and the
+    # workers read it live, so a result that arrives after they started still reaches them.
+    self.hardware = NodeHardware()
     self.started_at = datetime.now().astimezone()
     # Set by graceful_restart(); main() re-execs via exec_restart() once
     # serve_forever() returns on the main thread.
@@ -203,6 +208,7 @@ class DaemonServer(ThreadingHTTPServer):
       fallback_counter_callback=self.increment_fallback_counter,
       media_roots=self.media_root_monitor,
       stale_seconds=self.stale_seconds,
+      hardware=self.hardware,
     )
 
     # Wake all workers if there are jobs waiting from a previous run.
@@ -247,6 +253,7 @@ class DaemonServer(ThreadingHTTPServer):
       log_ttl_days=self.path_config_manager.log_ttl_days,
       node_name=self.node_id,
       media_roots=self.media_root_monitor,
+      hardware=self.hardware,
     )
     self.heartbeat_thread.start()
     logger.debug("Started heartbeat thread (interval: %ds, stale after: %ds)" % (heartbeat_interval, stale_seconds))
@@ -536,6 +543,23 @@ class DaemonServer(ThreadingHTTPServer):
     with self._reload_lock:
       return self._reload_config_locked()
 
+  def _reprobe_hardware(self):
+    """Probe, off this thread, any backend the reloaded config needs and has not been tested yet.
+
+    Backends already tested are kept, so a reload that adds nothing costs nothing. Until the probe ends
+    the new backend is simply not advertised: its jobs stay pending rather than going to an untested node.
+    """
+
+    def run():
+      _validate_hwaccel(
+        self.path_config_manager,
+        self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir,
+        self.logger,
+        hardware=self.hardware,
+      )
+
+    threading.Thread(target=run, name="hardware-reprobe", daemon=True).start()
+
   def _reload_config_locked(self):
     if not self.path_config_manager._config_file:
       self.logger.warning("No daemon config file to reload.")
@@ -561,6 +585,7 @@ class DaemonServer(ThreadingHTTPServer):
     self.auth = auth
     self.api_key, self.basic_auth, self.trusted_networks, self.allowed_hosts = auth
     new_ffmpeg_dir = self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir
+    self._reprobe_hardware()
     for worker in self.worker_pool._workers:
       worker.ffmpeg_dir = new_ffmpeg_dir
       worker.job_timeout_seconds = self.path_config_manager.job_timeout_seconds
@@ -741,71 +766,34 @@ class DaemonServer(ThreadingHTTPServer):
     super().shutdown()
 
 
-def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger):
-  """Probe hardware encoder availability for each unique config at startup.
+def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
+  """Probe, at startup, every hardware backend the config mentions.
 
-  For each config that requests an hwaccel codec (nvenc, qsv, vaapi,
-  videotoolbox), runs a quick ffmpeg null-encode and logs a warning if the
-  encoder is not available. Does not block server startup.
+  The backends come from the loaded sma-ng.yml (see ``hardware_to_probe``): ``gpu`` of base and every
+  profile, hardware codec names and the backend a profile requires. Each distinct backend is test-encoded
+  once with ffmpeg; QSV also needs its device self-check to pass. A failed check logs one warning and the
+  backend is not advertised. Results go to *hardware* (a ``NodeHardware``), which a backend already tested
+  is not probed again. Returns the display value (the passing backends, comma-joined). Never raises and
+  does not block server startup beyond the probe timeouts.
   """
-  _hwaccel_map = {
-    "nvenc": "h264_nvenc",
-    "qsv": "h264_qsv",
-    "vaapi": "h264_vaapi",
-    "vulkan": "h264_vulkan",
-    "videotoolbox": "h264_videotoolbox",
-  }
-
   env = os.environ.copy()
   if ffmpeg_dir:
     env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
+  hardware = hardware if hardware is not None else NodeHardware()
 
-  seen = set()
-  detected_keyword = ""
-
-  def _parse_qsv_device(config_parser):
-    """Resolve QSV device from [Converter] hwdevices, falling back to renderD128."""
+  def _qsv_device(cfg):
+    """The QSV device from ``converter.hwdevices``, falling back to renderD128."""
     default_device = "/dev/dri/renderD128"
     try:
-      raw = config_parser.get("Converter", "hwdevices", fallback="").strip()
-    except Exception:
-      return default_device
-    if not raw:
+      return ((cfg.base.converter.hwdevices or {}).get("qsv") or "").strip() or default_device
+    except AttributeError:
       return default_device
 
-    for item in raw.split(","):
-      split = item.split(":", 1)
-      if len(split) != 2:
-        continue
-      key = split[0].strip().lower()
-      value = split[1].strip()
-      if key == "qsv" and value:
-        return value
-    return default_device
-
-  def _probe_qsv_init(config_path, config_parser):
-    """Run a dedicated QSV device-init probe and log actionable diagnostics."""
-    device = _parse_qsv_device(config_parser)
+  def _probe_qsv_init(device):
+    """Run the QSV device-init probe; log one warning with actionable detail on failure."""
     try:
       result = subprocess.run(
-        [
-          "ffmpeg",
-          "-loglevel",
-          "error",
-          "-qsv_device",
-          device,
-          "-f",
-          "lavfi",
-          "-i",
-          "nullsrc",
-          "-t",
-          "0.1",
-          "-c:v",
-          "h264_qsv",
-          "-f",
-          "null",
-          "-",
-        ],
+        ["ffmpeg", "-loglevel", "error", "-qsv_device", device, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", "-c:v", "h264_qsv", "-f", "null", "-"],
         capture_output=True,
         env=env,
         timeout=15,
@@ -814,58 +802,59 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger):
       if result.returncode != 0:
         detail = (result.stderr or result.stdout or "unknown ffmpeg error").strip()
         logger.warning(
-          "QSV initialization self-check failed for device '%s' (config %s). ffmpeg reported: %s. "
-          "If running in Docker, ensure /dev/dri is mounted and verify VAAPI in-container with 'vainfo'." % (device, os.path.basename(config_path), detail)
+          "QSV initialization self-check failed for device '%s'. ffmpeg reported: %s. If running in Docker, ensure /dev/dri is mounted and verify VAAPI in-container with 'vainfo'." % (device, detail)
         )
-      else:
-        logger.info("QSV initialization self-check passed for device '%s'" % device)
+        return False
+      logger.info("QSV initialization self-check passed for device '%s'" % device)
+      return True
     except FileNotFoundError:
       logger.warning("ffmpeg not found in PATH — cannot run QSV initialization self-check")
     except subprocess.TimeoutExpired:
       logger.warning("QSV initialization self-check timed out for device '%s'" % device)
     except Exception as exc:
       logger.warning("QSV initialization self-check failed unexpectedly for device '%s': %s" % (device, exc))
+    return False
 
-  for config_path in path_config_manager.get_all_configs():
-    if not os.path.exists(config_path):
-      continue
+  def _probe(keyword, cfg):
+    """True when the backend's encoder, and for QSV its device, passed. One warning on any failure."""
+    encoder = HWACCEL_ENCODERS[keyword]
     try:
-      cp = configparser.ConfigParser()
-      cp.read(config_path)
-      codec_val = cp.get("Video", "codec", fallback="").strip().lower()
-      if not codec_val:
-        codec_val = cp.get("Video", "video-codec", fallback="").strip().lower()
-        if codec_val:
-          logger.warning("Config %s uses legacy [Video] video-codec; use [Video] codec instead." % os.path.basename(config_path))
-    except Exception:  # noqa: S112 — best-effort scan; logging unparseable user configs adds noise
-      continue
+      # Vulkan encoders take only Vulkan frames: create a device and upload.
+      hw_args = ["-init_hw_device", "vulkan=vk0:0", "-filter_hw_device", "vk0", "-vf", "format=nv12,hwupload"] if keyword == "vulkan" else []
+      result = subprocess.run(
+        ["ffmpeg", "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *hw_args, "-c:v", encoder, "-f", "null", "-", "-loglevel", "error"],
+        capture_output=True,
+        env=env,
+        timeout=15,
+      )
+      if result.returncode != 0:
+        logger.warning("Hardware encoder '%s' does not appear to be available, so this node will not advertise %s. Check driver/SDK installation." % (encoder, keyword))
+        return False
+      logger.info("Hardware encoder '%s' validated OK" % encoder)
+      return _probe_qsv_init(_qsv_device(cfg)) if keyword == "qsv" else True
+    except FileNotFoundError:
+      logger.warning("ffmpeg not found in PATH — cannot validate hardware encoder '%s'" % encoder)
+    except subprocess.TimeoutExpired:
+      logger.warning("Hardware encoder probe for '%s' timed out" % encoder)
+    except Exception as exc:
+      logger.warning("Hardware encoder probe for '%s' failed: %s" % (encoder, exc))
+    return False
 
-    for keyword, encoder in _hwaccel_map.items():
-      if keyword in codec_val and encoder not in seen:
-        seen.add(encoder)
-        if not detected_keyword:
-          detected_keyword = keyword
-        try:
-          # Vulkan encoders take only Vulkan frames: create a device and upload.
-          hw_args = ["-init_hw_device", "vulkan=vk0:0", "-filter_hw_device", "vk0", "-vf", "format=nv12,hwupload"] if keyword == "vulkan" else []
-          result = subprocess.run(
-            ["ffmpeg", "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *hw_args, "-c:v", encoder, "-f", "null", "-", "-loglevel", "error"],
-            capture_output=True,
-            env=env,
-            timeout=15,
-          )
-          if result.returncode != 0:
-            logger.warning("Hardware encoder '%s' (from config %s) does not appear to be available. Conversions may fail. Check driver/SDK installation." % (encoder, os.path.basename(config_path)))
-          else:
-            logger.info("Hardware encoder '%s' validated OK" % encoder)
+  try:
+    cfg = getattr(path_config_manager, "_cfg", None)
+    if cfg is None:
+      for config_path in path_config_manager.get_all_configs():
+        if config_path and os.path.exists(config_path):
+          cfg = ConfigLoader(logger=logger).load(config_path)
+          break
+  except Exception as exc:
+    logger.warning("Hardware check skipped: the config could not be loaded (%s). This node advertises no hardware." % type(exc).__name__)
+    cfg = None
 
-          if keyword == "qsv":
-            _probe_qsv_init(config_path, cp)
-        except FileNotFoundError:
-          logger.warning("ffmpeg not found in PATH — cannot validate hardware encoder '%s'" % encoder)
-        except subprocess.TimeoutExpired:
-          logger.warning("Hardware encoder probe for '%s' timed out" % encoder)
-        except Exception as exc:
-          logger.warning("Hardware encoder probe for '%s' failed: %s" % (encoder, exc))
-
-  return detected_keyword
+  if cfg is not None:
+    probed = hardware.probed()
+    for keyword in hardware_to_probe(cfg):
+      if keyword not in probed:
+        hardware.record(keyword, _probe(keyword, cfg))
+  hardware.complete()
+  return hardware.display()

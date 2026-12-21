@@ -1367,6 +1367,32 @@ stale node does not count.
   new columns and fails a missing file as before, so during a rolling upgrade the handover applies only between
   upgraded nodes.
 
+### Hardware matching
+
+At startup the daemon reads `sma-ng.yml` through the config loader and test-encodes, once each, every hardware
+backend the config mentions: `video.gpu` of `base` and every profile, any hardware codec name in `video.codec`
+(for example `h265_nvenc`), and the backend a profile names in `requires-gpu`. A backend passes when its ffmpeg
+null-encode succeeds; QSV also needs its device self-check (`base.converter.hwdevices`, default
+`/dev/dri/renderD128`) to pass. A failed check logs one warning and the node does not advertise that backend. A
+config that cannot be loaded logs one warning and the node advertises nothing. A reload probes only a backend it
+has not tested yet, in the background.
+
+The node's heartbeat reports the passing backends (`hwaccel_backends` in `cluster[]`; `hwaccel` shows them
+comma-joined). Until the first check finishes the value is `null`, meaning unknown, and an older node that never
+reports it stays `null`: neither counts as capable. With PostgreSQL a node never claims a pending job whose profile
+sets `requires-gpu` for a backend it does not advertise, and the handover above counts only peers that can run the
+job's backend, so a job is never handed to a node that cannot claim it. If no peer can run it, the node fails the
+job as before. A node on the previous version ignores the requirement and may claim such a job during a rolling
+upgrade. SQLite uses the single node's own result.
+
+The authenticated `/status` reports `pending_unrunnable`: the pending jobs that no `online`, approved node with
+workers can run. They stay pending; a capable node that is offline, paused or draining leaves them pending and is
+not counted as able to run them.
+
+**Startup cost:** the check runs serially before the daemon is ready, each probe with a 15 second timeout. The worst
+case is 15 seconds per distinct backend plus 15 more for the QSV device check. A node whose config mentions one
+backend waits at most 30 seconds, and about 90 seconds when it mentions all five and every probe hangs.
+
 ### Node Management
 
 Open any node's admin page (`/admin`) to manage all nodes from the Cluster Nodes table.

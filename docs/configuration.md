@@ -807,6 +807,27 @@ profiles:
       max-bitrate: 18000
 ```
 
+### profiles.\<name\>.requires-gpu
+
+Optional hardware requirement for a profile. It names one backend (`nvenc`, `qsv`, `vaapi`, `vulkan` or
+`videotoolbox`) and an unknown name is rejected when the config loads. Unset (the default) means any node.
+
+```yaml
+profiles:
+  hq:
+    requires-gpu: qsv
+```
+
+A node claims a job of this profile only when its startup check of that backend passed, so `hq` jobs never run on a
+node without a working QSV encoder. The requirement is never inferred from `video.gpu`: a profile that names no
+hardware keeps its software fallback and runs on every node. The job's profile is its request profile, or the
+`--profile` in its arguments for jobs queued before that column existed.
+
+A pending job that no `online`, approved node with workers can run stays pending: it is not failed, and the
+authenticated `/status` counts it in `pending_unrunnable`. A capable node that is offline, paused or draining leaves
+the job pending and does not count as able to run it. See [Hardware matching](daemon.md#hardware-matching) and
+[Hardware acceleration](hardware-acceleration.md).
+
 ### profiles.\<name\>.concurrency-cost + daemon.concurrency-budget
 
 `max-concurrent` and `max-concurrent-per-node` enforce a hard per-profile

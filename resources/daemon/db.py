@@ -665,6 +665,31 @@ _ELIGIBLE_PEER_SQL = (
 # a root named /media never covers /media2 and % or _ in a path are ordinary characters.
 _PATH_UNDER_ROOT_SQL = "(jobs.path = r OR left(jobs.path, length(r) + 1) = r || '/')"
 
+# The profile a jobs row runs under (SMANG-140): request_profile, else the --profile / -p value inside its args,
+# the same fallback as _effective_profile. A text pattern, not a JSON cast, so a malformed args value gives NULL
+# instead of an error that would stall every claim.
+_JOB_PROFILE_SQL = r"""COALESCE(NULLIF(jobs.request_profile, ''), substring(jobs.args from '"(?:--profile|-p)"\s*,\s*"([^"]+)"'))"""
+# The hardware backend a job needs, from a JSON {profile: backend} parameter; NULL when its profile needs none.
+_JOB_REQUIRED_BACKEND_SQL = "(%s::jsonb ->> " + _JOB_PROFILE_SQL + ")"
+# A peer that can run the job's required backend: it advertises it. A NULL column (an older node) is unknown
+# and does not count; a job that needs nothing is open to every peer. Appended to _ELIGIBLE_PEER_SQL only when
+# some profile requires hardware, with the JSON parameter after the stale seconds.
+_PEER_CAN_RUN_SQL = " AND COALESCE(" + _JOB_REQUIRED_BACKEND_SQL + " = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])), TRUE)"
+
+
+def _eligible_peer(node_id, stale_seconds, profile_hardware):
+  """Return ``(sql, params)`` for the eligible-peer test: _ELIGIBLE_PEER_SQL plus, when some profile requires
+  hardware, a peer that cannot run the job's required backend does not count (SMANG-140)."""
+  if not profile_hardware:
+    return _ELIGIBLE_PEER_SQL, (node_id, _stale_or_default(stale_seconds))
+  return _ELIGIBLE_PEER_SQL + _PEER_CAN_RUN_SQL, (node_id, _stale_or_default(stale_seconds), json.dumps(profile_hardware, sort_keys=True))
+
+
+def _profiles_without_backend(profile_hardware, hardware_backends):
+  """Profiles whose required backend this node does not advertise. Unknown backends (None) advertise nothing."""
+  have = set(hardware_backends or ())
+  return sorted(name for name, backend in (profile_hardware or {}).items() if backend not in have)
+
 
 def _stale_or_default(stale_seconds):
   return DEFAULT_STALE_SECONDS if stale_seconds is None else stale_seconds
@@ -977,6 +1002,8 @@ class SQLiteJobDatabase:
     profile_node_caps=None,
     missing_roots=None,
     stale_seconds=None,
+    profile_hardware=None,
+    hardware_backends=None,
   ):
     now = _utc_now()
     claim_token = uuid.uuid4().hex
@@ -986,11 +1013,15 @@ class SQLiteJobDatabase:
       over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=True, node_id=node_id)
       skip_profiles = over_capped | over_node_cap | over_budget
       priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=True)
+      # A profile whose required backend this node lacks is skipped (SMANG-140). The profile comes from
+      # request_profile or the --profile in args, which only Python can read, so then the candidates are
+      # walked in order; with no such profile the first row is taken as before.
+      lacking = set(_profiles_without_backend(profile_hardware, hardware_backends))
       params = [STATUS_PENDING, now]
       sql = """
-        SELECT id FROM jobs
+        SELECT %s FROM jobs
         WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-      """
+      """ % ("id, request_profile, args" if lacking else "id")
       if skip_profiles:
         placeholders = ", ".join("?" for _ in skip_profiles)
         sql += " AND (request_profile IS NULL OR request_profile NOT IN (%s))" % placeholders
@@ -998,9 +1029,11 @@ class SQLiteJobDatabase:
       if kinds:
         sql += " AND COALESCE(kind, 'convert') IN (%s)" % ", ".join("?" for _ in kinds)
         params.extend(list(kinds))
-      sql += " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1"
+      sql += " ORDER BY " + priority_expr + " DESC, created_at ASC"
       params.extend(priority_params)
-      row = conn.execute(sql, params).fetchone()
+      if not lacking:
+        sql += " LIMIT 1"
+      row = next((r for r in conn.execute(sql, params) if _effective_profile(r) not in lacking), None)
       if row is None:
         return None
       job_id = row["id"]
@@ -1148,7 +1181,16 @@ class SQLiteJobDatabase:
     """Single-node SQLite deployments have no peers to gate on."""
     return []
 
-  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None):
+  def count_pending_unrunnable(self, profile_hardware, hardware_backends=None, stale_seconds=None):
+    """Count pending jobs whose required backend this single node does not advertise (*hardware_backends*)."""
+    lacking = set(_profiles_without_backend(profile_hardware, hardware_backends))
+    if not lacking:
+      return 0
+    with self._conn() as conn:
+      rows = conn.execute("SELECT request_profile, args FROM jobs WHERE status = ?", (STATUS_PENDING,)).fetchall()
+    return sum(1 for r in rows if _effective_profile(r) in lacking)
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None, profile_hardware=None):
     """Single-node backend: there is no peer to hand a job to, so the caller fails it."""
     return HANDOVER_NO_PEER
 
@@ -1369,7 +1411,7 @@ class SQLiteJobDatabase:
     with self._conn() as conn:
       return conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = ? AND config = ?", (STATUS_PENDING, config)).fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None, hwaccel_backends=None):
     now = _utc_now()
     started = started_at.isoformat() if hasattr(started_at, "isoformat") else str(started_at)
     with self._conn() as conn:
@@ -1833,6 +1875,8 @@ class PostgreSQLJobDatabase:
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS unavailable_nodes TEXT[]",
           # Media roots this node cannot see, written by its heartbeat; NULL from older nodes.
           "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS missing_roots TEXT[]",
+          # Hardware backends whose startup check passed (SMANG-140); NULL from older nodes means unknown.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS hwaccel_backends TEXT[]",
         ]:
           cur.execute(col_sql)
         cur.execute("""
@@ -2061,8 +2105,16 @@ class PostgreSQLJobDatabase:
     profile_node_caps=None,
     missing_roots=None,
     stale_seconds=None,
+    profile_hardware=None,
+    hardware_backends=None,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
+
+    profile_hardware + hardware_backends (SMANG-140): ``{profile: backend}`` for the profiles that require
+    hardware, and the backends this node advertises (None = unknown, which advertises nothing). A pending job
+    of a profile whose backend this node lacks is never claimed, whatever else is pending, and the skips
+    below count only peers that can run the job's backend. A job's profile is its ``request_profile``, else
+    the ``--profile`` in its args. With no requirements the claim is unchanged.
 
     missing_roots: media roots this node cannot see. A pending job under one is
     skipped while another eligible peer (approved, with workers, online, paused or
@@ -2143,25 +2195,30 @@ class PostgreSQLJobDatabase:
         if skip_profiles:
           clauses.append("(request_profile IS NULL OR request_profile != ALL(%s))")
           params.append(list(skip_profiles))
+        lacking = _profiles_without_backend(profile_hardware, hardware_backends)
+        if lacking:
+          clauses.append("(" + _JOB_PROFILE_SQL + " IS NULL OR " + _JOB_PROFILE_SQL + " <> ALL(%s))")
+          params.append(lacking)
         if kinds:
           clauses.append("COALESCE(kind, 'convert') = ANY(%s)")
           params.append(list(kinds))
+        peer_sql, peer_params = _eligible_peer(node_id, stale_seconds, profile_hardware)
         # Rows another node should run first (SMANG-139): decided inside the claim query, with the
         # peers read in the same statement, so a peer that just went offline never strands a job.
-        clauses.append("(NOT (%s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[]))) OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + _ELIGIBLE_PEER_SQL + "))")
-        params.extend([node_id, node_id, _stale_or_default(stale_seconds)])
+        clauses.append("(NOT (%s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[]))) OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + "))")
+        params.extend([node_id, *peer_params])
         roots = _normalise_roots(missing_roots)
         if roots:
           clauses.append(
             "(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE "
             + _PATH_UNDER_ROOT_SQL
             + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE "
-            + _ELIGIBLE_PEER_SQL
+            + peer_sql
             + " AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(cn.missing_roots, ARRAY[]::text[])) AS r WHERE "
             + _PATH_UNDER_ROOT_SQL
             + ")))"
           )
-          params.extend([roots, node_id, _stale_or_default(stale_seconds)])
+          params.extend([roots, *peer_params])
         sql = "SELECT id, path, config, args FROM jobs WHERE " + " AND ".join(clauses) + " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
         params.extend(priority_params)
         cur.execute(sql, tuple(params))
@@ -2351,12 +2408,37 @@ class PostgreSQLJobDatabase:
         )
         return [row["name"] for row in cur.fetchall()]
 
-  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None):
+  def count_pending_unrunnable(self, profile_hardware, hardware_backends=None, stale_seconds=None):
+    """Count pending jobs whose required backend no online, approved node with workers advertises.
+
+    *profile_hardware* is ``{profile: backend}``; a job's profile is its ``request_profile``, else the
+    ``--profile`` in its args. Such jobs stay pending: nothing fails or moves. A capable node that is offline,
+    paused or draining does not count as able to run them, and neither does a node whose column is NULL.
+    *hardware_backends* is used only by the single-node SQLite backend. Returns 0 with no requirements.
+    """
+    if not profile_hardware:
+      return 0
+    hw = json.dumps(profile_hardware, sort_keys=True)
+    sql = (
+      "SELECT COUNT(*) AS n FROM jobs WHERE status = %s AND "
+      + _JOB_REQUIRED_BACKEND_SQL
+      + " IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE cn.approval_status = 'approved' AND cn.workers > 0"
+      + " AND cn.status = 'online' AND cn.last_seen >= NOW() - make_interval(secs => %s) AND "
+      + _JOB_REQUIRED_BACKEND_SQL
+      + " = ANY(COALESCE(cn.hwaccel_backends, ARRAY[]::text[])))"
+    )
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(sql, (STATUS_PENDING, hw, _stale_or_default(stale_seconds), hw))
+        return int(cur.fetchone()["n"])
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None, profile_hardware=None):
     """Return a running job to pending for another node because *unavailable_node* cannot see its file.
 
     One transaction locks the row under the owner and claim-token guard and looks
     for an eligible peer (approved, with workers, online, paused or draining, heard
-    from within *stale_seconds*, not already listed on the job). Only if one exists
+    from within *stale_seconds*, not already listed on the job, and, when the job's
+    profile is in *profile_hardware*, advertising the backend it requires). Only if one exists
     does it record *unavailable_node* in ``unavailable_nodes`` (once, even if it is
     already listed) and release the claim, with HANDOVER_REASON in ``error``; the
     next claim clears that text. retry_count is not touched: the job did not fail.
@@ -2373,9 +2455,10 @@ class PostgreSQLJobDatabase:
         )
         if cur.fetchone() is None:
           return HANDOVER_LOST
+        peer_sql, peer_params = _eligible_peer(unavailable_node, stale_seconds, profile_hardware)
         cur.execute(
-          "SELECT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + _ELIGIBLE_PEER_SQL + ") AS has_peer FROM jobs WHERE id = %s",
-          (unavailable_node, _stale_or_default(stale_seconds), job_id),
+          "SELECT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + peer_sql + ") AS has_peer FROM jobs WHERE id = %s",
+          (*peer_params, job_id),
         )
         if not cur.fetchone()["has_peer"]:
           return HANDOVER_NO_PEER
@@ -2870,11 +2953,16 @@ class PostgreSQLJobDatabase:
         cur.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = %s AND config = %s", (STATUS_PENDING, config))
         return cur.fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None, hwaccel_backends=None):
     """Upsert this node's heartbeat row in cluster_nodes.
 
     missing_roots is the list of media roots this node cannot see (an empty list
     clears an earlier report; None stores NULL, as a node that cannot check does).
+
+    hwaccel_backends is the list of hardware backends whose startup check passed
+    (SMANG-140). An empty list means checked and none; None means not known yet and
+    keeps the last report, which is NULL for a node that never sent one (an older
+    node), and a NULL column never counts as capable.
 
     started_at is set on INSERT and never overwritten on UPDATE, so it
     always reflects when this daemon process started. A change in
@@ -2890,12 +2978,12 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     INSERT INTO cluster_nodes (node_id, host, workers, last_seen, started_at,
-                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots)
+                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots, hwaccel_backends)
                     VALUES (
                         %s, %s, %s, NOW(), %s, 'online',
                         (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s),
                         (SELECT COUNT(*) FROM jobs WHERE status = 'pending'),
-                        %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (node_id) DO UPDATE SET
                         host         = EXCLUDED.host,
@@ -2911,9 +2999,22 @@ class PostgreSQLJobDatabase:
                         hwaccel      = COALESCE(EXCLUDED.hwaccel, cluster_nodes.hwaccel),
                         node_name    = COALESCE(EXCLUDED.node_name, cluster_nodes.node_name),
                         capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities),
-                        missing_roots = EXCLUDED.missing_roots
+                        missing_roots = EXCLUDED.missing_roots,
+                        hwaccel_backends = COALESCE(EXCLUDED.hwaccel_backends, cluster_nodes.hwaccel_backends)
                 """,
-          (node_id, host, workers, started_at, node_id, version, hwaccel, node_name or None, capabilities, None if missing_roots is None else _normalise_roots(missing_roots)),
+          (
+            node_id,
+            host,
+            workers,
+            started_at,
+            node_id,
+            version,
+            hwaccel,
+            node_name or None,
+            capabilities,
+            None if missing_roots is None else _normalise_roots(missing_roots),
+            None if hwaccel_backends is None else sorted(set(hwaccel_backends)),
+          ),
         )
     return
 

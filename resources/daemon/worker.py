@@ -284,8 +284,10 @@ class ConversionWorker(threading.Thread):
     fallback_counter_callback=None,
     media_roots=None,
     stale_seconds=None,
+    hardware=None,
   ):
     super().__init__(daemon=True)
+    self.hardware = hardware  # NodeHardware: the backends this node's startup check passed (None = unknown)
     self.stale_seconds = stale_seconds  # the daemon's configured stale limit; None lets the database use its default
     self.media_roots = media_roots  # MediaRootMonitor; its cached missing roots feed claim_next_job
     self._fallback_counter_callback = fallback_counter_callback
@@ -443,7 +445,9 @@ class ConversionWorker(threading.Thread):
       profile_costs = None
       profile_weights = None
       budget = None
+      profile_hardware = None
       try:
+        profile_hardware = self._profile_hardware()
         profile_caps = self.path_config_manager.profile_concurrency_caps()
         profile_node_caps = self.path_config_manager.profile_node_concurrency_caps()
         profile_costs = self.path_config_manager.profile_concurrency_costs()
@@ -462,6 +466,8 @@ class ConversionWorker(threading.Thread):
         kinds=job_kinds.SUPPORTED_KINDS,
         missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,
         stale_seconds=self.stale_seconds,
+        profile_hardware=profile_hardware,
+        hardware_backends=self.hardware.backends() if self.hardware is not None else None,
       )
       if job:
         # Chain-wake: notify the next idle worker before starting heavy
@@ -474,6 +480,11 @@ class ConversionWorker(threading.Thread):
         self._flush_pending_release()
       else:
         break
+
+  def _profile_hardware(self):
+    """``{profile: backend}`` for the profiles that require hardware, or None when none does."""
+    required = self.path_config_manager.profile_hardware_requirements()
+    return required if isinstance(required, dict) and required else None
 
   def process_job(self, job):
     job_id = job["id"]
@@ -723,7 +734,7 @@ class ConversionWorker(threading.Thread):
     if not getattr(self.job_db, "is_distributed", False):
       return False
     try:
-      outcome = self.job_db.hand_over_job(job_id, self.node_id, stale_seconds=self.stale_seconds, **self._owner_kwargs())
+      outcome = self.job_db.hand_over_job(job_id, self.node_id, stale_seconds=self.stale_seconds, profile_hardware=self._profile_hardware(), **self._owner_kwargs())
     except Exception:
       self.log.exception("Job %d: could not hand the missing path to another node" % job_id)
       return False
@@ -1301,8 +1312,10 @@ class WorkerPool:
     fallback_counter_callback=None,
     media_roots=None,
     stale_seconds=None,
+    hardware=None,
   ):
     self._workers = []
+    self._hardware = hardware
     self._media_roots = media_roots
     self._stale_seconds = stale_seconds
     self._fallback_counter_callback = fallback_counter_callback
@@ -1350,6 +1363,7 @@ class WorkerPool:
       fallback_counter_callback=self._fallback_counter_callback,
       media_roots=self._media_roots,
       stale_seconds=self._stale_seconds,
+      hardware=self._hardware,
     )
 
   def _start_workers(self):
