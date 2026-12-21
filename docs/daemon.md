@@ -1017,20 +1017,27 @@ The result is logged as a single-line `{"event":"storage.clear_on_start","output
 
 ## Profile concurrency caps and the claim-time advisory lock
 
-When any profile carries `max-concurrent: N` **or** `concurrency-cost > 1` (weighted-budget scheduler active)
-**or** `priority-weight ≠ 0` (priority-bias ordering active), `claim_next_job` takes a Postgres transaction-scoped
-`pg_advisory_xact_lock` before counting running jobs per profile, summing their costs, and computing the
-priority-weighted ORDER BY. Without the lock two workers calling claim concurrently both see "0 running" and both
-claim a capped job — exactly the race that broke the `hq` cap on sma-master before this guard landed. SQLite does
-not need the lock because its connection serialises writers via a process-wide threading lock.
+When any profile carries `max-concurrent: N` **or** `max-concurrent-per-node: N` **or** `concurrency-cost > 1`
+(weighted-budget scheduler active) **or** `priority-weight ≠ 0` (priority-bias ordering active), `claim_next_job`
+takes a Postgres transaction-scoped `pg_advisory_xact_lock` before counting running jobs per profile, summing their
+costs, and computing the priority-weighted ORDER BY. Without the lock two workers calling claim concurrently both
+see "0 running" and both claim a capped job — exactly the race that broke the `hq` cap on sma-master before this
+guard landed. The lock is cluster-wide, so claims from different nodes queue behind it too. SQLite does not need the
+lock because its connection serialises writers via a process-wide threading lock.
 
 ### Weighted-budget scheduler
 
 `profiles.<name>.concurrency-cost` (default `1`) and `daemon.concurrency-budget` (default `daemon.workers`) layer
-a *shared* per-node encoder-capacity ceiling on top of the per-profile `max-concurrent` cap. Every running job
-contributes its `concurrency-cost`; a candidate claim is refused when the sum + the candidate's cost would exceed
-the budget. Both gates compose — the tighter wins — so an operator can keep `hq.max-concurrent: 1` (output-disk
-saturation reason) alongside `hq.concurrency-cost: 6` (encoder-bandwidth reason) without redundancy.
+a *shared* per-node encoder-capacity ceiling on top of the per-profile `max-concurrent` cap. Every job running on
+the claiming node contributes its `concurrency-cost`; jobs on other nodes do not count. A candidate claim is refused
+when that node's sum + the candidate's cost would exceed the budget. Both gates compose — the tighter wins — so an
+operator can keep `hq.max-concurrent: 1` (output-disk saturation reason) alongside `hq.concurrency-cost: 6`
+(encoder-bandwidth reason) without redundancy.
+
+`max-concurrent` counts running jobs across every node. `profiles.<name>.max-concurrent-per-node` counts only the
+jobs running on the claiming node, so `max-concurrent-per-node: 1` lets each node run one job of that profile. Rows
+with no recorded node count for every node. Nodes that predate `max-concurrent-per-node` warn about the unknown key
+and ignore it, and during a rolling upgrade they still sum the budget cluster-wide, which only makes them stricter.
 
 `docs/configuration.md` carries the full key reference and a worked sma-master example. Misconfiguration where any
 profile's `concurrency-cost` exceeds the effective budget is rejected at config-validation time so a queue can't

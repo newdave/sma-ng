@@ -403,7 +403,8 @@ def _effective_profile(row):
 
 def _profiles_at_cap(conn, profile_caps, *, is_sqlite):
   """Return the set of profile names whose running-job count already meets
-  or exceeds the configured ``max_concurrent`` cap.
+  or exceeds the configured ``max_concurrent`` cap. The per-node
+  ``max_concurrent_per_node`` cap is :func:`_profiles_at_node_cap`.
 
   ``profile_caps`` is the ``{profile: cap}`` dict produced by
   ``PathConfigManager.profile_concurrency_caps``. Empty/None → no caps,
@@ -434,36 +435,68 @@ def _profiles_at_cap(conn, profile_caps, *, is_sqlite):
   return {name for name, cap in profile_caps.items() if running.get(name, 0) >= cap}
 
 
-def _budget_exhausted_profiles(conn, profile_costs, budget, *, is_sqlite):
-  """Return the set of profile names whose ``concurrency-cost`` would
-  push the cluster-wide running cost-sum over ``budget`` if claimed now.
+def _running_profile_rows(conn, node_id, *, is_sqlite):
+  """Return ``(request_profile, args)`` for running jobs on *node_id*.
 
-  ``profile_costs`` is the ``{profile: cost}`` dict produced by
-  :meth:`resources.daemon.config.PathConfigManager.profile_concurrency_costs`.
-  ``budget`` is the per-node integer ceiling. Empty/None costs or
-  non-positive budget → no work performed; returns an empty set so the
-  caller can union with ``_profiles_at_cap`` and skip the filter when
-  neither cap mechanism applies.
-
-  Counts every ``status=running`` row's cost using
-  :func:`_effective_profile` so legacy NULL-``request_profile`` rows
-  contribute. Rows whose effective profile isn't in ``profile_costs``
-  count as cost=1 — same as the schema default; matches the operator
-  mental model that "an unweighted job still occupies a slot".
+  Rows with a NULL ``node_id`` have no known owner, so they count for every
+  node (the old cluster-wide behaviour for them). ``node_id=None`` counts
+  every running job.
   """
-  if not profile_costs or not budget or budget <= 0:
-    return set()
   param_q = "?" if is_sqlite else "%s"
   sql = "SELECT request_profile, args FROM jobs WHERE status = " + param_q
   params = [STATUS_RUNNING]
+  if node_id is not None:
+    sql += " AND (node_id = " + param_q + " OR node_id IS NULL)"
+    params.append(node_id)
   if is_sqlite:
-    rows = conn.execute(sql, params).fetchall()
-  else:
-    with conn.cursor() as cur:
-      cur.execute(sql, params)
-      rows = cur.fetchall()
+    return conn.execute(sql, params).fetchall()
+  with conn.cursor() as cur:
+    cur.execute(sql, params)
+    return cur.fetchall()
+
+
+def _profiles_at_node_cap(conn, node_caps, node_id, *, is_sqlite):
+  """Return the set of profile names whose running-job count on *node_id*
+  already meets or exceeds the configured ``max_concurrent_per_node`` cap.
+
+  ``node_caps`` is the ``{profile: cap}`` dict produced by
+  ``PathConfigManager.profile_node_concurrency_caps``. Empty/None → no
+  work performed. Only this node's running jobs count (see
+  :func:`_running_profile_rows`); the cluster-wide ``max_concurrent`` cap
+  is :func:`_profiles_at_cap`.
+  """
+  if not node_caps:
+    return set()
+  running: dict[str, int] = {}
+  for r in _running_profile_rows(conn, node_id, is_sqlite=is_sqlite):
+    prof = _effective_profile(r)
+    if prof in node_caps:
+      running[prof] = running.get(prof, 0) + 1
+  return {name for name, cap in node_caps.items() if running.get(name, 0) >= cap}
+
+
+def _budget_exhausted_profiles(conn, profile_costs, budget, *, is_sqlite, node_id=None):
+  """Return the set of profile names whose ``concurrency-cost`` would
+  push the running cost-sum on *node_id* over ``budget`` if claimed now.
+
+  ``profile_costs`` is the ``{profile: cost}`` dict produced by
+  :meth:`resources.daemon.config.PathConfigManager.profile_concurrency_costs`.
+  ``budget`` is the per-node integer ceiling, so only jobs running on the
+  claiming node count; ``node_id=None`` counts every running job. Empty/None
+  costs or non-positive budget → no work performed; returns an empty set so
+  the caller can union with ``_profiles_at_cap`` and skip the filter when
+  neither cap mechanism applies.
+
+  Counts every running row's cost using :func:`_effective_profile` so
+  legacy NULL-``request_profile`` rows contribute. Rows whose effective
+  profile isn't in ``profile_costs`` count as cost=1 — same as the schema
+  default; matches the operator mental model that "an unweighted job still
+  occupies a slot". Rows with a NULL ``node_id`` count for every node.
+  """
+  if not profile_costs or not budget or budget <= 0:
+    return set()
   running_total = 0
-  for r in rows:
+  for r in _running_profile_rows(conn, node_id, is_sqlite=is_sqlite):
     prof = _effective_profile(r)
     running_total += int(profile_costs.get(prof, 1))
   remaining = int(budget) - running_total
@@ -908,13 +941,15 @@ class SQLiteJobDatabase:
     profile_weights=None,
     concurrency_budget=None,
     kinds=None,
+    profile_node_caps=None,
   ):
     now = _utc_now()
     claim_token = uuid.uuid4().hex
     with self._conn() as conn:
       over_capped = _profiles_at_cap(conn, profile_caps, is_sqlite=True)
-      over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=True)
-      skip_profiles = over_capped | over_budget
+      over_node_cap = _profiles_at_node_cap(conn, profile_node_caps, node_id, is_sqlite=True)
+      over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=True, node_id=node_id)
+      skip_profiles = over_capped | over_node_cap | over_budget
       priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=True)
       params = [STATUS_PENDING, now]
       sql = """
@@ -1980,6 +2015,7 @@ class PostgreSQLJobDatabase:
     profile_weights=None,
     concurrency_budget=None,
     kinds=None,
+    profile_node_caps=None,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
 
@@ -1987,10 +2023,15 @@ class PostgreSQLJobDatabase:
     jobs whose ``request_profile`` already has cap-many running peers
     (cluster-wide) are skipped.
 
+    profile_node_caps: optional ``{profile_name: max_concurrent_per_node}``
+    map. Same as profile_caps but counting only the jobs running on this
+    node, so each node may run cap-many.
+
     profile_costs + concurrency_budget: optional weighted-capacity gate.
-    Each running job's ``concurrency-cost`` is summed; a candidate is
-    skipped when sum + this_job.cost would exceed ``concurrency_budget``.
-    Independent from profile_caps — both filters compose (tightest wins).
+    Each job running on this node has its ``concurrency-cost`` summed (the
+    budget is per node); a candidate is skipped when sum + this_job.cost
+    would exceed ``concurrency_budget``. Independent from profile_caps and
+    profile_node_caps — the filters compose (tightest wins).
 
     profile_weights: optional ``{profile_name: priority_weight}`` map.
     Adds the weight to each row's ``priority`` column at ORDER BY time,
@@ -2036,11 +2077,12 @@ class PostgreSQLJobDatabase:
         # executing claim_next_job both read "0 running hq" and both
         # claim an hq job — exactly the race we hit on sma-master.
         # The lock is released on COMMIT (advisory_xact_lock).
-        if profile_caps or profile_costs or profile_weights:
+        if profile_caps or profile_node_caps or profile_costs or profile_weights:
           cur.execute("SELECT pg_advisory_xact_lock(%s)", (_CAP_ADVISORY_LOCK_KEY,))
         over_capped = _profiles_at_cap(conn, profile_caps, is_sqlite=False)
-        over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=False)
-        skip_profiles = over_capped | over_budget
+        over_node_cap = _profiles_at_node_cap(conn, profile_node_caps, node_id, is_sqlite=False)
+        over_budget = _budget_exhausted_profiles(conn, profile_costs, concurrency_budget, is_sqlite=False, node_id=node_id)
+        skip_profiles = over_capped | over_node_cap | over_budget
         priority_expr, priority_params = _priority_weight_sql_clause(profile_weights, is_sqlite=False)
         clauses = ["status = %s", "(next_attempt_at IS NULL OR next_attempt_at <= NOW())"]
         params: list = [STATUS_PENDING]

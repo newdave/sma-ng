@@ -235,7 +235,10 @@ Each daemon has its own worker pool (`daemon.workers`, or `--workers`). Three ho
 concurrent conversions cluster-wide, and one host with two instances of three workers allows six on that host. More
 workers do not always mean more throughput, because software encodes compete for CPU, QSV instances share one
 iGPU, and NVENC sessions share one card. Start with one or two workers per host or GPU, and raise the number only
-while throughput improves. Set a per-host value with `workers:` under `hosts.<host>` in `setup/local.yml`.
+while throughput improves. `daemon.concurrency-budget` is per node as well: each node sums the
+`concurrency-cost` of its own running jobs only, so two nodes with a budget of 3 run six cost-1 jobs at once. Use
+`profiles.<name>.max-concurrent` to cap a profile across the whole cluster, or `max-concurrent-per-node` to cap it on
+each node. Set a per-host value with `workers:` under `hosts.<host>` in `setup/local.yml`.
 
 ### Job history and node rows
 
