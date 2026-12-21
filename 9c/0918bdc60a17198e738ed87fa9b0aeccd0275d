@@ -1,0 +1,28 @@
+resources/daemon/hardware.py
+  s_514e54badbb521::t_40a6da4db2d938 8,11-12,90,97-99,102,104,116-122,128-129
+resources/daemon/server.py
+  s_514e54badbb521::t_40a6da4db2d938 855,865
+docs/troubleshooting.md
+  s_514e54badbb521::t_40a6da4db2d938 345,347-348
+  s_514e54badbb521::t_b8c0f27a4ce756 349
+tests/test_hardware_matching.py
+  s_514e54badbb521::t_40a6da4db2d938 63-84
+docs/daemon.md
+  s_514e54badbb521::t_40a6da4db2d938 1384-1385,1408-1411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9c0918bdc60a17198e738ed87fa9b0aeccd0275d",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
