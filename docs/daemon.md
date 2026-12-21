@@ -1381,7 +1381,8 @@ pick, Vulkan uses device `0`, and NVENC and VideoToolbox use none. Users that en
 share one test, so a profile that changes neither costs nothing. A backend is advertised only when every distinct
 binary and device pair passed. A failed pair logs one warning that names the backend, the profiles that use it and
 the first line of ffmpeg's error; the node then does not advertise the backend. A config that cannot be loaded logs
-one warning and the node advertises nothing.
+one warning and the node advertises nothing. A profile that cannot be merged logs one warning that names it, the
+other profiles are still tested, and a backend that profile requires through `requires-gpu` is not advertised.
 
 A configuration reload checks again in the background: a backend that failed is tried again, a backend that passed
 is not tested again unless one of its binaries, devices or the `--ffmpeg-dir` changed, and a backend newly used by a
@@ -1404,10 +1405,10 @@ not counted as able to run them.
 
 **Startup cost:** the check runs on a background thread, so the daemon serves and handles signals at once. Until it
 finishes the node's backends are unknown (`hwaccel_backends` is `null`): it claims jobs of profiles that name no
-hardware as usual and nothing that requires hardware, and it wakes its workers when the check ends. Each backend
-takes one ffmpeg run with a 15 second timeout, so a node whose config mentions one backend knows its result within
-15 seconds, and one that mentions all five and where every probe hangs within about 75 seconds. A shutdown during the
-check stops it before its next probe.
+hardware as usual and nothing that requires hardware, and it wakes its workers when the check ends. Each distinct
+binary and device pair of a backend takes one ffmpeg run with a 15 second timeout. A node whose config gives one
+backend and one pair knows its result within about 15 seconds; every further backend or pair can add up to about 15
+seconds when its probe hangs. A shutdown during the check stops it before its next probe.
 
 ### Node Management
 

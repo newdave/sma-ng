@@ -5,7 +5,10 @@ import threading
 from converter import avcodecs
 from resources.config_loader import ConfigLoader
 from resources.config_schema import HWACCEL_ENCODERS
+from resources.log import getLogger
 from resources.yamlconfig import cfg_getpath
+
+log = getLogger("DAEMON")
 
 _DEFAULT_QSV_DEVICE = "/dev/dri/renderD128"
 # The device name conversions give `-init_hw_device`, so the probe takes the same code path.
@@ -84,16 +87,21 @@ def _backends_in(video):
   return found
 
 
-def probe_targets(cfg, loader=None):
+def probe_targets(cfg, loader=None, logger=None):
   """What to test, as ``{backend: {(ffmpeg, device): [names]}}`` in probe order.
 
   A backend is listed when base or a profile uses it: through ``gpu`` or a hardware codec name in its merged
   config, or through ``requires-gpu``. Each user gets the binary (``converter.ffmpeg``) and device
   (``converter.hwdevices``) of its own merged config, because conversions apply a profile's overrides. Users
   with the same pair share one probe; *names* lists them (``base`` and profile names) for the warning.
+
+  A profile that cannot be merged logs one warning and is skipped. A backend it requires maps to no pairs:
+  there is nothing to test it with, so the caller treats that backend as failed.
   """
   loader = loader or ConfigLoader()
+  logger = logger or log
   targets = {}
+  untestable = []
 
   def add(backend, config, name):
     ffmpeg = cfg_getpath(getattr(config.converter, "ffmpeg", None)) or "ffmpeg"
@@ -105,12 +113,20 @@ def probe_targets(cfg, loader=None):
   for backend in _backends_in(cfg.base.video):
     add(backend, cfg.base, "base")
   for name, overlay in (cfg.profiles or {}).items():
-    merged = loader.apply_profile(cfg, name)
+    try:
+      merged = loader.apply_profile(cfg, name)
+    except Exception as exc:
+      logger.warning("Hardware check: profile %r could not be merged (%s); its hardware is not tested" % (name, type(exc).__name__))
+      if overlay.requires_gpu:
+        untestable.append(overlay.requires_gpu)
+      continue
     used = _backends_in(merged.video)
     if overlay.requires_gpu and overlay.requires_gpu not in used:
       used.append(overlay.requires_gpu)
     for backend in used:
       add(backend, merged, name)
+  for backend in untestable:
+    targets[backend] = {}
   return targets
 
 

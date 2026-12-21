@@ -342,10 +342,11 @@ The authenticated `/status` shows `pending_unrunnable`, the pending jobs of a pr
   use the backend and quotes the first line of ffmpeg's error. A profile can override `converter.ffmpeg` and
   `converter.hwdevices`, and each distinct pair is tested: one failing pair means the node does not advertise the
   backend. Fix the driver or the device mount, or set `converter.hwdevices` to the right device.
+- Look for `Hardware check: profile '...' could not be merged`: the backend that profile requires is not advertised.
 - A capable node that is offline, paused or draining does not count: resume it, or bring it back online.
-- The check runs in the background after startup and the node reports `null` until it ends (at most about 15 seconds
-  per backend). A configuration reload (`POST /reload`) tries a failed backend again, so after fixing the GPU or
-  the device reload the config; no restart is needed.
+- The check runs in the background after startup and the node reports `null` until it ends (up to about 15
+  seconds for each distinct binary and device pair of each backend). A configuration reload (`POST /reload`) tries a
+  failed backend again, so after fixing the GPU or the device reload the config; no restart is needed.
 - A node still on the previous version ignores `requires-gpu` and may run the job.
 
 ### Hardware acceleration not working

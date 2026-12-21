@@ -852,7 +852,7 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
           if config_path and os.path.exists(config_path):
             cfg = ConfigLoader(logger=logger).load(config_path)
             break
-      targets = probe_targets(cfg, ConfigLoader(logger=logger)) if cfg is not None else {}
+      targets = probe_targets(cfg, ConfigLoader(logger=logger), logger) if cfg is not None else {}
     except Exception as exc:
       logger.warning("Hardware check skipped: the config could not be loaded (%s). This node advertises no hardware." % type(exc).__name__)
       targets = {}
@@ -862,7 +862,7 @@ def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
         return hardware.display()
       signature = (directory or "", tuple(sorted((ffmpeg, device or "") for ffmpeg, device in pairs)))
       if hardware.needs_probe(keyword, signature):
-        passed = True
+        passed = bool(pairs)  # no pairs: a profile that requires it could not be merged
         for (ffmpeg, device), names in pairs.items():
           if hardware.cancelled():
             return hardware.display()

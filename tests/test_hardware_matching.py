@@ -60,6 +60,28 @@ class TestRequirementInConfig:
 
     assert list(probe_targets(cfg)) == ["qsv", "nvenc", "vaapi"]
 
+  def test_a_profile_that_cannot_be_merged_fails_only_the_backend_it_requires(self, tmp_path):
+    from resources.daemon.server import _validate_hwaccel
+
+    path = tmp_path / "sma-ng.yml"
+    path.write_text("base:\n  video:\n    gpu: qsv\nprofiles:\n  plain: {}\n  broken:\n    requires-gpu: vaapi\n  good:\n    requires-gpu: nvenc\n  also:\n    requires-gpu: vaapi\n")
+    pcm = PathConfigManager(str(path), persist_node_id=False)
+    real = ConfigLoader.apply_profile
+
+    def apply(self, cfg, name):
+      if name in ("plain", "broken"):
+        raise ValueError("secret detail")
+      return real(self, cfg, name)
+
+    hw, logger = NodeHardware(), mock.MagicMock()
+    with mock.patch.object(ConfigLoader, "apply_profile", apply), mock.patch("resources.daemon.server.subprocess.run", return_value=mock.MagicMock(returncode=0)):
+      _validate_hwaccel(pcm, None, logger, hardware=hw)
+    assert hw.probed() == {"qsv": True, "nvenc": True, "vaapi": False}
+    assert hw.backends() == ["qsv", "nvenc"]
+    warnings = [c.args[0] for c in logger.warning.call_args_list]
+    assert len(warnings) == 2 and "'plain'" in warnings[0] and "'broken'" in warnings[1]
+    assert not any("secret detail" in w or "\n" in w for w in warnings)
+
 
 class TestNodeHardware:
   def test_the_backends_are_unknown_until_the_check_finishes(self):
