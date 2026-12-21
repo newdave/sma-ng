@@ -1,0 +1,32 @@
+resources/daemon/db.py
+  s_514e54badbb521::t_a000febf48feed 678-681
+tests/test_hardware_matching.py
+  s_514e54badbb521::t_64c48a2e5b7292 316,321,324,358-359,365-366,368-369
+tests/test_multi_node_claims.py
+  s_514e54badbb521::t_64c48a2e5b7292 906-942
+tests/test_threads.py
+  s_514e54badbb521::t_64c48a2e5b7292 677,695,705
+  s_514e54badbb521::t_8d3dcaf6b6b012 706-707
+resources/daemon/server.py
+  s_514e54badbb521::t_a000febf48feed 743,791
+resources/daemon/threads.py
+  s_514e54badbb521::t_a000febf48feed 169
+tests/test_server.py
+  s_514e54badbb521::t_ebdcf8114b4e87 1345
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "90ab5b0c3111a5c042b3ba88cbcb463fe330d347",
+  "prompts": {},
+  "sessions": {
+    "s_514e54badbb521": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "23dcd080-98ee-4905-acc2-63bd97a2182b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
