@@ -330,6 +330,7 @@ def _public_job(job):
   for column in (*JOB_OUTPUT_COLUMNS, "ffmpeg_stderr"):
     job.pop(column, None)
   job.pop("claim_token", None)  # internal ownership state
+  job.pop("unavailable_nodes", None)  # node ids stay out of job responses
   _add_size_change(job)
   return job
 

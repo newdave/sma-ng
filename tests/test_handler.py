@@ -3646,6 +3646,17 @@ class TestSecurityHardening:
     h._get_status()
     assert _get_response_body(h)["cluster"][0]["node_id"] == "n1"
 
+  def test_status_reports_missing_roots_only_to_authenticated_callers(self):
+    h = _make_handler(api_key="k", headers={"X-API-Key": "k"})
+    h.server.job_db.get_cluster_nodes.return_value = [{"node_id": "n1", "host": "10.0.0.5", "missing_roots": ["/media"]}]
+    h._get_status()
+    assert _get_response_body(h)["cluster"][0]["missing_roots"] == ["/media"]
+    public = _make_handler(api_key="k", headers={})
+    public.server.job_db.get_cluster_nodes.return_value = h.server.job_db.get_cluster_nodes.return_value
+    public._get_status()
+    body = _get_response_body(public)
+    assert "cluster" not in body and "missing_roots" not in json.dumps(body)
+
   def test_invalid_content_length_returns_400(self):
     h = _make_handler(method="POST", path="/jobs/bulk", headers={"Content-Length": "abc"}, body=b"{}")
     h.do_POST()

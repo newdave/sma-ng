@@ -952,6 +952,7 @@ class TestDaemonServerShutdown:
     server.config_watcher_thread = MagicMock()
     server.library_audit_thread = MagicMock()
     server.library_audit_worker_thread = MagicMock()
+    server.media_root_monitor = MagicMock()
     server.logger = MagicMock()
     return server
 
@@ -1098,6 +1099,7 @@ class TestDaemonServerGracefulRestart:
     server.config_watcher_thread = MagicMock()
     server.library_audit_thread = MagicMock()
     server.library_audit_worker_thread = MagicMock()
+    server.media_root_monitor = MagicMock()
     server.logger = MagicMock()
     server.node_id = "node"
     return server

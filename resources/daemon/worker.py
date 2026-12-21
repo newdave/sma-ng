@@ -15,7 +15,7 @@ from resources import child_events
 from resources.daemon import job_kinds, metrics_prom
 from resources.daemon.constants import FFMPEG_STDERR_DIR, SCRIPT_DIR, resolve_node_id
 from resources.daemon.context import clear_job_id, set_job_id
-from resources.daemon.db import NO_CLAIM_TOKEN, TELEMETRY_COLUMNS
+from resources.daemon.db import HANDOVER_DONE, HANDOVER_LOST, NO_CLAIM_TOKEN, TELEMETRY_COLUMNS
 from resources.log import LEVEL_TOKEN_RE, getLogger
 from resources.processor.failures import (
   OUTPUT_VERIFY_FAILED,
@@ -282,8 +282,12 @@ class ConversionWorker(threading.Thread):
     job_progress=None,
     pool=None,
     fallback_counter_callback=None,
+    media_roots=None,
+    stale_seconds=None,
   ):
     super().__init__(daemon=True)
+    self.stale_seconds = stale_seconds  # the daemon's configured stale limit; None lets the database use its default
+    self.media_roots = media_roots  # MediaRootMonitor; its cached missing roots feed claim_next_job
     self._fallback_counter_callback = fallback_counter_callback
     self.worker_id = worker_id
     self.node_id = resolve_node_id()
@@ -456,6 +460,8 @@ class ConversionWorker(threading.Thread):
         profile_weights=profile_weights or None,
         concurrency_budget=budget or None,
         kinds=job_kinds.SUPPORTED_KINDS,
+        missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,
+        stale_seconds=self.stale_seconds,
       )
       if job:
         # Chain-wake: notify the next idle worker before starting heavy
@@ -517,6 +523,8 @@ class ConversionWorker(threading.Thread):
       is_convert = kind.name == job_kinds.DEFAULT_KIND
 
       if not os.path.exists(path):
+        if self._hand_over_missing_path(job_id):
+          return
         self.log.error("Job %d: Path does not exist: %s" % (job_id, path))
         cat = categorize_failure(WORKER_SENTINEL_PATH_MISSING).value
         self.job_db.fail_job(job_id, "Path does not exist", failure_category=cat, failure_cause=WORKER_SENTINEL_PATH_MISSING, **self._owner_kwargs())
@@ -704,6 +712,27 @@ class ConversionWorker(threading.Thread):
           self.current_job_id = None
           self._watchdog = None
           self._claim_token = None
+
+  def _hand_over_missing_path(self, job_id):
+    """Give a job whose file this node cannot see to another node; True when nothing is left to do here.
+
+    Only a distributed queue with another eligible node hands over. In every other case (single node,
+    SQLite, no peer, a database error) the caller fails the job as before. A lost owner or claim-token
+    guard also ends the run: the row is no longer this worker's, so it writes nothing more.
+    """
+    if not getattr(self.job_db, "is_distributed", False):
+      return False
+    try:
+      outcome = self.job_db.hand_over_job(job_id, self.node_id, stale_seconds=self.stale_seconds, **self._owner_kwargs())
+    except Exception:
+      self.log.exception("Job %d: could not hand the missing path to another node" % job_id)
+      return False
+    if outcome == HANDOVER_DONE:
+      return True
+    if outcome == HANDOVER_LOST:
+      self.log.warning("Job %d: no longer owned by this run; not handing over the missing path" % job_id)
+      return True
+    return False
 
   def _handle_job_error(self, job_id, error, started, job_started_at):
     """Release the claim after an exception in process_job; never raises.
@@ -1270,8 +1299,12 @@ class WorkerPool:
     job_processes=None,
     job_progress=None,
     fallback_counter_callback=None,
+    media_roots=None,
+    stale_seconds=None,
   ):
     self._workers = []
+    self._media_roots = media_roots
+    self._stale_seconds = stale_seconds
     self._fallback_counter_callback = fallback_counter_callback
     self._worker_count = worker_count
     self._job_db = job_db
@@ -1315,6 +1348,8 @@ class WorkerPool:
       job_progress=self._job_progress,
       pool=self,
       fallback_counter_callback=self._fallback_counter_callback,
+      media_roots=self._media_roots,
+      stale_seconds=self._stale_seconds,
     )
 
   def _start_workers(self):

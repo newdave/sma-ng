@@ -406,6 +406,23 @@ nothing is queued. A path that does not exist fails with `400` (`Path does not e
 - Check for a symlink that leads outside the root: the check uses the target of the link.
 - A daemon with no routing, scan paths or rewrites at all accepts any path.
 
+### Node log says "Media roots missing on this node"
+
+A node cannot see a scan path or routing match prefix, usually an unmounted or stale network share. The same roots
+appear in `missing_roots` for that node in the authenticated `/status` `cluster[]` list. With PostgreSQL, the node
+leaves jobs under a missing root to a node that has it, and hands back any job whose file it cannot open, so other
+nodes pick them up instead of failing them. The job is not retried: its retry count stays the same.
+
+- Remount the share on the node. It logs `All media roots are visible on this node again` and resumes those jobs.
+- A job that fails with `Path does not exist` after being handed over is missing on every eligible node:
+  check the mount on each node, then requeue the job.
+- A job that stays pending waits for a live node that has not tried it. While that node is paused or draining the job
+  waits for it to resume, which is intended. When the node is offline, deleted or has sent no heartbeat within
+  `daemon.stale-seconds`, any node may claim the job and fail it.
+- A handed-over job shows the error `Path not visible on a node; handed to another node` while it waits as pending.
+  The text is replaced when another node runs or fails the job.
+- A node still on the previous version does not hand jobs over and fails a missing file as before.
+
 ### Sonarr webhook rejected with 400 "this looks like a Sonarr match error"
 
 A Sonarr `Download` webhook's `episodes` array is supposed to list only the episode(s) in the file

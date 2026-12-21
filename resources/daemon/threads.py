@@ -4,6 +4,7 @@ import threading
 import time
 
 from resources.daemon import job_kinds, metrics_prom, storage
+from resources.daemon import media_roots as media_roots_mod
 from resources.daemon.db import NO_CLAIM_TOKEN
 from resources.daemon.log_archiver import LogArchiver
 from resources.daemon.queueing import PROFILE_LOOKUP_FAILED, QUEUED, REFUSED, SKIP_RECENTLY_COMPLETED, SKIP_SAME_EXTENSION, SKIPPED, queue_media_path
@@ -34,6 +35,48 @@ class _StoppableThread(threading.Thread):
     self._stop_event.set()
 
 
+class MediaRootMonitor(_StoppableThread):
+  """Checks, off every other thread, which media roots this node cannot see and caches the answer.
+
+  A hung network mount can block os.path calls for minutes, so the heartbeat and the claim query only
+  read missing_roots(); this thread alone touches the filesystem. A change is logged once, on one line.
+  """
+
+  def __init__(self, path_config_manager, logger, interval=30):
+    super().__init__()
+    self.path_config_manager = path_config_manager
+    self.log = logger
+    self.interval = interval
+    self._missing = ()
+    self._lock = threading.Lock()
+
+  def run(self):
+    while self.running:
+      try:
+        self.refresh()
+      except Exception:
+        self.log.exception("Media root check error")
+      self._stop_event.wait(timeout=self.interval)
+
+  def refresh(self):
+    """Re-check every root now (blocks as long as the filesystem does) and log a change once."""
+    missing = tuple(media_roots_mod.missing_media_roots(media_roots_mod.media_roots(self.path_config_manager)))
+    with self._lock:
+      changed = missing != self._missing
+      self._missing = missing
+    if not changed:
+      return
+    if missing:
+      self.log.warning("Media roots missing on this node: %r" % (list(missing),))
+    else:
+      self.log.info("All media roots are visible on this node again")
+
+  def missing_roots(self):
+    """Return the cached missing roots as a tuple, without touching the filesystem."""
+    with self._lock:
+      return self._missing
+
+
 class HeartbeatThread(_StoppableThread):
   """Periodically updates this node's heartbeat in the cluster_nodes table
   and recovers jobs from nodes that have gone stale.
@@ -45,9 +88,10 @@ class HeartbeatThread(_StoppableThread):
   # Housekeeping (log TTL, offline-node expiry, log archival) cadence.
   MAINTENANCE_INTERVAL_SECONDS = 3600
 
-  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None):
+  def __init__(self, job_db, node_id, host, worker_count, server, interval, stale_seconds, logger, started_at, version="", hwaccel="", log_ttl_days=0, node_name=None, media_roots=None):
     super().__init__()
     self.job_db = job_db
+    self.media_roots = media_roots  # MediaRootMonitor whose cached answer the heartbeat reports
     self.node_id = node_id
     self.host = host
     self.worker_count = worker_count
@@ -82,6 +126,7 @@ class HeartbeatThread(_StoppableThread):
           hwaccel=self.hwaccel,
           node_name=self.node_name,
           capabilities=job_kinds.CAPABILITY,
+          missing_roots=list(self.media_roots.missing_roots()) if self.media_roots is not None else None,
         )
         cmd = None
         if self.job_db.is_distributed:

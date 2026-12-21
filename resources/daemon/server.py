@@ -25,6 +25,7 @@ from resources.daemon.threads import (
   HeartbeatThread,
   LibraryAuditThread,
   LibraryAuditWorkerThread,
+  MediaRootMonitor,
   RecycleBinCleanerThread,
   ScannerThread,
   StorageJanitorThread,
@@ -181,6 +182,10 @@ class DaemonServer(ThreadingHTTPServer):
       except Exception:
         logger.exception("storage.clear_on_start failed for %s" % clear_dir)
 
+    # Checks media roots off the heartbeat and worker threads, which only read its cached answer.
+    self.media_root_monitor = MediaRootMonitor(path_config_manager, logger)
+    self.media_root_monitor.start()
+
     # Start worker threads via WorkerPool — each worker gets its own Event
     # so workers never race to clear a shared flag.
     self.worker_pool = WorkerPool(
@@ -196,6 +201,8 @@ class DaemonServer(ThreadingHTTPServer):
       job_processes=self._job_processes,
       job_progress=self._job_progress,
       fallback_counter_callback=self.increment_fallback_counter,
+      media_roots=self.media_root_monitor,
+      stale_seconds=self.stale_seconds,
     )
 
     # Wake all workers if there are jobs waiting from a previous run.
@@ -239,6 +246,7 @@ class DaemonServer(ThreadingHTTPServer):
       hwaccel=self.detected_hwaccel,
       log_ttl_days=self.path_config_manager.log_ttl_days,
       node_name=self.node_id,
+      media_roots=self.media_root_monitor,
     )
     self.heartbeat_thread.start()
     logger.debug("Started heartbeat thread (interval: %ds, stale after: %ds)" % (heartbeat_interval, stale_seconds))
@@ -677,6 +685,7 @@ class DaemonServer(ThreadingHTTPServer):
     self.storage_janitor_thread.stop()
     self.library_audit_thread.stop()
     self.library_audit_worker_thread.stop()
+    self.media_root_monitor.stop()
     if self.config_watcher_thread:
       self.config_watcher_thread.stop()
 

@@ -221,7 +221,7 @@ class TestDrainTimeout:
     server.logger = MagicMock()
     server.job_db = MagicMock(is_distributed=False)
     order = MagicMock()
-    for name in ("heartbeat_thread", "scanner_thread", "recycle_cleaner_thread", "storage_janitor_thread", "library_audit_thread", "library_audit_worker_thread"):
+    for name in ("heartbeat_thread", "scanner_thread", "recycle_cleaner_thread", "storage_janitor_thread", "library_audit_thread", "library_audit_worker_thread", "media_root_monitor"):
       setattr(server, name, getattr(order, name))
     server.config_watcher_thread = None
     server.worker_pool = order.worker_pool

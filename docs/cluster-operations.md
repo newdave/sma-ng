@@ -163,6 +163,11 @@ The shipped compose file does not mount `/downloads`. A download client in anoth
 Sonarr or Radarr webhooks come from another host, when one machine uses local disks and another NFS or SMB, and when
 containers see different paths than the host.
 
+Nodes check their media roots in the background and report the ones they cannot see (`missing_roots` in the
+authenticated `/status` cluster entries). A job whose file one node cannot see is handed to a node that can, instead
+of failing on the node with the missing mount. See "Files a node cannot see" in [daemon.md](daemon.md). Nodes still
+on the previous version fail such a job as before, so finish a rolling upgrade before relying on it.
+
 ### One host, multiple instances
 
 Give each instance its own `sma-ng.yml`, port, logs directory and container name (and `daemon.env` for containers):
@@ -261,7 +266,7 @@ After bringing nodes up:
 | Symptom | Likely causes |
 | --- | --- |
 | Jobs are never picked up | `daemon.db-url` is not set or not shared; PostgreSQL is unreachable; the node is still pending approval; no workers are available |
-| Jobs fail only on some nodes | Mismatched mount paths; missing FFmpeg or GPU access on one host; a stale config or image version |
+| Jobs fail only on some nodes | Mismatched mount paths (check `missing_roots` in `/status`); missing FFmpeg or GPU access on one host; a stale config or image version |
 | The same webhook works on one node only | Inconsistent `daemon.path-rewrites`; different container bind mounts |
 | The dashboard shows only one node | The instance uses SQLite; heartbeats do not reach the database; several containers share a `node-id`; nodes use different `db-url` values |
 

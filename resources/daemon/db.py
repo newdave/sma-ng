@@ -642,6 +642,39 @@ def _owner_guard(node_id, placeholder, claim_token=None):
   return sql, params
 
 
+# Outcomes of hand_over_job: the job went back to pending for another node, no other node can
+# take it (the caller fails it as before), or the row is no longer this run's (write nothing).
+HANDOVER_DONE = "handed_over"
+HANDOVER_NO_PEER = "no_peer"
+HANDOVER_LOST = "lost"
+HANDOVER_REASON = "Path not visible on a node; handed to another node"
+
+# A peer that can still be trusted to run a job: approved, with workers, not listed on the job
+# (jobs.unavailable_nodes), alive in the cluster (online, or paused or draining, which only stop
+# claiming for a while) and heard from within the stale limit. Offline, deleted and stale rows do
+# not count, so a job never waits for a dead node. Parameters, in order: this node's id, the stale
+# seconds. The one fragment serves the listed-node skip, the missing-root skip and the handover.
+DEFAULT_STALE_SECONDS = 120
+_ELIGIBLE_PEER_SQL = (
+  "cn.node_id <> %s AND cn.approval_status = 'approved' AND cn.workers > 0"
+  " AND cn.status IN ('online', 'paused', 'draining')"
+  " AND cn.last_seen >= NOW() - make_interval(secs => %s)"
+  " AND cn.node_id <> ALL(COALESCE(jobs.unavailable_nodes, ARRAY[]::text[]))"
+)
+# True when jobs.path is a root or lies below it, compared on path boundaries with no LIKE, so
+# a root named /media never covers /media2 and % or _ in a path are ordinary characters.
+_PATH_UNDER_ROOT_SQL = "(jobs.path = r OR left(jobs.path, length(r) + 1) = r || '/')"
+
+
+def _stale_or_default(stale_seconds):
+  return DEFAULT_STALE_SECONDS if stale_seconds is None else stale_seconds
+
+
+def _normalise_roots(roots):
+  """Return *roots* as a sorted list of unique paths with no trailing slash; empty entries are dropped."""
+  return sorted({str(r).rstrip("/") for r in (roots or ()) if r and str(r).rstrip("/")})
+
+
 # Lifetime job totals (SMANG-45). Every path that deletes finished jobs adds the
 # deleted rows, per status, to job_stats_archive in the same transaction, so
 # /stats, /health and /api/metrics?window=all never go down when history is pruned.
@@ -942,6 +975,8 @@ class SQLiteJobDatabase:
     concurrency_budget=None,
     kinds=None,
     profile_node_caps=None,
+    missing_roots=None,
+    stale_seconds=None,
   ):
     now = _utc_now()
     claim_token = uuid.uuid4().hex
@@ -1112,6 +1147,10 @@ class SQLiteJobDatabase:
   def nodes_missing_capability(self, capability, online_within_seconds=120):
     """Single-node SQLite deployments have no peers to gate on."""
     return []
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None):
+    """Single-node backend: there is no peer to hand a job to, so the caller fails it."""
+    return HANDOVER_NO_PEER
 
   def defer_job(self, job_id, delay_seconds, reason=None, node_id=None, claim_token=None):
     """Push a running job back to pending with a delay, without bumping retry_count.
@@ -1330,7 +1369,7 @@ class SQLiteJobDatabase:
     with self._conn() as conn:
       return conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = ? AND config = ?", (STATUS_PENDING, config)).fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None):
     now = _utc_now()
     started = started_at.isoformat() if hasattr(started_at, "isoformat") else str(started_at)
     with self._conn() as conn:
@@ -1790,6 +1829,10 @@ class PostgreSQLJobDatabase:
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ",
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS priority INTEGER DEFAULT 0",
           "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ffmpeg_stderr TEXT",
+          # Nodes that could not see the file (SMANG-139); NULL until a handover records one.
+          "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS unavailable_nodes TEXT[]",
+          # Media roots this node cannot see, written by its heartbeat; NULL from older nodes.
+          "ALTER TABLE cluster_nodes ADD COLUMN IF NOT EXISTS missing_roots TEXT[]",
         ]:
           cur.execute(col_sql)
         cur.execute("""
@@ -2016,8 +2059,16 @@ class PostgreSQLJobDatabase:
     concurrency_budget=None,
     kinds=None,
     profile_node_caps=None,
+    missing_roots=None,
+    stale_seconds=None,
   ):
     """Atomically claim the next pending job using SELECT FOR UPDATE SKIP LOCKED.
+
+    missing_roots: media roots this node cannot see. A pending job under one is
+    skipped while another eligible peer (approved, with workers, online, paused or
+    draining, heard from within *stale_seconds*, not listing the job in
+    ``unavailable_nodes``) does not report that root missing itself. A job that lists this node in ``unavailable_nodes`` is skipped while
+    an eligible peer exists. Once no peer is left, any node may claim the job.
 
     profile_caps: optional ``{profile_name: max_concurrent}`` map. Pending
     jobs whose ``request_profile`` already has cap-many running peers
@@ -2092,6 +2143,22 @@ class PostgreSQLJobDatabase:
         if kinds:
           clauses.append("COALESCE(kind, 'convert') = ANY(%s)")
           params.append(list(kinds))
+        # Rows another node should run first (SMANG-139): decided inside the claim query, with the
+        # peers read in the same statement, so a peer that just went offline never strands a job.
+        clauses.append("(NOT (%s = ANY(COALESCE(unavailable_nodes, ARRAY[]::text[]))) OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + _ELIGIBLE_PEER_SQL + "))")
+        params.extend([node_id, node_id, _stale_or_default(stale_seconds)])
+        roots = _normalise_roots(missing_roots)
+        if roots:
+          clauses.append(
+            "(NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS r WHERE "
+            + _PATH_UNDER_ROOT_SQL
+            + ") OR NOT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE "
+            + _ELIGIBLE_PEER_SQL
+            + " AND NOT EXISTS (SELECT 1 FROM unnest(COALESCE(cn.missing_roots, ARRAY[]::text[])) AS r WHERE "
+            + _PATH_UNDER_ROOT_SQL
+            + ")))"
+          )
+          params.extend([roots, node_id, _stale_or_default(stale_seconds)])
         sql = "SELECT id, path, config, args FROM jobs WHERE " + " AND ".join(clauses) + " ORDER BY " + priority_expr + " DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
         params.extend(priority_params)
         cur.execute(sql, tuple(params))
@@ -2279,6 +2346,44 @@ class PostgreSQLJobDatabase:
           (online_within_seconds, capability),
         )
         return [row["name"] for row in cur.fetchall()]
+
+  def hand_over_job(self, job_id, unavailable_node, node_id=None, claim_token=None, stale_seconds=None):
+    """Return a running job to pending for another node because *unavailable_node* cannot see its file.
+
+    One transaction locks the row under the owner and claim-token guard, looks for
+    an eligible peer (approved, with workers, online, paused or draining, heard from
+    within *stale_seconds*, not already listed on the job) and, only if one exists, records *unavailable_node* in
+    ``unavailable_nodes`` and releases the claim. retry_count is not touched: the
+    job did not fail. Returns HANDOVER_DONE, HANDOVER_NO_PEER (nothing written;
+    the caller fails the job as before) or HANDOVER_LOST (the row is no longer
+    this run's; nothing written).
+    """
+    owner_sql, owner_params = _owner_guard(node_id, "%s", claim_token)
+    with self._conn() as conn:
+      with conn.cursor() as cur:
+        cur.execute(
+          "SELECT id FROM jobs WHERE id = %s AND status = %s" + owner_sql + " FOR UPDATE",
+          (job_id, STATUS_RUNNING, *owner_params),
+        )
+        if cur.fetchone() is None:
+          return HANDOVER_LOST
+        cur.execute(
+          "SELECT EXISTS (SELECT 1 FROM cluster_nodes cn WHERE " + _ELIGIBLE_PEER_SQL + ") AS has_peer FROM jobs WHERE id = %s",
+          (unavailable_node, _stale_or_default(stale_seconds), job_id),
+        )
+        if not cur.fetchone()["has_peer"]:
+          return HANDOVER_NO_PEER
+        cur.execute(
+          """
+          UPDATE jobs
+          SET status = %s, error = %s, started_at = NULL, completed_at = NULL, worker_id = NULL, node_id = NULL,
+              claim_token = NULL, unavailable_nodes = array_append(COALESCE(unavailable_nodes, ARRAY[]::text[]), %s)
+          WHERE id = %s
+          """,
+          (STATUS_PENDING, HANDOVER_REASON, unavailable_node, job_id),
+        )
+    self.log.info("Job %d handed to another node: its file is not visible on this one" % job_id)
+    return HANDOVER_DONE
 
   def defer_job(self, job_id, delay_seconds, reason=None, node_id=None, claim_token=None):
     """Push a running job back to pending with a delay, without bumping retry_count.
@@ -2755,8 +2860,11 @@ class PostgreSQLJobDatabase:
         cur.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = %s AND config = %s", (STATUS_PENDING, config))
         return cur.fetchone()["count"]
 
-  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None):
+  def heartbeat(self, node_id, host, workers, started_at, version=None, hwaccel=None, node_name=None, capabilities=None, missing_roots=None):
     """Upsert this node's heartbeat row in cluster_nodes.
+
+    missing_roots is the list of media roots this node cannot see (an empty list
+    clears an earlier report; None stores NULL, as a node that cannot check does).
 
     started_at is set on INSERT and never overwritten on UPDATE, so it
     always reflects when this daemon process started. A change in
@@ -2772,12 +2880,12 @@ class PostgreSQLJobDatabase:
         cur.execute(
           """
                     INSERT INTO cluster_nodes (node_id, host, workers, last_seen, started_at,
-                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities)
+                        status, running_jobs, pending_jobs, version, hwaccel, node_name, capabilities, missing_roots)
                     VALUES (
                         %s, %s, %s, NOW(), %s, 'online',
                         (SELECT COUNT(*) FROM jobs WHERE status = 'running' AND node_id = %s),
                         (SELECT COUNT(*) FROM jobs WHERE status = 'pending'),
-                        %s, %s, %s, %s
+                        %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (node_id) DO UPDATE SET
                         host         = EXCLUDED.host,
@@ -2792,9 +2900,10 @@ class PostgreSQLJobDatabase:
                         version      = COALESCE(EXCLUDED.version, cluster_nodes.version),
                         hwaccel      = COALESCE(EXCLUDED.hwaccel, cluster_nodes.hwaccel),
                         node_name    = COALESCE(EXCLUDED.node_name, cluster_nodes.node_name),
-                        capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities)
+                        capabilities = COALESCE(EXCLUDED.capabilities, cluster_nodes.capabilities),
+                        missing_roots = EXCLUDED.missing_roots
                 """,
-          (node_id, host, workers, started_at, node_id, version, hwaccel, node_name or None, capabilities),
+          (node_id, host, workers, started_at, node_id, version, hwaccel, node_name or None, capabilities, None if missing_roots is None else _normalise_roots(missing_roots)),
         )
     return
 
@@ -3132,7 +3241,7 @@ class PostgreSQLJobDatabase:
           """
                     UPDATE jobs
                     SET status = %s, worker_id = NULL, node_id = NULL,
-                        error = NULL, started_at = NULL, completed_at = NULL
+                        error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
                     WHERE id = %s AND status = %s
                 """,
           (STATUS_PENDING, job_id, STATUS_FAILED),
@@ -3149,7 +3258,7 @@ class PostgreSQLJobDatabase:
     sql = """
             UPDATE jobs
             SET status = %s, worker_id = NULL, node_id = NULL,
-                error = NULL, started_at = NULL, completed_at = NULL
+                error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
             WHERE status = %s
         """
     params = [STATUS_PENDING, STATUS_FAILED]
@@ -3206,7 +3315,7 @@ class PostgreSQLJobDatabase:
           """
                     UPDATE jobs
                     SET status = %s, worker_id = NULL, node_id = NULL,
-                        error = NULL, started_at = NULL, completed_at = NULL
+                        error = NULL, unavailable_nodes = NULL, started_at = NULL, completed_at = NULL
                     WHERE status = %s AND id = ANY(%s)
                     RETURNING id
                 """,

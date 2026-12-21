@@ -6,7 +6,7 @@ returns None for a node that is running a job while an online, approved peer has
 
 import os
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
@@ -34,8 +34,8 @@ def pg():
   db.close()
 
 
-def _register(db, node_id, workers=3):
-  db.heartbeat(node_id, "localhost", workers, _STARTED_AT)
+def _register(db, node_id, workers=3, **heartbeat_kwargs):
+  db.heartbeat(node_id, "localhost", workers, _STARTED_AT, **heartbeat_kwargs)
   db.set_node_approval(node_id, True)
 
 
@@ -130,7 +130,8 @@ class TestPostgresConcurrentClaims:
     for t in pool:
       t.start()
     for t in pool:
-      t.join()
+      t.join(timeout=30)
+    assert not any(t.is_alive() for t in pool), "a claiming thread is still running"
     assert len(results) == threads, "a claiming thread raised"
     return [r for r in results if r]
 
@@ -256,3 +257,489 @@ class TestWiring:
     lock = next(i for i, sql in enumerate(statements) if "pg_advisory_xact_lock" in sql)
     count = next(i for i, sql in enumerate(statements) if "SELECT request_profile, args FROM jobs" in sql)
     assert lock < count
+
+
+# ---------------------------------------------------------------------------
+# Hand a job to another node when its file is not visible here (SMANG-139)
+# ---------------------------------------------------------------------------
+
+
+def _row(db, job_id):
+  return db.get_job(job_id)
+
+
+def _mark_unavailable(db, job_id, *nodes):
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("UPDATE jobs SET unavailable_nodes = %s WHERE id = %s", (list(nodes), job_id))
+
+
+def _set_node(db, node_id, **columns):
+  if not columns:
+    return
+  assignments = ", ".join("%s = %%s" % c for c in columns)
+  with db._conn() as conn, conn.cursor() as cur:
+    cur.execute("UPDATE cluster_nodes SET " + assignments + " WHERE node_id = %s", (*columns.values(), node_id))
+
+
+def _run_on(db, node_id, worker_no, visible):
+  """Claim a job as *node_id* and run the real worker with the file visible (or not) on that node."""
+  from .test_worker import _make_worker
+
+  job = _claim(db, worker_no, node_id)
+  assert job is not None, "%s claimed nothing" % node_id
+  worker = _make_worker(job_db=db)
+  worker.node_id = node_id
+  worker._run_conversion = mock.MagicMock(return_value=(True, None, None))
+  real_exists = os.path.exists
+  with mock.patch("resources.daemon.worker.os.path.exists", side_effect=lambda p: visible if p == job["path"] else real_exists(p)):
+    worker.process_job(job)
+  return job, worker
+
+
+class TestPostgresHandover:
+  def test_a_file_only_node_b_sees_ends_up_on_b_and_is_not_failed_by_a(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "pending" and row["node_id"] is None and row["claim_token"] is None
+    assert row["unavailable_nodes"] == ["node-a"]
+    assert _claim(pg, 2, "node-a") is None, "A must not take back a job B can still run"
+    _run_on(pg, "node-b", 3, visible=True)
+    row = _row(pg, jid)
+    assert row["status"] == "completed" and row["node_id"] == "node-b"
+    assert row["error"] is None or "Path does not exist" not in row["error"]
+
+  def test_a_handover_does_not_use_a_retry(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = pg.add_job("/m/x.mkv", "/c.yml", [], max_retries=3, request_profile="lq")
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("UPDATE jobs SET retry_count = 2 WHERE id = %s", (jid,))
+    created = _row(pg, jid)["created_at"]
+    _run_on(pg, "node-a", 1, visible=False)
+    row = _row(pg, jid)
+    assert row["retry_count"] == 2 and row["max_retries"] == 3 and row["created_at"] == created
+
+  def test_a_file_missing_on_every_node_fails_once_without_looping(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    _run_on(pg, "node-b", 2, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+    assert row["unavailable_nodes"] == ["node-a"], "the node that fails the job writes nothing but the failure"
+    assert _claim(pg, 3, "node-a") is None and _claim(pg, 4, "node-b") is None
+
+  def test_three_nodes_each_try_the_job_once_before_it_fails(self, pg):
+    for n in ("node-a", "node-b", "node-c"):
+      _register(pg, n)
+    jid = _add(pg, 1, "lq")[0]
+    for i, n in enumerate(("node-a", "node-b", "node-c"), start=1):
+      _run_on(pg, n, i, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+    assert row["unavailable_nodes"] == ["node-a", "node-b"]
+
+  def test_a_single_node_fails_a_missing_file_at_once(self, pg):
+    _register(pg, "node-a")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+    assert row["unavailable_nodes"] is None
+
+  def test_a_peer_going_offline_after_the_handover_lets_a_fail_the_job(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    assert _claim(pg, 2, "node-a") is None
+    _set_node(pg, "node-b", status="offline")
+    _run_on(pg, "node-a", 3, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+
+  def test_a_peer_going_offline_after_the_handover_lets_a_run_a_file_that_appeared(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    _set_node(pg, "node-b", status="offline")
+    _run_on(pg, "node-a", 2, visible=True)
+    assert _row(pg, jid)["status"] == "completed"
+
+  def test_the_handover_is_refused_when_the_guard_is_lost(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    job = _claim(pg, 1, "node-a")
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token="not-the-token") == "lost"
+    assert pg.hand_over_job(jid, "node-a", node_id="node-b", claim_token=job["claim_token"]) == "lost"
+    row = _row(pg, jid)
+    assert row["status"] == "running" and row["node_id"] == "node-a" and row["unavailable_nodes"] is None
+    pg.cancel_job(jid)
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"]) == "lost"
+    assert _row(pg, jid)["status"] == "cancelled"
+
+  @pytest.mark.parametrize(
+    "peer_change",
+    [{"status": "offline"}, {"approval_status": "pending"}, {"workers": 0}, {"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}],
+  )
+  def test_an_offline_unapproved_idle_or_stale_peer_is_not_eligible(self, pg, peer_change):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    _set_node(pg, "node-b", **peer_change)
+    jid = _add(pg, 1, "lq")[0]
+    job = _claim(pg, 1, "node-a")
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"]) == "no_peer"
+    row = _row(pg, jid)
+    assert row["status"] == "running" and row["unavailable_nodes"] is None
+
+  @pytest.mark.parametrize("peer_status", ["paused", "draining"])
+  def test_a_paused_or_draining_peer_still_receives_the_handover(self, pg, peer_status):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    _set_node(pg, "node-b", status=peer_status)
+    jid = _add(pg, 1, "lq")[0]
+    _run_on(pg, "node-a", 1, visible=False)
+    row = _row(pg, jid)
+    assert row["status"] == "pending" and row["unavailable_nodes"] == ["node-a"]
+    assert _claim(pg, 2, "node-a") is None, "the job waits for the paused peer instead of failing"
+
+  def test_the_stale_limit_is_the_one_passed_in(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    _set_node(pg, "node-b", last_seen=datetime.now(UTC) - timedelta(seconds=30))
+    jid = _add(pg, 1, "lq")[0]
+    job = _claim(pg, 1, "node-a")
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"], stale_seconds=10) == "no_peer"
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"], stale_seconds=60) == "handed_over"
+    _mark_unavailable(pg, jid, "node-a")
+    assert _claim(pg, 2, "node-a", stale_seconds=10)["id"] == jid, "stale for a 10 s limit: any node may claim again"
+
+  def test_a_peer_that_already_tried_the_job_is_not_eligible(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-b")
+    job = _claim(pg, 1, "node-a")
+    assert pg.hand_over_job(jid, "node-a", node_id="node-a", claim_token=job["claim_token"]) == "no_peer"
+
+  @pytest.mark.parametrize(
+    ("peer_change", "claimable"),
+    [
+      ({}, False),
+      ({"status": "paused"}, False),
+      ({"status": "draining"}, False),
+      ({"status": "offline"}, True),
+      ({"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, True),
+      ({"approval_status": "pending"}, True),
+      ({"workers": 0}, True),
+    ],
+    ids=["online", "paused", "draining", "offline", "stale-but-online", "unapproved", "no-workers"],
+  )
+  def test_a_node_that_tried_the_job_skips_it_only_while_an_eligible_peer_exists(self, pg, peer_change, claimable):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    _set_node(pg, "node-b", **peer_change)
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-a")
+    job = _claim(pg, 1, "node-a")
+    assert (job is not None and job["id"] == jid) is claimable
+
+  @pytest.mark.parametrize(
+    ("peer_change", "claimable"),
+    [({"status": "paused"}, False), ({"status": "draining"}, False), ({"status": "offline"}, True), ({"last_seen": datetime(2020, 1, 1, tzinfo=UTC)}, True)],
+    ids=["paused", "draining", "offline", "stale-but-online"],
+  )
+  def test_a_job_under_a_missing_root_waits_for_a_live_peer_that_has_it(self, pg, peer_change, claimable):
+    _register(pg, "node-a", missing_roots=["/media"])
+    _register(pg, "node-b", missing_roots=[])
+    _set_node(pg, "node-b", **peer_change)
+    jid = pg.add_job("/media/tv/a.mkv", "/c.yml", [], request_profile="lq")
+    job = _claim(pg, 1, "node-a", missing_roots=["/media"])
+    assert (job is not None and job["id"] == jid) is claimable
+
+  def test_a_node_that_tried_the_job_still_claims_other_jobs(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    first, second = _add(pg, 2, "lq")
+    _mark_unavailable(pg, first, "node-a")
+    assert _claim(pg, 1, "node-a")["id"] == second
+
+  def test_the_job_is_claimable_when_every_eligible_peer_also_tried_it(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    jid = _add(pg, 1, "lq")[0]
+    _mark_unavailable(pg, jid, "node-a", "node-b")
+    assert _claim(pg, 1, "node-a")["id"] == jid
+
+  def test_all_three_operator_requeues_clear_the_nodes_that_tried_the_job(self, pg):
+    ids = _add(pg, 3, "lq")
+    for jid in ids:
+      _mark_unavailable(pg, jid, "node-a")
+      with pg._conn() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE jobs SET status = 'failed', error = 'Path does not exist' WHERE id = %s", (jid,))
+    assert pg.requeue_job(ids[0])
+    assert pg.requeue_jobs([ids[1]]) == [ids[1]]
+    assert pg.requeue_failed_jobs() == 1
+    assert all(_row(pg, jid)["unavailable_nodes"] is None for jid in ids)
+
+  def test_retries_and_recovery_keep_the_nodes_that_tried_the_job(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b")
+    ids = _add(pg, 3, "lq")
+    for jid in ids:
+      _mark_unavailable(pg, jid, "node-b")
+    one = _claim(pg, 1, "node-a")
+    assert pg.defer_job(one["id"], 0, node_id="node-a", claim_token=one["claim_token"])
+    two = _claim(pg, 2, "node-a")
+    assert pg.requeue_interrupted_job(two["id"], "interrupted", node_id="node-a", claim_token=two["claim_token"])
+    three = _claim(pg, 3, "node-a")
+    _set_node(pg, "node-a", last_seen=datetime(2020, 1, 1, tzinfo=UTC))
+    assert ("node-a", 1) in pg.recover_stale_nodes(60)
+    for jid in (one["id"], two["id"], three["id"]):
+      assert _row(pg, jid)["unavailable_nodes"] == ["node-b"]
+
+
+class TestPostgresMissingRoots:
+  def test_a_job_under_a_root_missing_here_goes_to_a_peer_that_has_it(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b", missing_roots=[])
+    jid = pg.add_job("/media/tv/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/media"]) is None
+    assert _claim(pg, 2, "node-b")["id"] == jid
+
+  def test_a_root_missing_on_every_node_is_claimed_and_failed_as_today(self, pg):
+    _register(pg, "node-a", missing_roots=["/media"])
+    _register(pg, "node-b", missing_roots=["/media"])
+    jid = pg.add_job("/media/tv/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/media"])["id"] == jid
+
+  def test_a_peer_missing_a_different_root_still_counts_as_having_this_one(self, pg):
+    _register(pg, "node-a", missing_roots=["/media"])
+    _register(pg, "node-b", missing_roots=["/other"])
+    pg.add_job("/media/tv/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/media"]) is None
+
+  def test_a_peer_that_cannot_run_jobs_does_not_count_as_having_the_root(self, pg):
+    _register(pg, "node-a", missing_roots=["/media"])
+    _register(pg, "node-b", missing_roots=[])
+    _set_node(pg, "node-b", approval_status="pending")
+    jid = pg.add_job("/media/tv/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/media"])["id"] == jid
+
+  def test_roots_match_on_path_boundaries(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b", missing_roots=[])
+    sibling = pg.add_job("/media2/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/media"])["id"] == sibling
+    pg.add_job("/media/b.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 2, "node-a", missing_roots=["/media/"]) is None, "a trailing slash on the root must not matter"
+
+  @pytest.mark.parametrize(
+    ("root", "unrelated", "under"),
+    [("/mnt/100%", "/mnt/100abc/a.mkv", "/mnt/100%/a.mkv"), ("/mnt/a_b", "/mnt/axb/a.mkv", "/mnt/a_b/a.mkv")],
+  )
+  def test_percent_and_underscore_in_a_root_are_literal(self, pg, root, unrelated, under):
+    _register(pg, "node-a")
+    _register(pg, "node-b", missing_roots=[])
+    free = pg.add_job(unrelated, "/c.yml", [], request_profile="lq")
+    held = pg.add_job(under, "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=[root])["id"] == free
+    assert _claim(pg, 2, "node-a", missing_roots=[root]) is None
+    assert _claim(pg, 3, "node-b")["id"] == held
+
+  def test_percent_in_a_peer_root_does_not_hide_an_unrelated_root(self, pg):
+    _register(pg, "node-a")
+    _register(pg, "node-b", missing_roots=["/mnt/100%"])
+    pg.add_job("/mnt/100abc/a.mkv", "/c.yml", [], request_profile="lq")
+    assert _claim(pg, 1, "node-a", missing_roots=["/mnt/100abc"]) is None, "node-b still has /mnt/100abc"
+
+  def test_the_heartbeat_reports_the_missing_roots_and_clears_them(self, pg):
+    _register(pg, "node-a", missing_roots=["/media", "/tv"])
+    node = {n["node_id"]: n for n in pg.get_cluster_nodes()}["node-a"]
+    assert node["missing_roots"] == ["/media", "/tv"]
+    _register(pg, "node-a", missing_roots=[])
+    assert {n["node_id"]: n for n in pg.get_cluster_nodes()}["node-a"]["missing_roots"] == []
+
+  def test_a_heartbeat_without_roots_keeps_working(self, pg):
+    _register(pg, "node-a")
+    assert {n["node_id"]: n for n in pg.get_cluster_nodes()}["node-a"]["missing_roots"] is None
+
+
+class TestPostgresSchema:
+  def test_the_new_columns_are_added_twice_without_error_and_stay_nullable(self, pg):
+    from daemon import PostgreSQLJobDatabase
+
+    second = PostgreSQLJobDatabase(os.environ["TEST_DB_URL"], workers=2)
+    try:
+      with second._conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT column_name, is_nullable FROM information_schema.columns WHERE column_name IN ('unavailable_nodes', 'missing_roots')")
+        assert {r["column_name"]: r["is_nullable"] for r in cur.fetchall()} == {"unavailable_nodes": "YES", "missing_roots": "YES"}
+    finally:
+      second.close()
+
+  def test_a_previous_version_node_can_still_insert_jobs_and_heartbeat(self, pg):
+    with pg._conn() as conn, conn.cursor() as cur:
+      cur.execute("INSERT INTO jobs (path, config, args) VALUES ('/m/old.mkv', '/c.yml', '[]') RETURNING id")
+      jid = cur.fetchone()["id"]
+      cur.execute("INSERT INTO cluster_nodes (node_id, host, workers) VALUES ('old-node', 'h', 1)")
+    assert _row(pg, jid)["unavailable_nodes"] is None
+
+
+class TestSQLiteIgnoresHandover:
+  @pytest.fixture
+  def db(self, tmp_path):
+    db = SQLiteJobDatabase("sqlite:///%s" % (tmp_path / "x.db"))
+    yield db
+    db.close()
+
+  def test_claim_and_heartbeat_accept_the_new_arguments(self, db):
+    db.heartbeat("node-a", "h", 1, _STARTED_AT, missing_roots=["/media"])
+    db.add_job("/media/a.mkv", "/c.yml", [])
+    assert db.claim_next_job(1, "node-a", missing_roots=["/media"]) is not None
+
+  def test_a_single_node_fails_a_missing_file_at_once(self, db):
+    from .test_worker import _make_worker
+
+    jid = db.add_job("/nowhere/a.mkv", "/c.yml", [])
+    job = db.claim_next_job(1, "node-a")
+    worker = _make_worker(job_db=db)
+    worker.node_id = "node-a"
+    worker.process_job(job)
+    row = db.get_job(jid)
+    assert row["status"] == "failed" and row["error"] == "Path does not exist"
+    assert db.hand_over_job(jid, "node-a", node_id="node-a", claim_token=None) == "no_peer"
+
+
+class TestWorkerWiring:
+  def test_the_worker_passes_the_cached_missing_roots_to_the_claim(self):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    worker = _make_worker(job_db=db)
+    worker.media_roots = mock.MagicMock()
+    worker.media_roots.missing_roots.return_value = ("/media",)
+    db.claim_next_job.side_effect = lambda *a, **k: setattr(worker, "running", False)
+    worker.job_event.set()
+    worker.run()
+    assert db.claim_next_job.call_args.kwargs["missing_roots"] == ["/media"]
+
+  def test_the_configured_stale_limit_reaches_the_claim_and_the_handover(self, tmp_path):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    worker = _make_worker(job_db=db)
+    worker.stale_seconds = 45
+    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
+    assert db.hand_over_job.call_args.kwargs["stale_seconds"] == 45
+    db.claim_next_job.side_effect = lambda *a, **k: setattr(worker, "running", False)
+    worker.job_event.set()
+    worker.run()
+    assert db.claim_next_job.call_args.kwargs["stale_seconds"] == 45
+
+  def test_a_database_error_during_the_handover_still_fails_the_job(self, tmp_path):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    db.hand_over_job.side_effect = RuntimeError("db down")
+    worker = _make_worker(job_db=db)
+    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
+    db.fail_job.assert_called_once()
+    assert db.fail_job.call_args.args[1] == "Path does not exist"
+
+  def test_a_lost_guard_writes_nothing_more(self, tmp_path):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    db.hand_over_job.return_value = "lost"
+    worker = _make_worker(job_db=db)
+    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
+    db.fail_job.assert_not_called()
+
+  def test_the_handover_is_not_tried_on_a_database_that_is_not_distributed(self, tmp_path):
+    from .test_worker import _make_worker
+
+    db = mock.MagicMock()
+    db.is_distributed = False
+    worker = _make_worker(job_db=db)
+    worker.process_job({"id": 1, "path": str(tmp_path / "gone.mkv"), "config": "/c.yml", "args": None})
+    db.hand_over_job.assert_not_called()
+    db.fail_job.assert_called_once()
+
+  def test_the_jobs_api_hides_the_nodes_that_tried_the_job(self):
+    from resources.daemon.handler import _public_job
+
+    assert "unavailable_nodes" not in _public_job({"id": 1, "unavailable_nodes": ["node-a"], "status": "pending"})
+
+
+class TestMediaRootMonitor:
+  class _Config:
+    def __init__(self, scan, routing):
+      self.scan_paths = scan
+      self._routing = routing
+
+    def routing_match_paths(self):
+      return self._routing
+
+  def _monitor(self, tmp_path, scan, routing, log=None):
+    from resources.daemon.threads import MediaRootMonitor
+
+    return MediaRootMonitor(self._Config(scan, routing), log or mock.MagicMock())
+
+  def test_roots_are_scan_paths_plus_routing_paths_never_the_rewrite_source(self, tmp_path):
+    from resources.daemon.media_roots import media_roots
+
+    cfg = self._Config(
+      [{"path": "/a/", "enabled": True, "rewrite_from": "/remote", "rewrite_to": "/b"}, {"path": "/off", "enabled": False}],
+      ["/r", "/a", "/glob/*/x"],
+    )
+    assert media_roots(cfg) == ["/a", "/r"]
+
+  def test_a_missing_root_is_cached_and_logged_once_on_one_line(self, tmp_path):
+    present = tmp_path / "present"
+    present.mkdir()
+    log = mock.MagicMock()
+    monitor = self._monitor(tmp_path, [{"path": str(present), "enabled": True}, {"path": str(tmp_path / "gone"), "enabled": True}], [], log)
+    assert monitor.missing_roots() == ()
+    monitor.refresh()
+    monitor.refresh()
+    assert monitor.missing_roots() == (str(tmp_path / "gone"),)
+    assert log.warning.call_count == 1
+    message = log.warning.call_args.args[0]
+    assert "\n" not in message and str(tmp_path / "gone") in message
+
+  def test_recovery_is_logged_once(self, tmp_path):
+    root = tmp_path / "mnt"
+    log = mock.MagicMock()
+    monitor = self._monitor(tmp_path, [{"path": str(root), "enabled": True}], [], log)
+    monitor.refresh()
+    root.mkdir()
+    monitor.refresh()
+    monitor.refresh()
+    assert monitor.missing_roots() == ()
+    assert log.info.call_count == 1
+
+  def test_reading_the_cache_never_touches_the_filesystem(self, tmp_path):
+    monitor = self._monitor(tmp_path, [{"path": str(tmp_path / "gone"), "enabled": True}], [])
+    monitor.refresh()
+    with mock.patch("resources.daemon.media_roots.os.path") as path:
+      assert monitor.missing_roots() == (str(tmp_path / "gone"),)
+    path.isdir.assert_not_called()
+
+  def test_the_heartbeat_reports_the_cache(self):
+    from .test_threads import _make_heartbeat
+
+    db = mock.MagicMock()
+    db.is_distributed = True
+    db.recover_stale_nodes.return_value = []
+    ht = _make_heartbeat(job_db=db)
+    ht.media_roots = mock.MagicMock()
+    ht.media_roots.missing_roots.return_value = ("/media",)
+    ht._stop_event.wait = lambda timeout=None: setattr(ht, "running", False) or False
+    ht.run()
+    assert db.heartbeat.call_args.kwargs["missing_roots"] == ["/media"]

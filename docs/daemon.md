@@ -1331,6 +1331,38 @@ All nodes pointing at the same PostgreSQL instance share a single job queue. Wor
 jobs using `SELECT FOR UPDATE SKIP LOCKED`, which prevents two nodes from ever processing
 the same file simultaneously.
 
+### Files a node cannot see
+
+Each node checks, on a background thread every 30 seconds, that every media root it serves is a directory: the
+enabled `daemon.scan-paths` entries and the `daemon.routing[].match` prefixes, as this node sees them. The `from`
+side of `daemon.path-rewrites` is never checked, because it is the remote spelling of a path. When the set of
+missing roots changes, the node logs one line, `Media roots missing on this node: [...]` or
+`All media roots are visible on this node again`. The heartbeat writes the missing roots to the node's
+`missing_roots` field, which the authenticated `/status` shows in `cluster[]`; the unauthenticated view never does.
+
+With PostgreSQL, a node whose file is missing hands the job to another node instead of failing it. A node counts as
+another node that could run the job (an "eligible peer") when it is approved, has workers, is `online`, `paused` or
+`draining`, has sent a heartbeat within `daemon.stale-seconds`, and has not already tried the job. A paused or
+draining node is still alive and only stops claiming for a while, so it keeps the job safe; an `offline`, deleted or
+stale node does not count.
+
+- A pending job under a root that is missing on this node is not claimed here while an eligible peer
+  does not report that root missing. A root missing on every node is claimed and
+  fails as before. Roots match on path boundaries: `/media` does not cover `/media2`.
+- When a node claims a job whose file is missing anyway (a deleted file, or a root it does not serve), it records
+  itself in the job's `unavailable_nodes` and returns the job to pending, keeping its place in the queue. This is
+  not a retry: the retry count does not change. The node skips that job while an eligible peer has not tried it.
+- While the only untried peer is paused or draining, the job stays pending until that node resumes or goes stale:
+  this is intended, so a bad mount cannot fail the queue while the healthy node is being paused, drained or upgraded.
+- When no eligible peer is left, any node may claim the job again. The worker runs it if the file has appeared, or
+  fails it with `Path does not exist`. A file missing on every node therefore fails once, after each node has tried
+  it, and never loops.
+- Requeueing failed jobs from the admin page or API clears `unavailable_nodes`; automatic retries and stale-node
+  recovery keep it.
+- A single node and SQLite fail a missing file at once, as before. A node still on the previous version ignores the
+  new columns and fails a missing file as before, so during a rolling upgrade the handover applies only between
+  upgraded nodes.
+
 ### Node Management
 
 Open any node's admin page (`/admin`) to manage all nodes from the Cluster Nodes table.
