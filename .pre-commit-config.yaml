@@ -59,7 +59,7 @@ repos:
         files: ^(README\.md|CONTRIBUTING\.md|docs/(README|architecture|cluster-operations|configuration|daemon|deployment|docker-quickstart|getting-started|hardware-acceleration|integrations|library-audit|metrics|migration|test-coverage|troubleshooting)\.md|triggers/README\.md)$
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.7
+    rev: v0.17.8
     hooks:
       - id: ruff               # lint + auto-fix safe rules
         args: [--fix]
