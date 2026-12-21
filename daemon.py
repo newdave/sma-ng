@@ -44,7 +44,7 @@ from resources.daemon import (
 )
 from resources.daemon.constants import LOGS_DIR, SCRIPT_DIR
 from resources.daemon.db import redact_db_url
-from resources.daemon.server import _validate_hwaccel
+from resources.daemon.server import _validate_hwaccel, start_hardware_check
 from resources.log import getLogger
 from resources.version import version_string
 
@@ -153,24 +153,8 @@ def run_smoke_test(path_config_manager, ffmpeg_dir, logger):
 
 
 def _start_hardware_check(server, path_config_manager, ffmpeg_dir, log):
-  """Run the hardware check on a daemon thread so HTTP and the signal handlers do not wait for it.
-
-  Until it ends the node's backends are unknown, so it claims nothing that requires hardware. When it ends the
-  result is stored and the workers are woken to look for the jobs that were waiting on it.
-  """
-
-  def run():
-    try:
-      server.detected_hwaccel = _validate_hwaccel(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
-    except Exception as exc:
-      log.warning("Hardware check failed unexpectedly (%s). This node advertises no hardware." % type(exc).__name__)
-      server.hardware.complete()
-    finally:
-      server.notify_workers()
-
-  thread = threading.Thread(target=run, name="hardware-check", daemon=True)
-  thread.start()
-  return thread
+  """Start the startup hardware check on a daemon thread (see ``start_hardware_check``)."""
+  return start_hardware_check(server, path_config_manager, ffmpeg_dir, log, validate=_validate_hwaccel)
 
 
 def main():

@@ -338,8 +338,10 @@ The authenticated `/status` shows `pending_unrunnable`, the pending jobs of a pr
 
 - Check `hwaccel_backends` in the `cluster[]` entries of `/status`. `null` means the node has not finished its startup
   check or runs a previous version; an empty list means no backend passed.
-- Look in the node's log for `Hardware encoder '...' does not appear to be available`. The line ends with the last
-  line of ffmpeg's error. Fix the driver or the device mount, or set `base.converter.hwdevices` to the right device.
+- Look in the node's log for `Hardware encoder '...' does not appear to be available`. It names the profiles that
+  use the backend and quotes the first line of ffmpeg's error. A profile can override `converter.ffmpeg` and
+  `converter.hwdevices`, and each distinct pair is tested: one failing pair means the node does not advertise the
+  backend. Fix the driver or the device mount, or set `converter.hwdevices` to the right device.
 - A capable node that is offline, paused or draining does not count: resume it, or bring it back online.
 - The check runs in the background after startup and the node reports `null` until it ends (at most about 15 seconds
   per backend). A configuration reload (`POST /reload`) tries a failed backend again, so after fixing the GPU or

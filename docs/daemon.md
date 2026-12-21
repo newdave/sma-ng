@@ -1369,19 +1369,26 @@ stale node does not count.
 
 ### Hardware matching
 
-After startup the daemon reads `sma-ng.yml` through the config loader and test-encodes, once each, every hardware
-backend the config mentions: `video.gpu` of `base` and every profile, any hardware codec name in `video.codec`
-(for example `h265_nvenc`), and the backend a profile names in `requires-gpu`. The test runs the ffmpeg that
-conversions run (`base.converter.ffmpeg`, with `--ffmpeg-dir` first on the `PATH`) against the device conversions
-use (`base.converter.hwdevices`). Without a configured device QSV uses `/dev/dri/renderD128`, VAAPI uses the same
-render node conversions pick, Vulkan uses device `0`, and NVENC and VideoToolbox use none. A backend passes when
-that one ffmpeg run succeeds. A failed check logs one warning with the last line of ffmpeg's error and the node does
-not advertise that backend. A config that cannot be loaded logs one warning and the node advertises nothing.
+After startup the daemon reads `sma-ng.yml` through the config loader and test-encodes every hardware backend the
+config uses. Base uses a backend through `video.gpu` or a hardware codec name in `video.codec` (for example
+`h265_nvenc`). A profile uses it through `requires-gpu`, or through those same settings in the profile merged onto
+base, so a profile that inherits `gpu: qsv` from base uses QSV too.
+
+Each user is tested with its own settings, because conversions apply a profile's overrides: the ffmpeg binary
+(`converter.ffmpeg`, with `--ffmpeg-dir` first on the `PATH`) and the device (`converter.hwdevices`) of its merged
+config. Without a configured device QSV uses `/dev/dri/renderD128`, VAAPI uses the same render node conversions
+pick, Vulkan uses device `0`, and NVENC and VideoToolbox use none. Users that end up with the same binary and device
+share one test, so a profile that changes neither costs nothing. A backend is advertised only when every distinct
+binary and device pair passed. A failed pair logs one warning that names the backend, the profiles that use it and
+the first line of ffmpeg's error; the node then does not advertise the backend. A config that cannot be loaded logs
+one warning and the node advertises nothing.
 
 A configuration reload checks again in the background: a backend that failed is tried again, a backend that passed
-is not tested again unless its ffmpeg binary, `--ffmpeg-dir` or device changed, and a backend newly required by a
-profile is tested for the first time. Until a new result arrives the previous one stands, and a backend never tested
-is not advertised, so the jobs that need it stay pending.
+is not tested again unless one of its binaries, devices or the `--ffmpeg-dir` changed, and a backend newly used by a
+profile is tested for the first time. The check reads the configuration after any check still running has finished,
+so a reload never leaves an older result in place of a newer one. Until a new result arrives the previous one
+stands, and a backend never tested is not advertised, so the jobs that need it stay pending. The workers are woken
+when a check finishes, and a check that crashes logs one warning and leaves the node advertising nothing new.
 
 The node's heartbeat reports the passing backends (`hwaccel_backends` in `cluster[]`; `hwaccel` shows them
 comma-joined). Until the first check finishes the value is `null`, meaning unknown, and an older node that never

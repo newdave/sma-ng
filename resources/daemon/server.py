@@ -21,7 +21,7 @@ from resources.config_schema import HWACCEL_ENCODERS
 from resources.daemon import metrics_prom, storage
 from resources.daemon.constants import resolve_node_id
 from resources.daemon.handler import AuthSettings
-from resources.daemon.hardware import NodeHardware, hardware_to_probe, probe_argv, probe_device
+from resources.daemon.hardware import NodeHardware, probe_argv, probe_targets
 from resources.daemon.threads import (
   ConfigWatcherThread,
   HeartbeatThread,
@@ -545,21 +545,20 @@ class DaemonServer(ThreadingHTTPServer):
       return self._reload_config_locked()
 
   def _reprobe_hardware(self):
-    """Probe, off this thread, any backend the reloaded config needs and has not been tested yet.
+    """Check the hardware again, off this thread, after a configuration reload.
 
-    Backends already tested are kept, so a reload that adds nothing costs nothing. Until the probe ends
-    the new backend is simply not advertised: its jobs stay pending rather than going to an untested node.
+    A backend that failed is tried again, a backend newly used by a profile is tested for the first time, and a
+    backend that passed is tested again only when its binary, device or ffmpeg directory changed. The previous
+    result stands until the new one arrives, and a backend never tested is not advertised, so its jobs stay
+    pending rather than going to an untested node. The ffmpeg directory is read when the check runs.
     """
-
-    def run():
-      _validate_hwaccel(
-        self.path_config_manager,
-        self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir,
-        self.logger,
-        hardware=self.hardware,
-      )
-
-    threading.Thread(target=run, name="hardware-reprobe", daemon=True).start()
+    self._hardware_thread = start_hardware_check(
+      self,
+      self.path_config_manager,
+      lambda: self._cli_ffmpeg_dir or self.path_config_manager.ffmpeg_dir,
+      self.logger,
+      name="hardware-reprobe",
+    )
 
   def _reload_config_locked(self):
     if not self.path_config_manager._config_file:
@@ -768,76 +767,107 @@ class DaemonServer(ThreadingHTTPServer):
     super().shutdown()
 
 
-def _last_line(text, limit=200):
-  """The last non-empty line of ffmpeg's output on one line: control characters removed, length-limited."""
+def _first_line(text, limit=200):
+  """The first non-empty line of ffmpeg's error output on one line: control characters removed, length-limited.
+
+  The first line is the specific failure; the lines after it are usually a generic "Error opening output".
+  """
   lines = [" ".join("".join(ch if ch.isprintable() else " " for ch in line).split()) for line in (text or "").splitlines()]
   lines = [line for line in lines if line]
   if not lines:
     return "no error output"
-  return lines[-1][:limit]
+  return lines[0][:limit]
+
+
+def start_hardware_check(server, path_config_manager, ffmpeg_dir, log, name="hardware-check", validate=None):
+  """Run the hardware check on a daemon thread so neither serving nor a reload waits for it.
+
+  Until it ends the node's backends are unknown, so it claims nothing that requires hardware. When it ends the
+  result is stored and the workers are woken to look for the jobs that were waiting on it. A crash is caught
+  and logged once, leaving a known empty result. *ffmpeg_dir* may be a callable, resolved when the check runs.
+  """
+  validate = validate or _validate_hwaccel
+
+  def run():
+    try:
+      server.detected_hwaccel = validate(path_config_manager, ffmpeg_dir, log, hardware=server.hardware)
+    except Exception as exc:
+      log.warning("Hardware check failed unexpectedly (%s). This node advertises no hardware." % type(exc).__name__)
+      server.hardware.complete()
+    finally:
+      server.notify_workers()
+
+  thread = threading.Thread(target=run, name=name, daemon=True)
+  thread.start()
+  return thread
 
 
 def _validate_hwaccel(path_config_manager, ffmpeg_dir, logger, hardware=None):
-  """Probe every hardware backend the config mentions that has not passed yet.
+  """Test-encode every hardware backend the config uses that has not passed with its current binary and device.
 
-  The backends come from the loaded sma-ng.yml (see ``hardware_to_probe``): ``gpu`` of base and every
-  profile, hardware codec names and the backend a profile requires. Each is test-encoded once with the
-  ffmpeg binary (``base.converter.ffmpeg``) and device (``base.converter.hwdevices``) that conversions use.
-  A failed check logs one warning with the last line of ffmpeg's error and the backend is not advertised.
-  Results go to *hardware* (a ``NodeHardware``). A backend that passed is not probed again unless its binary,
-  ffmpeg directory or device changed; one that failed is tried again on the next call (a config reload).
-  Returns the display value (the passing backends, comma-joined). Never raises. Each probe has a 15 second
-  timeout.
+  A backend is used by base or a profile (see ``probe_targets``). Each user's merged config gives its ffmpeg
+  binary (``converter.ffmpeg``) and device (``converter.hwdevices``), as conversions do, and each distinct pair
+  is probed once. The backend is advertised only if every pair passed; a failed pair logs one warning naming
+  the backend, the profiles that use it and the first line of ffmpeg's error. Results go to *hardware* (a
+  ``NodeHardware``). A passed backend is not probed again unless a binary, device or *ffmpeg_dir* changed; a
+  failed one is tried again on the next call (a config reload). The config and *ffmpeg_dir* (a value or a
+  callable) are read after the check holds the probe lock, so a check that waited behind a newer one sees the
+  current config. Returns the display value (the passing backends, comma-joined). Never raises. Each probe has
+  a 15 second timeout.
   """
-  env = os.environ.copy()
-  if ffmpeg_dir:
-    env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
   hardware = hardware if hardware is not None else NodeHardware()
 
-  def _probe(keyword, ffmpeg, device):
-    """True when the backend's test encode passed. One warning on any failure."""
+  def _probe(keyword, ffmpeg, device, names, env):
+    """True when one binary and device pass the backend's test encode. One warning on any failure."""
     encoder = HWACCEL_ENCODERS[keyword]
+    where = "profile(s) %s" % ", ".join(names)
     try:
       result = subprocess.run(probe_argv(keyword, ffmpeg, device), capture_output=True, env=env, timeout=15, text=True)
       if result.returncode != 0:
         hint = " If running in Docker, ensure /dev/dri is mounted and verify VAAPI in-container with 'vainfo'." if keyword in ("qsv", "vaapi") else ""
         logger.warning(
-          "Hardware encoder '%s' does not appear to be available, so this node will not advertise %s. ffmpeg said: %s. Check the driver, the device and base.converter.hwdevices.%s"
-          % (encoder, keyword, _last_line(result.stderr or result.stdout), hint)
+          "Hardware encoder '%s' does not appear to be available for %s, so this node will not advertise %s. ffmpeg said: %s. Check the driver, the device and converter.hwdevices.%s"
+          % (encoder, where, keyword, _first_line(result.stderr or result.stdout), hint)
         )
         return False
-      logger.info("Hardware encoder '%s' validated OK%s" % (encoder, " on device '%s'" % device if device else ""))
+      logger.info("Hardware encoder '%s' validated OK for %s%s" % (encoder, where, " on device '%s'" % device if device else ""))
       return True
     except FileNotFoundError:
-      logger.warning("ffmpeg not found (%s) — cannot validate hardware encoder '%s'" % (ffmpeg, encoder))
+      logger.warning("ffmpeg not found (%s) — cannot validate hardware encoder '%s' for %s" % (ffmpeg, encoder, where))
     except subprocess.TimeoutExpired:
-      logger.warning("Hardware encoder probe for '%s' timed out" % encoder)
+      logger.warning("Hardware encoder probe for '%s' timed out for %s" % (encoder, where))
     except Exception as exc:
-      logger.warning("Hardware encoder probe for '%s' failed: %s" % (encoder, type(exc).__name__))
+      logger.warning("Hardware encoder probe for '%s' failed for %s: %s" % (encoder, where, type(exc).__name__))
     return False
 
-  try:
-    cfg = getattr(path_config_manager, "_cfg", None)
-    if cfg is None:
-      for config_path in path_config_manager.get_all_configs():
-        if config_path and os.path.exists(config_path):
-          cfg = ConfigLoader(logger=logger).load(config_path)
-          break
-  except Exception as exc:
-    logger.warning("Hardware check skipped: the config could not be loaded (%s). This node advertises no hardware." % type(exc).__name__)
-    cfg = None
+  with hardware.probe_lock:
+    directory = ffmpeg_dir() if callable(ffmpeg_dir) else ffmpeg_dir
+    env = os.environ.copy()
+    if directory:
+      env["PATH"] = directory + os.pathsep + env.get("PATH", "")
+    try:
+      cfg = getattr(path_config_manager, "_cfg", None)
+      if cfg is None:
+        for config_path in path_config_manager.get_all_configs():
+          if config_path and os.path.exists(config_path):
+            cfg = ConfigLoader(logger=logger).load(config_path)
+            break
+      targets = probe_targets(cfg, ConfigLoader(logger=logger)) if cfg is not None else {}
+    except Exception as exc:
+      logger.warning("Hardware check skipped: the config could not be loaded (%s). This node advertises no hardware." % type(exc).__name__)
+      targets = {}
 
-  if cfg is not None:
-    ffmpeg = cfg_getpath(getattr(cfg.base.converter, "ffmpeg", None)) or "ffmpeg"
-    hwdevices = getattr(cfg.base.converter, "hwdevices", None)
-    with hardware.probe_lock:
-      for keyword in hardware_to_probe(cfg):
-        if hardware.cancelled():
-          return hardware.display()
-        device = probe_device(keyword, hwdevices)
-        signature = (ffmpeg_dir or "", ffmpeg, device)
-        if hardware.needs_probe(keyword, signature):
-          hardware.record(keyword, _probe(keyword, ffmpeg, device), signature)
-  if not hardware.cancelled():
-    hardware.complete()
-  return hardware.display()
+    for keyword, pairs in targets.items():
+      if hardware.cancelled():
+        return hardware.display()
+      signature = (directory or "", tuple(sorted((ffmpeg, device or "") for ffmpeg, device in pairs)))
+      if hardware.needs_probe(keyword, signature):
+        passed = True
+        for (ffmpeg, device), names in pairs.items():
+          if hardware.cancelled():
+            return hardware.display()
+          passed = _probe(keyword, ffmpeg, device, names, env) and passed
+        hardware.record(keyword, passed, signature)
+    if not hardware.cancelled():
+      hardware.complete()
+    return hardware.display()

@@ -356,13 +356,14 @@ bitrate target. On Intel Macs FFmpeg does not support `-q:v`, so SMA-NG always s
 ## Startup Validation
 
 The daemon runs a short test encode for each hardware backend that the loaded config uses (the H.264 encoder of that
-backend), with the ffmpeg binary and the device (`base.converter.hwdevices`) that conversions use. A failed test logs
-one warning with the last line of ffmpeg's error, the node does not advertise that backend, and startup continues.
-The messages are:
+backend), with the ffmpeg binary (`converter.ffmpeg`) and the device (`converter.hwdevices`) that conversions use. A
+profile that overrides either is tested with its own values, and the backend is advertised only if every binary and
+device pair passed. A failed test logs one warning with the profiles affected and the first line of ffmpeg's error,
+the node does not advertise that backend, and startup continues. The messages are:
 
 ```text
-Hardware encoder 'h264_qsv' validated OK on device '/dev/dri/renderD128'
-Hardware encoder 'h264_qsv' does not appear to be available, so this node will not advertise qsv. ffmpeg said: ...
+Hardware encoder 'h264_qsv' validated OK for profile(s) base on device '/dev/dri/renderD128'
+Hardware encoder 'h264_qsv' does not appear to be available for profile(s) base, so this node will not advertise qsv. ffmpeg said: ...
 ```
 
 The check runs on a background thread right after the daemon starts serving, so it never delays the first request.

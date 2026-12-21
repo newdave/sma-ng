@@ -3,7 +3,9 @@
 import threading
 
 from converter import avcodecs
+from resources.config_loader import ConfigLoader
 from resources.config_schema import HWACCEL_ENCODERS
+from resources.yamlconfig import cfg_getpath
 
 _DEFAULT_QSV_DEVICE = "/dev/dri/renderD128"
 # The device name conversions give `-init_hw_device`, so the probe takes the same code path.
@@ -14,8 +16,9 @@ class NodeHardware:
   """Result of the startup hardware check, shared by the heartbeat and the workers.
 
   ``backends()`` is None until the check has finished: unknown, which is not the same as no hardware. A
-  backend is advertised only when its probe passed. Probe results are kept, so a later reload only
-  probes the backends it has not tested yet.
+  backend is advertised only when every probe of it passed. Results are kept with the binaries and devices
+  they ran with, so a later check (a config reload) tries failed backends again and re-tests a passed backend
+  only when one of those changed.
   """
 
   def __init__(self):
@@ -27,12 +30,12 @@ class NodeHardware:
     self.probe_lock = threading.Lock()
 
   def record(self, backend, passed, signature=None):
-    """Store a probe result. *signature* is the binary and device it ran with (see ``needs_probe``)."""
+    """Store a result. *signature* is every binary and device it ran with (see ``needs_probe``)."""
     with self._lock:
       self._probed[backend] = (bool(passed), signature)
 
   def needs_probe(self, backend, signature=None):
-    """True when *backend* was never tested, failed last time (retry), or passed with another binary or device."""
+    """True when *backend* was never tested, failed last time (retry), or passed with other binaries or devices."""
     with self._lock:
       known = self._probed.get(backend)
     return known is None or not known[0] or known[1] != signature
@@ -66,30 +69,49 @@ class NodeHardware:
     return ",".join(self.backends() or [])
 
 
-def hardware_to_probe(cfg):
-  """Backends the loaded config mentions, in probe order: ``gpu`` of base and every profile, any
-  hardware-specific codec name, and every backend a profile requires."""
+def _backends_in(video):
+  """The backends a ``video`` block names: its ``gpu`` and any hardware-specific codec name."""
   found = []
-
-  def add(name):
-    if name in HWACCEL_ENCODERS and name not in found:
-      found.append(name)
-
-  def scan(video):
-    if video is None:
-      return
-    add((video.gpu or "").strip().lower())
-    for codec in video.codec or ():
-      for backend in HWACCEL_ENCODERS:
-        if backend in str(codec).lower():
-          add(backend)
-
-  scan(cfg.base.video)
-  for overlay in (cfg.profiles or {}).values():
-    scan(overlay.video)
-  for overlay in (cfg.profiles or {}).values():
-    add(overlay.requires_gpu)
+  if video is None:
+    return found
+  gpu = (video.gpu or "").strip().lower()
+  if gpu in HWACCEL_ENCODERS:
+    found.append(gpu)
+  for codec in video.codec or ():
+    for backend in HWACCEL_ENCODERS:
+      if backend in str(codec).lower() and backend not in found:
+        found.append(backend)
   return found
+
+
+def probe_targets(cfg, loader=None):
+  """What to test, as ``{backend: {(ffmpeg, device): [names]}}`` in probe order.
+
+  A backend is listed when base or a profile uses it: through ``gpu`` or a hardware codec name in its merged
+  config, or through ``requires-gpu``. Each user gets the binary (``converter.ffmpeg``) and device
+  (``converter.hwdevices``) of its own merged config, because conversions apply a profile's overrides. Users
+  with the same pair share one probe; *names* lists them (``base`` and profile names) for the warning.
+  """
+  loader = loader or ConfigLoader()
+  targets = {}
+
+  def add(backend, config, name):
+    ffmpeg = cfg_getpath(getattr(config.converter, "ffmpeg", None)) or "ffmpeg"
+    device = probe_device(backend, getattr(config.converter, "hwdevices", None))
+    names = targets.setdefault(backend, {}).setdefault((ffmpeg, device), [])
+    if name not in names:
+      names.append(name)
+
+  for backend in _backends_in(cfg.base.video):
+    add(backend, cfg.base, "base")
+  for name, overlay in (cfg.profiles or {}).items():
+    merged = loader.apply_profile(cfg, name)
+    used = _backends_in(merged.video)
+    if overlay.requires_gpu and overlay.requires_gpu not in used:
+      used.append(overlay.requires_gpu)
+    for backend in used:
+      add(backend, merged, name)
+  return targets
 
 
 def profile_requirements(cfg):
@@ -128,4 +150,4 @@ def probe_argv(backend, ffmpeg, device):
   else:
     device_opts = []
   upload = ["-vf", "format=nv12,hwupload"] if backend in ("vaapi", "vulkan") else []
-  return [ffmpeg, "-loglevel", "error", *device_opts, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *upload, "-c:v", HWACCEL_ENCODERS[backend], "-f", "null", "-"]
+  return [ffmpeg, "-hide_banner", "-loglevel", "error", *device_opts, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *upload, "-c:v", HWACCEL_ENCODERS[backend], "-f", "null", "-"]

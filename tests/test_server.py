@@ -292,7 +292,7 @@ _UPLOAD = ["-vf", "format=nv12,hwupload"]
 
 
 def _probe_argv(ffmpeg, device_opts, vf, encoder):
-  return [ffmpeg, "-loglevel", "error", *device_opts, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *vf, "-c:v", encoder, "-f", "null", "-"]
+  return [ffmpeg, "-hide_banner", "-loglevel", "error", *device_opts, "-f", "lavfi", "-i", "nullsrc", "-t", "0.1", *vf, "-c:v", encoder, "-f", "null", "-"]
 
 
 class TestProbeCommands:
@@ -340,16 +340,16 @@ class TestProbeCommands:
 
 
 class TestProbeWarnings:
-  def test_the_warning_carries_the_last_line_of_ffmpegs_stderr_on_one_line_and_limited(self, tmp_path):
+  def test_the_warning_carries_the_first_non_empty_stderr_line_on_one_line_and_limited(self, tmp_path):
     pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: vaapi\n")
     logger = MagicMock()
-    stderr = "first line\nCannot open display\x00\x1b[31m with  tabs\t" + "x" * 500 + "\n\n"
+    stderr = "\n  \nCannot open display\x00\x1b[31m with  tabs\t" + "x" * 500 + "\nlater generic line\n\n"
     with patch("subprocess.run", return_value=Mock(returncode=1, stderr=stderr, stdout="")):
       _validate_hwaccel(pcm, None, logger)
     logger.warning.assert_called_once()
     message = logger.warning.call_args[0][0]
-    assert "\n" not in message and "\x1b" not in message and "\x00" not in message and "first line" not in message
-    assert "Cannot open display" in message and len(message) < 500
+    assert "\n" not in message and "\x1b" not in message and "\x00" not in message and "later generic line" not in message
+    assert "Cannot open display [31m with tabs" in message and len(message) < 500
 
   def test_a_failure_without_stderr_still_warns_once(self, tmp_path):
     pcm = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")
@@ -357,6 +357,75 @@ class TestProbeWarnings:
     with patch("subprocess.run", return_value=Mock(returncode=1, stderr="", stdout="")):
       _validate_hwaccel(pcm, None, logger)
     logger.warning.assert_called_once()
+
+
+class TestProbeEachProfileThatUsesTheBackend:
+  """Conversions apply a profile's own converter.ffmpeg and hwdevices; so must the probe."""
+
+  def _run(self, tmp_path, yaml_text, fail_on=None):
+    pcm = _yaml_pcm(tmp_path, yaml_text)
+    hardware = NodeHardware()
+    logger = MagicMock()
+
+    def run(argv, **kwargs):
+      return _BAD if fail_on and fail_on in argv else _OK
+
+    with patch("subprocess.run", side_effect=run) as mock_run:
+      _validate_hwaccel(pcm, None, logger, hardware=hardware)
+    return [c[0][0] for c in mock_run.call_args_list], hardware, logger
+
+  def test_a_profile_that_requires_a_backend_is_probed_with_its_own_binary_and_device(self, tmp_path):
+    yaml_text = "base:\n  converter:\n    ffmpeg: /base/ffmpeg\nprofiles:\n  hq:\n    requires-gpu: qsv\n    converter:\n      ffmpeg: /hq/ffmpeg\n      hwdevices: {qsv: /dev/dri/renderD130}\n"
+    commands, hardware, _ = self._run(tmp_path, yaml_text)
+    assert commands == [_probe_argv("/hq/ffmpeg", ["-qsv_device", "/dev/dri/renderD130"], [], "h264_qsv")]
+    assert hardware.backends() == ["qsv"]
+
+  def test_a_profile_that_inherits_the_gpu_from_base_uses_its_own_override_of_the_device(self, tmp_path):
+    yaml_text = "base:\n  video:\n    gpu: qsv\nprofiles:\n  alt:\n    converter:\n      hwdevices: {qsv: /dev/dri/renderD131}\n"
+    commands, _, _ = self._run(tmp_path, yaml_text)
+    devices = sorted(c[c.index("-qsv_device") + 1] for c in commands)
+    assert devices == ["/dev/dri/renderD128", "/dev/dri/renderD131"]
+
+  def test_two_profiles_with_different_devices_and_one_failing_means_the_backend_is_not_advertised(self, tmp_path):
+    yaml_text = (
+      "profiles:\n"
+      "  good:\n    requires-gpu: qsv\n    converter:\n      hwdevices: {qsv: /dev/dri/renderD128}\n"
+      "  bad:\n    requires-gpu: qsv\n    converter:\n      hwdevices: {qsv: /dev/dri/renderD131}\n"
+    )
+    commands, hardware, logger = self._run(tmp_path, yaml_text, fail_on="/dev/dri/renderD131")
+    assert len(commands) == 2
+    assert hardware.backends() == []
+    logger.warning.assert_called_once()
+    message = logger.warning.call_args[0][0]
+    assert "qsv" in message and "bad" in message and "good" not in message and "\n" not in message
+
+  def test_a_profile_with_the_same_binary_and_device_as_base_causes_no_second_probe(self, tmp_path):
+    yaml_text = "base:\n  video:\n    gpu: qsv\nprofiles:\n  a:\n    requires-gpu: qsv\n  b:\n    video:\n      gpu: qsv\n"
+    commands, hardware, _ = self._run(tmp_path, yaml_text)
+    assert len(commands) == 1
+    assert hardware.backends() == ["qsv"]
+
+  def test_the_warning_names_every_profile_that_uses_the_failing_pair(self, tmp_path):
+    yaml_text = "base:\n  video:\n    gpu: nvenc\nprofiles:\n  a:\n    requires-gpu: nvenc\n"
+    _, _, logger = self._run(tmp_path, yaml_text, fail_on="h264_nvenc")
+    logger.warning.assert_called_once()
+    message = logger.warning.call_args[0][0]
+    assert "profile(s) base, a, so this node will not advertise nvenc" in message
+
+  def test_a_changed_device_on_one_profile_probes_again_and_the_new_result_stands(self, tmp_path):
+    first = "profiles:\n  a:\n    requires-gpu: qsv\n  b:\n    requires-gpu: qsv\n    converter:\n      hwdevices: {qsv: /dev/dri/renderD130}\n"
+    pcm = _yaml_pcm(tmp_path, first)
+    hardware = NodeHardware()
+    with patch("subprocess.run", return_value=_OK) as mock_run:
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+      assert mock_run.call_count == 2
+      _validate_hwaccel(pcm, None, MagicMock(), hardware=hardware)
+      assert mock_run.call_count == 2, "nothing changed: no new probe"
+    second = _yaml_pcm(tmp_path, first.replace("renderD130", "renderD131"))
+    with patch("subprocess.run", return_value=_BAD) as mock_run:
+      _validate_hwaccel(second, None, MagicMock(), hardware=hardware)
+    assert mock_run.called
+    assert hardware.backends() == []
 
 
 class TestProbeRetry:

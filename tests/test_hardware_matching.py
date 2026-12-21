@@ -9,7 +9,7 @@ import pytest
 from resources.config_loader import ConfigError, ConfigLoader
 from resources.config_schema import HWACCEL_ENCODERS
 from resources.daemon.config import PathConfigManager
-from resources.daemon.hardware import NodeHardware, hardware_to_probe, profile_requirements
+from resources.daemon.hardware import NodeHardware, profile_requirements
 from resources.daemon.threads import HeartbeatThread
 
 from .test_handler import _get_response_body, _make_handler
@@ -56,7 +56,9 @@ class TestRequirementInConfig:
 
   def test_what_to_probe_covers_base_profiles_codecs_and_requirements(self, tmp_path):
     cfg = _cfg(tmp_path, "base:\n  video:\n    gpu: qsv\nprofiles:\n  a:\n    video:\n      codec: [h265_nvenc]\n  b:\n    requires-gpu: vaapi\n")
-    assert hardware_to_probe(cfg) == ["qsv", "nvenc", "vaapi"]
+    from resources.daemon.hardware import probe_targets
+
+    assert list(probe_targets(cfg)) == ["qsv", "nvenc", "vaapi"]
 
 
 class TestNodeHardware:
@@ -187,28 +189,49 @@ class TestStatusCountsUnrunnableJobs:
 
 
 class TestServerWiring:
-  def test_a_reload_probes_a_newly_required_backend_off_the_calling_thread(self):
+  def _reload_server(self):
     from resources.daemon.server import DaemonServer
 
     server = object.__new__(DaemonServer)
     server.hardware = NodeHardware()
     server.path_config_manager = mock.MagicMock()
+    server.path_config_manager.ffmpeg_dir = "/pcm/bin"
     server.logger = mock.MagicMock()
     server._cli_ffmpeg_dir = None
+    server.worker_pool = mock.MagicMock()
+    server.detected_hwaccel = ""
+    return server
+
+  def test_a_reload_probes_off_the_calling_thread_and_resolves_the_ffmpeg_directory_when_it_runs(self):
+    server = self._reload_server()
     seen = {}
     ran = threading.Event()
 
     def fake_validate(pcm, ffmpeg_dir, logger, hardware=None):
       seen["thread"] = threading.current_thread()
       seen["hardware"] = hardware
+      seen["ffmpeg_dir"] = ffmpeg_dir() if callable(ffmpeg_dir) else ffmpeg_dir
       ran.set()
-      return ""
+      return "qsv"
 
     with mock.patch("resources.daemon.server._validate_hwaccel", fake_validate):
       server._reprobe_hardware()
       assert ran.wait(timeout=5)
+      server._hardware_thread.join(timeout=5)
     assert seen["hardware"] is server.hardware
     assert seen["thread"] is not threading.main_thread()
+    assert seen["ffmpeg_dir"] == "/pcm/bin"
+    assert server.detected_hwaccel == "qsv"
+    server.worker_pool.notify.assert_called_once()
+
+  def test_a_crashing_reload_check_is_caught_logged_once_and_still_wakes_the_workers(self):
+    server = self._reload_server()
+    with mock.patch("resources.daemon.server._validate_hwaccel", side_effect=RuntimeError("boom")):
+      server._reprobe_hardware()
+      server._hardware_thread.join(timeout=5)
+    server.logger.warning.assert_called_once()
+    assert "boom" not in server.logger.warning.call_args[0][0]
+    server.worker_pool.notify.assert_called_once()
 
   def test_the_pool_gives_each_worker_the_hardware_holder(self):
     from resources.daemon.worker import WorkerPool
@@ -323,3 +346,51 @@ class TestShutdownDuringTheCheck:
     with mock.patch("http.server.HTTPServer.shutdown"):
       server.shutdown()
     assert server.hardware.cancelled()
+
+
+class TestAnOlderCheckCannotOverwriteANewerResult:
+  def _race(self, tmp_path, dynamic_dir=False):
+    from resources.daemon.server import _validate_hwaccel
+
+    from .test_server import _OK, _yaml_pcm
+
+    old = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: qsv\n")._cfg
+    new = _yaml_pcm(tmp_path, "base:\n  video:\n    gpu: nvenc\n")._cfg
+    read = threading.Event()
+
+    class Manager:
+      current = old
+
+      @property
+      def _cfg(self):
+        read.set()
+        return self.current
+
+    manager = Manager()
+    hw = NodeHardware()
+    seen = []
+    state = {"dir": "/old/bin"}
+    ffmpeg_dir = (lambda: state["dir"]) if dynamic_dir else ""
+
+    def run(argv, **kwargs):
+      seen.append((argv, kwargs["env"]["PATH"]))
+      return _OK
+
+    with mock.patch("subprocess.run", side_effect=run):
+      with hw.probe_lock:  # a newer check is still running when the older one starts
+        worker = threading.Thread(target=_validate_hwaccel, args=(manager, ffmpeg_dir, mock.MagicMock()), kwargs={"hardware": hw})
+        worker.start()
+        read.wait(timeout=0.3)  # an unfixed check reads the old config here, before it waits for the lock
+        manager.current = new  # the reload that makes the old config stale
+        state["dir"] = "/new/bin"
+      worker.join(timeout=10)
+    return hw, seen
+
+  def test_a_check_that_gets_the_lock_last_reads_the_current_config(self, tmp_path):
+    hw, seen = self._race(tmp_path)
+    assert hw.probed() == {"nvenc": True}
+    assert len(seen) == 1 and "h264_nvenc" in seen[0][0]
+
+  def test_a_check_that_gets_the_lock_last_resolves_the_ffmpeg_directory_then(self, tmp_path):
+    _, seen = self._race(tmp_path, dynamic_dir=True)
+    assert len(seen) == 1 and seen[0][1].startswith("/new/bin")
