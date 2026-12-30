@@ -823,6 +823,25 @@ class AutoscanInstance(_Base):
     return _validate_service_url(value)
 
 
+class TofaInstance(_Base):
+  """Tofa media server instance.
+
+  ``webhook-secret`` is copied from Tofa under Admin → Integrations →
+  General → Advanced → Scan hook.
+  """
+
+  url: str
+  webhook_secret: str = ""
+  path_mapping: str = ""
+  ignore_certs: bool = False
+  enabled: bool = True
+
+  @field_validator("url")
+  @classmethod
+  def _check_url(cls, value: str) -> str:
+    return _validate_service_url(value)
+
+
 class EmbyInstance(_Base):
   """Emby Media Server instance.
 
@@ -874,6 +893,7 @@ class Services(_Base):
   emby: dict[str, EmbyInstance] = Field(default_factory=dict)
   jellyfin: dict[str, JellyfinInstance] = Field(default_factory=dict)
   autoscan: dict[str, AutoscanInstance] = Field(default_factory=dict)
+  tofa: dict[str, TofaInstance] = Field(default_factory=dict)
 
   @model_validator(mode="before")
   @classmethod
@@ -1247,6 +1267,7 @@ __all__ = [
   "AuditPath",
   "AuditSettings",
   "AutoscanInstance",
+  "TofaInstance",
   "BaseConfig",
   "CleanitSettings",
   "ConverterSettings",

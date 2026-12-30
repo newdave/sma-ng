@@ -45,7 +45,7 @@ MAX_REQUEST_BODY_BYTES = 1024 * 1024
 SECRET_KEYS: frozenset = frozenset({"api_key", "db_url", "username", "password", "node_id"})
 
 # Per-instance service secret fields (redacted from logs).
-SERVICE_SECRET_FIELDS: frozenset = frozenset({"apikey", "token", "password"})
+SERVICE_SECRET_FIELDS: frozenset = frozenset({"apikey", "token", "password", "webhook_secret"})
 
 
 def set_node_id_cache(value: str | None) -> None:

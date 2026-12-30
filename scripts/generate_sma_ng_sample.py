@@ -158,6 +158,15 @@ def _illustrative_services() -> dict:
         "radarr-trigger": "radarr",
       },
     },
+    "tofa": {
+      "main": {
+        "url": "http://localhost:33333",
+        "webhook-secret": "",
+        "path-mapping": "",
+        "ignore-certs": False,
+        "enabled": True,
+      },
+    },
   }
 
 

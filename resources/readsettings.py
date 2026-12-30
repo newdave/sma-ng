@@ -35,7 +35,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from resources.config_loader import ConfigError, ConfigLoader
-from resources.config_schema import AutoscanInstance, EmbyInstance, FallbackPolicy, JellyfinInstance, PlexInstance, SmaConfig, SonarrInstance
+from resources.config_schema import AutoscanInstance, EmbyInstance, FallbackPolicy, JellyfinInstance, PlexInstance, SmaConfig, SonarrInstance, TofaInstance
 from resources.yamlconfig import cfg_getdirectories, cfg_getdirectory, cfg_getextension, cfg_getextensions, cfg_getpath
 
 
@@ -756,11 +756,13 @@ class ReadSettings:
     self.sonarr_instances = self._build_arr_instances(cfg, "sonarr")
     self.radarr_instances = self._build_arr_instances(cfg, "radarr")
     self.autoscan_instances = self._build_autoscan_instances(cfg)
+    self.tofa_instances = self._build_tofa_instances(cfg)
     self.emby_instances = self._build_media_server_instances(cfg, "emby")
     self.jellyfin_instances = self._build_media_server_instances(cfg, "jellyfin")
     self.sonarr_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
     self.radarr_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
     self.autoscan_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
+    self.tofa_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
     self.emby_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
     self.jellyfin_instances.sort(key=lambda x: len(x.get("path") or ""), reverse=True)
 
@@ -890,6 +892,31 @@ class ReadSettings:
       "ignore-certs": instance.ignore_certs,
       "path-mapping": ReadSettings._as_dict(instance.path_mapping, key_separator="="),
     }
+
+  def _build_tofa_instances(self, cfg: SmaConfig) -> list[dict[str, Any]]:
+    """Build one Tofa dict per routing rule referencing ``tofa.<name>``."""
+    instances_map: dict[str, TofaInstance] = cfg.services.tofa
+    output: list[dict[str, Any]] = []
+    for name, instance in instances_map.items():
+      if not instance.enabled or not instance.url:
+        continue
+      host, port, ssl, webroot = ReadSettings._split_service_url(instance.url, 33333)
+      paths = [rule.match for rule in cfg.daemon.routing if f"tofa.{name}" in rule.services]
+      for path in paths or [""]:
+        output.append(
+          {
+            "section": name,
+            "host": host,
+            "port": port,
+            "ssl": ssl,
+            "webroot": webroot,
+            "webhook-secret": instance.webhook_secret,
+            "path": path,
+            "ignore-certs": instance.ignore_certs,
+            "path-mapping": ReadSettings._as_dict(instance.path_mapping, key_separator="="),
+          }
+        )
+    return output
 
   def _build_media_server_instances(self, cfg: SmaConfig, kind: str) -> list[dict[str, Any]]:
     """Build legacy-shaped instance dicts for an Emby- or Jellyfin-style server.

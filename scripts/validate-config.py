@@ -239,6 +239,9 @@ def _check_service_completeness(cfg: SmaConfig, findings: list[Finding]) -> None
         findings.append(Finding("error", f"services.{stype}.{name}", "missing required `url`"))
       if not inst.apikey:
         findings.append(Finding("warn", f"services.{stype}.{name}", "missing `apikey` — refresh calls will fail"))
+  for name, inst in (cfg.services.tofa or {}).items():
+    if not inst.webhook_secret:
+      findings.append(Finding("warn", f"services.tofa.{name}", "missing `webhook-secret` — scan hook calls will fail"))
   for name, inst in (cfg.services.plex or {}).items():
     if not inst.url:
       findings.append(Finding("error", f"services.plex.{name}", "missing required `url`"))

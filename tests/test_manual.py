@@ -577,6 +577,28 @@ class TestProcessFile:
     events = [child_events.parse(ln) for ln in capsys.readouterr().out.splitlines()]
     assert {"path": "/library/Show - S01E01.mp4", "type": "sma.final_output"} in events
 
+  def test_tofa_is_told_the_final_path_after_arr_rename(self):
+    mp = self._make_mp()
+    mp.process.return_value = {
+      "output": "/out/file.mp4",
+      "input": "/file.mp4",
+      "input_deleted": False,
+      "delete": False,
+      "external_subs": [],
+      "options": {},
+      "x": 1920,
+      "y": 1080,
+      "cues_to_front": False,
+    }
+    mp.replicate.return_value = ["/out/file.mp4"]
+    mp.getDefaultAudioLanguage.return_value = None
+    mp.restoreFromOutput.return_value = "/out/file.mp4"
+    mp.settings.tofa_instances = [{"section": "main"}]
+    with patch("manual.getInfo", return_value=None), patch("manual.find_arr_instance", return_value=(None, None)):
+      with patch("manual.triggerRescan", return_value="/library/Show - S01E01.mp4"), patch("manual.tofa.triggerTofa") as trigger:
+        assert processFile("/file.mp4", mp, info=MagicMock()) is True
+    assert trigger.call_args.args[:2] == (mp.settings, "/library/Show - S01E01.mp4")
+
   def test_emits_source_and_dest_job_summary_events(self):
     mp = self._make_mp()
     out_info = TestJobSummaryEvent._info(codec="h264", transfer="bt709", duration=60.0)
