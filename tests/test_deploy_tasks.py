@@ -562,6 +562,27 @@ class TestDeployLibHelpers:
     assert parsed["services"]["autoscan"]["main"]["url"] == "http://autoscan"
     assert parsed["services"]["autoscan"]["main"]["username"] == "u"
 
+  def test_stamp_daemon_fans_tofa_out_to_every_routing_rule(self, tmp_path):
+    deploy_dir = tmp_path / "deploy"
+    config_dir = deploy_dir / "config"
+    config_dir.mkdir(parents=True)
+    (config_dir / "sma-ng.yml").write_text("daemon: {}\nservices: {}\n")
+    (config_dir / "daemon.env").write_text("# existing\n")
+
+    services = {
+      "radarr": {"main": {"url": "http://y", "path": "/media/movies", "profile": "rq"}},
+      "tofa": {"main": {"url": "http://tofa:33333", "webhook-secret": "shh", "enabled": "true"}},
+    }
+    result = self._run_stamp_daemon(deploy_dir, services)
+    assert result.returncode == 0, result.stderr or result.stdout
+
+    import yaml as _y
+
+    parsed = _y.safe_load((config_dir / "sma-ng.yml").read_text())
+    assert "tofa.main" in parsed["daemon"]["routing"][0]["services"]
+    assert parsed["services"]["tofa"]["main"]["webhook-secret"] == "shh"
+    assert parsed["services"]["tofa"]["main"]["enabled"] is True
+
   def test_stamp_daemon_expands_routes_list_into_routing_rules(self, tmp_path):
     """One instance carrying a `routes` list of {path, profile} pairs
     generates one routing rule per pair, all referencing that instance —

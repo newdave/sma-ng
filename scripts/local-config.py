@@ -7,7 +7,7 @@ Sections resolve as:
 
   daemon          → daemon[key]
   deploy          → deploy[key]
-  sonarr|radarr|plex|jellyfin|emby
+  sonarr|radarr|plex|jellyfin|emby|tofa
                   → services[type][instance][key]
                     (instance defaults to ``main``; falls back to the
                     first instance defined)
@@ -42,7 +42,7 @@ except ImportError:
       return yaml.safe_load(f) or {}
 
 
-KNOWN_SERVICE_TYPES = ("sonarr", "radarr", "plex", "jellyfin", "emby")
+KNOWN_SERVICE_TYPES = ("sonarr", "radarr", "plex", "jellyfin", "emby", "tofa")
 _SERVICE_RE = re.compile(rf"^({'|'.join(KNOWN_SERVICE_TYPES)})(\.(.+))?$", re.IGNORECASE)
 
 
