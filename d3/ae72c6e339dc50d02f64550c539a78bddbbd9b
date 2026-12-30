@@ -1,0 +1,43 @@
+manual.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 865-868
+  s_1abbfbc7eddcdb::t_a4eaf83c089d75 26
+setup/sma-ng.yml.sample
+  s_1abbfbc7eddcdb::t_40c1cf1f04f3e4 458-464
+resources/readsettings.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 38,759,765,896-919
+  s_1abbfbc7eddcdb::t_e16ee968d75a61 920
+autoprocess/tofa.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 1-57
+tests/test_manual.py
+  s_1abbfbc7eddcdb::t_33a090c18b7ca5 580-601
+scripts/validate-config.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 242-244
+tests/test_config.py
+  s_1abbfbc7eddcdb::t_9742260158d97d 126-145
+resources/daemon/constants.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 48
+scripts/generate_sma_ng_sample.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 161-169
+resources/config_schema.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 826-844,896,1270
+tests/test_tofa.py
+  s_1abbfbc7eddcdb::t_33a090c18b7ca5 1-86
+tests/test_config_schema.py
+  s_1abbfbc7eddcdb::t_33a090c18b7ca5 272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d3ae72c6e339dc50d02f64550c539a78bddbbd9b",
+  "prompts": {},
+  "sessions": {
+    "s_1abbfbc7eddcdb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec586164-9bd4-47bd-90cf-9afb3ec4b15e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
