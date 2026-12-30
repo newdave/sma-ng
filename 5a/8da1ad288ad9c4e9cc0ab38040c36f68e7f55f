@@ -1,0 +1,25 @@
+tests/test_deploy_tasks.py
+  s_1abbfbc7eddcdb::t_9742260158d97d 565-585
+scripts/local-config.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 10,45
+.mise/shared/deploy/lib/stamp_daemon.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 75,276
+scripts/services-json.py
+  s_1abbfbc7eddcdb::t_b745cace5b9e70 62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5a8da1ad288ad9c4e9cc0ab38040c36f68e7f55f",
+  "prompts": {},
+  "sessions": {
+    "s_1abbfbc7eddcdb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec586164-9bd4-47bd-90cf-9afb3ec4b15e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
