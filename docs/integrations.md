@@ -285,6 +285,36 @@ routing rule when one converted file should refresh both servers.
 | Library not updated despite 204 | Path mismatch: the server does not recognise the directory; add a `path-mapping` entry |
 | `skipped: no apikey configured` warning | The `apikey` field of the instance is empty |
 
+### Tofa
+
+[Tofa](https://tofa.tv) has a [scan hook](https://docs.tofa.tv/scan-hook.html) for tools that rewrite a file after
+Sonarr/Radarr imported it. SMA-NG calls it with the finished file's path, after any Sonarr/Radarr rename.
+
+```yaml
+services:
+  tofa:
+    main:
+      url: http://tofa.local:33333
+      webhook-secret: '' # Tofa: Admin > Integrations > General > Advanced > Scan hook > Copy secret
+      path-mapping: ''   # k=v[,k=v], only when Tofa mounts the library elsewhere
+      ignore-certs: false
+      enabled: true
+```
+
+Reference the instance from `daemon.routing[].services` (`tofa.main`). Under `mise run deploy:config`, a `tofa`
+instance in `setup/local.yml` with no `path:` or `profile:` is added to every generated routing rule.
+
+Tofa can still add the original file before the conversion finishes. To avoid that, follow the scan hook docs and
+turn off **New files** and **Upgrades** on the Sonarr/Radarr instances and **Watch folders for changes** on the
+libraries SMA-NG writes to.
+
+| Log line | Meaning |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `queued the scan` | Tofa accepted the file |
+| `returned HTTP 401` | Wrong or missing `webhook-secret` |
+| `not_in_library` | Tofa could not place the path in a library; add a `path-mapping` entry |
+| No Tofa line | The file's directory is not under a `daemon.routing[].match` that lists `tofa.<name>` |
+
 ### Autoscan
 
 [Autoscan](https://github.com/Cloudbox/autoscan) is a notification fan-out service
