@@ -1,0 +1,21 @@
+tests/test_manual.py
+  s_1abbfbc7eddcdb::t_1917561665b294 602-623
+manual.py
+  s_1abbfbc7eddcdb::t_ea112baffd8ef4 866-867,869
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "864dda6b8089e511742eaa207a271f2e9d187c61",
+  "prompts": {},
+  "sessions": {
+    "s_1abbfbc7eddcdb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec586164-9bd4-47bd-90cf-9afb3ec4b15e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
