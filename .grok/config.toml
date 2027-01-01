@@ -3,3 +3,7 @@
 command = "bash"
 args = [".plane/plane.sh", "mcp"]
 # plane-toolchain:end
+
+[mcp_servers.codegraph]
+command = "codegraph"
+args = ["serve", "--mcp"]
