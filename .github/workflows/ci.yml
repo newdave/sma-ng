@@ -32,7 +32,7 @@ jobs:
   # queued is still covered. Unknown base: build.
   changes:
     name: Detect image changes
-    runs-on: newdave-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 3
     if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
     permissions:
@@ -83,7 +83,7 @@ jobs:
   test:
     name: Test (Python 3.14)
     needs: changes
-    runs-on: newdave-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     # changes is skipped on release-please PRs and may fail: only an explicit
     # tested=true skips the job on main.
@@ -104,11 +104,9 @@ jobs:
           --health-retries 10
 
     steps:
-      # The runner reaches Docker through a socket and has its own network
-      # namespace on newdave-runners, so published ports are not on localhost
-      # (and fixed ports collide between concurrent jobs). Connect to the
-      # service container's own address instead; job.services is unavailable in
-      # job-level env, so export the URL here.
+      # Only the container port is published, so reach the service at its own
+      # address; job.services is unavailable in job-level env, so export the URL
+      # here.
       - name: Point tests at the PostgreSQL service
         run: |
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${{ job.services.postgres.id }}")
@@ -131,7 +129,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: venv
-          key: venv-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('pyproject.toml', 'setup/requirements*.txt') }}
+          key: venv-hosted-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('pyproject.toml', 'setup/requirements*.txt') }}
 
       # ffmpeg's .deb files for this runner image: a hit installs them without
       # touching the apt mirrors at all.
@@ -231,7 +229,7 @@ jobs:
   lint:
     name: Lint
     needs: changes
-    runs-on: newdave-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.changes.outputs.tested != 'true' && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')) }}
 
@@ -249,7 +247,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-hosted-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       # pre-commit runs ruff, bandit, markdownlint and shellcheck (one pinned
       # shellcheck-py version, the same one `mise run test:shell` uses).
