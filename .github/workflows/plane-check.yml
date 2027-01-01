@@ -6,7 +6,7 @@ permissions:
 jobs:
   check:
     if: vars.PLANE_ENABLED == 'true'
-    runs-on: newdave-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Validate pinned toolchain revision
