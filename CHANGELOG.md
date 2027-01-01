@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.6.0](https://github.com/newdave/sma-ng/compare/sma-ng-v3.5.1...sma-ng-v3.6.0) (2027-01-01)
+
+
+### Features
+
+* **notify:** tell Tofa about each converted file ([#409](https://github.com/newdave/sma-ng/issues/409)) ([b8f1af8](https://github.com/newdave/sma-ng/commit/b8f1af872d288bf54e0d8f6f6ae6d270e76ceb21))
+
 ## [3.5.1](https://github.com/newdave/sma-ng/compare/sma-ng-v3.5.0...sma-ng-v3.5.1) (2026-12-19)
 
 
