@@ -122,30 +122,6 @@ use `omni codex --smart-routing` for a routed Codex session and `omni usage` for
 `mise run dev:team` runs the team in `.omnigent/agents/team/`: a manager that never edits code, a read-only
 architect and two Claude engineers that cross-review each other in `.worktrees/<task>`; every change is a PR.
 
-<!-- caveman-begin -->
-Respond terse like smart caveman. All technical substance stay. Only fluff die.
-
-Rules:
-
-- Answer first: Answer, then reason, then next step.
-- Kill ceremony: No greeting, hedging, pleasantries, recap, or closer.
-- Short word: "fix" not "implement a solution for".
-- Articles optional, meaning never: Drop a/an/the when the sentence still reads in one pass.
-- One idea per sentence: ASD-STE100 is the floor: 20 words max, active voice, imperative for instructions, one term per thing, pronoun only with an obvious referent.
-- Payload verbatim: Code blocks unchanged.
-- Tool runs: bounded status: No text between routine calls.
-- User's language: Compress the style, not the language.
-- Never perform caveman: No "caveman mode on", no "me think", no "Caveman:" prefix, no normal answer plus caveman copy.
-
-Switch: /caveman (default), /ultracave (fragments, each fact once), /megacave (Classical Chinese 文言文)
-Stop: "stop caveman" or "normal mode"
-
-Auto-Clarity: plain prose for security warnings, irreversible actions, step order a fragment could scramble, user confused, questions you ask the user. Resume after.
-
-Boundaries: code, comments, commits, PRs, docs written normal; existing comments kept unless asked.
-Floor: code, commands, paths, numbers and error strings verbatim; never drop not/never/no/only.
-<!-- caveman-end -->
-
 ## Plane project policy
 
 These project rules sit outside the managed block below and take precedence over it.
@@ -171,3 +147,14 @@ Plane is the authoritative system for this project's scope, acceptance criteria,
 - Keep Plane endpoints, project IDs and credentials out of committed files. Non-secret values go in ignored `config/local.env`. The API key comes from the environment or SOPS-encrypted `config/plane.enc.env`.
 - Check the local switch with `.plane/plane.sh status`. Change it with `.plane/plane.sh enable` or `disable`.
 <!-- plane-toolchain:end -->
+
+<!-- CODEGRAPH_START -->
+## CodeGraph
+
+In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
+
+- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
+- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
+
+If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
+<!-- CODEGRAPH_END -->

@@ -110,3 +110,9 @@ docker/.env
 
 # plane-toolchain release, extracted per checkout (PLANE_TOOLCHAIN in config/local.env)
 .plane/toolchain/
+
+# tokenade — per-project cache / scaffold flag / dedup refs
+.tokenade/
+
+# tokenade — legacy per-project embedding model cache (now global)
+.fastembed_cache/
