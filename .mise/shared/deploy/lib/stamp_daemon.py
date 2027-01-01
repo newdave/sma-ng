@@ -72,6 +72,7 @@ BOOLEAN_FIELDS = {
   "radarr": {"force-rename", "rescan", "in-progress-check", "block-reprocess"},
   "plex": {"refresh", "ignore-certs", "plexmatch"},
   "autoscan": {"ignore-certs", "enabled"},
+  "tofa": {"ignore-certs", "enabled"},
 }
 
 
@@ -272,7 +273,7 @@ if os.path.exists(yaml_path):
   # Plex/Jellyfin/Emby refresh paths are also fan-out: one server
   # serves every managed path, so their refs append to every routing
   # rule rather than carrying their own path/profile.
-  FANOUT_TYPES = {"autoscan", "plex", "jellyfin", "emby"}
+  FANOUT_TYPES = {"autoscan", "plex", "jellyfin", "emby", "tofa"}
   routing_entries = []
   fanout_refs = []
   for stype, instances in services.items():

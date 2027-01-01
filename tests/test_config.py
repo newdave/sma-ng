@@ -123,6 +123,26 @@ class TestReadSettingsMultiInstance:
     assert len(settings.autoscan_instances) == 1
     assert settings.autoscan_instances[0]["path"] == ""
 
+  @patch("resources.readsettings.ReadSettings._validate_binaries")
+  def test_discovers_tofa_instances(self, mock_validate, tmp_yaml):
+    yml = tmp_yaml(
+      overrides={
+        "services": {
+          "tofa": {
+            "main": {"url": "http://10.0.0.5:33333", "webhook-secret": "shh"},
+            "off": {"url": "http://other:33333", "enabled": False},
+          },
+        },
+        "daemon": {"routing": [{"match": "/library/Media", "services": ["tofa.main"]}]},
+      }
+    )
+    settings = ReadSettings(yml)
+    assert len(settings.tofa_instances) == 1
+    inst = settings.tofa_instances[0]
+    assert (inst["host"], inst["port"], inst["ssl"]) == ("10.0.0.5", 33333, False)
+    assert inst["webhook-secret"] == "shh"
+    assert inst["path"] == "/library/Media"
+
 
 class TestGpuProfile:
   """Test gpu shorthand auto-derives all HW acceleration settings."""

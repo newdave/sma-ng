@@ -455,3 +455,10 @@ services:
       enabled: true
       sonarr-trigger: sonarr
       radarr-trigger: radarr
+  tofa:
+    main:
+      url: http://localhost:33333
+      webhook-secret: ''
+      path-mapping: ''
+      ignore-certs: false
+      enabled: true

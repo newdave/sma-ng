@@ -269,7 +269,7 @@ class TestDaemonIntegerBounds:
 
 
 class TestServiceUrlValidation:
-  @pytest.mark.parametrize("kind", ["sonarr", "radarr", "plex", "emby", "jellyfin", "autoscan"])
+  @pytest.mark.parametrize("kind", ["sonarr", "radarr", "plex", "emby", "jellyfin", "autoscan", "tofa"])
   @pytest.mark.parametrize("url", ["sonarr:8989", "localhost:8989", "//host:8989", "ftp://host", "http://", "http://host:notaport"])
   def test_rejects_bad_urls(self, kind, url):
     with pytest.raises(ValidationError, match="url"):

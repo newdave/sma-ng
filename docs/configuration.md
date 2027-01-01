@@ -1049,6 +1049,20 @@ Notifies an [Autoscan](https://github.com/Cloudbox/autoscan) instance, including
 
 ---
 
+## services.tofa
+
+Calls a [Tofa](https://tofa.tv) server's scan hook with each converted file. See [Integrations](integrations.md#tofa).
+
+| Option | Type | Default | Description |
+| ---------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
+| `url` | string | required | Full base URL of Tofa. Must be `http://` or `https://` with a host; a missing port falls back to `33333` |
+| `webhook-secret` | string | | Scan hook secret, sent as `X-Tofa-Webhook-Secret` |
+| `path-mapping` | string | | Map SMA-NG paths to Tofa paths (`local=remote`, comma-separated) |
+| `ignore-certs` | bool | `false` | Skip SSL certificate verification |
+| `enabled` | bool | `true` | Set `false` to skip this instance |
+
+---
+
 ## Downloader integrations
 
 Downloader integration (SABnzbd, NZBGet, Deluge, qBittorrent and uTorrent) works only through the shell scripts

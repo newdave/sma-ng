@@ -23,6 +23,7 @@ import time
 import guessit
 import tmdbsimple as tmdb
 
+from autoprocess import tofa
 from converter.avcodecs import attachment_codec_list, audio_codec_list, subtitle_codec_list, video_codec_list
 from converter.ffmpeg import TerminatedBySignal
 from resources import child_events
@@ -861,6 +862,11 @@ def processFile(
     )
     if arr_renamed_path:
       output["output"] = arr_renamed_path
+    # Tofa adds the file the moment it is told about it, so it is notified
+    # here rather than in mp.post(): after any Sonarr/Radarr rename. Without
+    # one, output_files[0] is the path after move-to.
+    if getattr(mp.settings, "tofa_instances", None):
+      tofa.triggerTofa(mp.settings, arr_renamed_path or output_files[0], log)
     # Report the final output path (post-rename, post-arr-rename) so the
     # daemon worker names it in its "Job N completed" log line instead of
     # the original input path. The log line is for humans; the worker reads
