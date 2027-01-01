@@ -1,0 +1,46 @@
+.github/workflows/codeql.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 29
+.github/workflows/docker.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 24-26,56,93-95,176,397
+.github/workflows/plane-close-merged.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 21,39
+.github/workflows/renovate-lock.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 36
+docs/deployment.md
+  s_1abbfbc7eddcdb::t_da86c350e47839 633-634
+  s_1abbfbc7eddcdb::t_179b33b48175cd 485,630-631
+  s_1abbfbc7eddcdb::t_3039b4925e4621 632
+.github/workflows/plane-check.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 9
+.github/workflows/prune-tree-images.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 21
+.github/workflows/release.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 36,97,126,149,182,205
+tests/test_docker.py
+  s_1abbfbc7eddcdb::t_179b33b48175cd 902-904,909-910
+  s_1abbfbc7eddcdb::t_1220efdc69b092 894-898,900
+  s_1abbfbc7eddcdb::t_da86c350e47839 892-893,899,901
+.github/workflows/plane-complete.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 22,42
+.github/workflows/ci.yml
+  s_1abbfbc7eddcdb::t_da86c350e47839 107-109,132,250
+  s_1abbfbc7eddcdb::t_179b33b48175cd 35,86,232
+.github/workflows/plane-comment.yml
+  s_1abbfbc7eddcdb::t_179b33b48175cd 16,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a4cafed05d9f28cf7e9693ffc1d45d299ee39cb2",
+  "prompts": {},
+  "sessions": {
+    "s_1abbfbc7eddcdb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec586164-9bd4-47bd-90cf-9afb3ec4b15e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
