@@ -1,0 +1,19 @@
+.claude/rules/agent-tooling.md
+  s_b83f300803b61d::t_a89f9bae2908c6 32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e5fd9a7d9692876665c11f1a5c8fd7c09e04c9b2",
+  "prompts": {},
+  "sessions": {
+    "s_b83f300803b61d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fb52ae2-39c6-40db-8e2b-9d03bfefd5a1",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "David Hill <me@newdave.com>"
+    }
+  }
+}
